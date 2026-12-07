@@ -21,7 +21,7 @@ jobs:
           python - <<'PY'
           import os, urllib.request, urllib.parse, urllib.error, pathlib, json, datetime, time
           key=os.environ.get('CWA_API_KEY','').strip()
-          dataset='O-C0032-004'
+          dataset='O-B0030-002'
           urls=[
               'https://cwaopendata.s3.ap-northeast-1.amazonaws.com/Observation/'+dataset+'.jpg',
           ]
