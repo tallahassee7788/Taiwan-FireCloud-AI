@@ -1,0 +1,33 @@
+name: FireCloud V4.5 experimental training
+on:
+  workflow_dispatch:
+  push:
+    branches: [main]
+    paths: ['training-data/firecloud-training-candidates.json']
+permissions:
+  contents: read
+jobs:
+  train:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v5
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.11'
+      - run: pip install lightgbm==4.6.0 numpy==2.2.6
+      - name: Train or report insufficient data
+        run: |
+          python -m py_compile backend/ai/train_v45.py
+          DATA=training-data/firecloud-training-candidates.json
+          if [ ! -f "$DATA" ]; then
+            echo 'No dataset supplied; running empty-data check.'
+            DATA="$RUNNER_TEMP/empty.json"
+            echo '[]' > "$DATA"
+          fi
+          python backend/ai/train_v45.py "$DATA"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: firecloud-v45-experimental
+          path: training-output/
+          retention-days: 14
