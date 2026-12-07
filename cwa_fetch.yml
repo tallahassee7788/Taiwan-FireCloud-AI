@@ -1,0 +1,31 @@
+name: CWA data fetch
+on:
+  workflow_dispatch:
+  schedule:
+    - cron: "17 */6 * * *"
+permissions:
+  contents: read
+concurrency:
+  group: cwa-fetch
+  cancel-in-progress: false
+jobs:
+  fetch:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+          cache: pip
+      - run: pip install -r requirements.txt
+      - name: Fetch CWA datasets
+        env:
+          CWA_API_KEY: ${{ secrets.CWA_API_KEY }}
+          CWA_DATASET_IDS: ${{ vars.CWA_DATASET_IDS }}
+        run: python -m backend.cwa.fetch
+      - name: Upload raw data artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: cwa-raw-${{ github.run_id }}
+          path: data/raw/cwa/
+          retention-days: 7
