@@ -1,6 +1,6 @@
 // V1.4 experimental non-commercial weather forecast preview.
 const statusEl=document.getElementById('status'), period=document.getElementById('period'), date=document.getElementById('validAt'), button=document.getElementById('load');
-document.querySelector('.tag').textContent='V2.7 · EXPERIMENTAL';
+document.querySelector('.tag').textContent='V2.8 · EXPERIMENTAL';
 document.querySelector('.hero p:not(.eyebrow)').textContent='真實數值天氣預報｜晨昏火燒雲預測指數';
 date.parentElement.hidden=false;
 date.parentElement.firstChild.textContent='有效時間（台灣 UTC+8，24小時制）';
@@ -44,7 +44,7 @@ const img=new Image();img.crossOrigin='anonymous';await new Promise((resolve,rej
 if(!img.naturalWidth||!img.naturalHeight)throw Error('影像尺寸無效');
 const rad=Math.PI/180, n=Math.log(Math.cos(30*rad)/Math.cos(60*rad))/Math.log(Math.tan(Math.PI/4+60*rad/2)/Math.tan(Math.PI/4+30*rad/2)),F=Math.cos(30*rad)*Math.pow(Math.tan(Math.PI/4+30*rad/2),n)/n;
 function lcc(lat,lon){const rho=F/Math.pow(Math.tan(Math.PI/4+lat*rad/2),n),theta=n*(lon-128.5)*rad;return [rho*Math.sin(theta),F-rho*Math.cos(theta)];}
-const sw=lcc(5.119949,104.1190),ne=lcc(44.09481,153.3814);
+const sw=lcc(-1.503,102.111),ne=lcc(48.589,155.270);
 const src=document.createElement('canvas');src.width=img.naturalWidth;src.height=img.naturalHeight;const sc=src.getContext('2d');sc.drawImage(img,0,0);const pixels=sc.getImageData(0,0,src.width,src.height).data;
 const crop=L.latLngBounds([20,114],[29,127]),cn=document.createElement('canvas');cn.width=650;cn.height=500;const ctx=cn.getContext('2d'),out=ctx.createImageData(cn.width,cn.height),a=map.options.crs.project(crop.getSouthWest()),b=map.options.crs.project(crop.getNorthEast());
 for(let y=0;y<cn.height;y++)for(let x=0;x<cn.width;x++){const ll=map.options.crs.unproject(L.point(a.x+(b.x-a.x)*(x+.5)/cn.width,b.y-(b.y-a.y)*(y+.5)/cn.height));const q=lcc(ll.lat,ll.lng),u=Math.floor(src.width*(q[0]-sw[0])/(ne[0]-sw[0])),v=Math.floor(src.height*(ne[1]-q[1])/(ne[1]-sw[1]));if(u<0||u>=src.width||v<0||v>=src.height)continue;const i=(y*cn.width+x)*4,j=(v*src.width+u)*4;out.data.set(pixels.subarray(j,j+4),i);}
