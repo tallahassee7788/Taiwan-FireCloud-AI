@@ -1,9 +1,9 @@
 // V1.4 experimental non-commercial weather forecast preview.
 const statusEl=document.getElementById('status'), period=document.getElementById('period'), date=document.getElementById('validAt'), button=document.getElementById('load');
-document.querySelector('.tag').textContent='V1.6 · EXPERIMENTAL';
+document.querySelector('.tag').textContent='V1.7 · EXPERIMENTAL';
 document.querySelector('.hero p:not(.eyebrow)').textContent='真實數值天氣預報｜晨昏火燒雲潛勢指數（非機率）';
 date.parentElement.hidden=false;
-date.parentElement.firstChild.textContent='基準時間（台灣 UTC+8）';
+date.parentElement.firstChild.textContent='有效時間（台灣 UTC+8，24小時制）';
 date.value=new Intl.DateTimeFormat('sv-SE',{timeZone:'Asia/Taipei',year:'numeric',month:'2-digit',day:'2-digit',hour:'2-digit',minute:'2-digit'}).format(new Date()).replace(' ','T');date.min=date.value;
 const maxDate=new Date(Date.now()+86400000);date.max=new Intl.DateTimeFormat('sv-SE',{timeZone:'Asia/Taipei',year:'numeric',month:'2-digit',day:'2-digit',hour:'2-digit',minute:'2-digit'}).format(maxDate).replace(' ','T');
 button.textContent='取得氣象預報';
@@ -12,8 +12,14 @@ note.innerHTML='<b>資料與限制</b><p>氣象來源：<a style="color:#ffb487"
 const legend=document.createElement('div');legend.style.cssText='margin-top:12px;font-size:12px';legend.innerHTML='<div style="height:12px;border-radius:6px;background:linear-gradient(90deg,rgba(220,0,0,0),rgba(220,0,0,1))"></div><div style="display:flex;justify-content:space-between"><span>0 低</span><span>50</span><span>100 高</span></div>';statusEl.after(legend);
 const panel=document.createElement('details');panel.innerHTML='<summary>熱力圖色階與分析設定</summary><div style="display:flex;flex-wrap:wrap;gap:12px;padding:10px"><label>顏色 <input id="heatColor" type="color" value="#dc0000"></label><label>透明度 <input id="heatOpacity" type="range" min="10" max="100" value="100"></label><label>平滑距離 <input id="heatSmooth" type="range" min="15" max="45" value="25"></label><label>遠方遮蔽權重 <input id="shadeWeight" type="range" min="0" max="100" value="60"></label></div>';legend.after(panel);
 const color=document.getElementById('heatColor'),opacity=document.getElementById('heatOpacity'),smooth=document.getElementById('heatSmooth'),shade=document.getElementById('shadeWeight');
+const clock=document.createElement('span');date.after(clock);
+function showClock(){clock.textContent=date.value.replace('T',' ')+' UTC+8';}showClock();date.addEventListener('input',showClock);
+const settings=[color,opacity,smooth,shade];
+try{const saved=JSON.parse(localStorage.getItem('firecloud-settings')||'{}');for(const el of settings){if(saved[el.id]!=null)el.value=saved[el.id];}}catch{}
+function saveSettings(){try{localStorage.setItem('firecloud-settings',JSON.stringify(Object.fromEntries(settings.map(el=>[el.id,el.value]))));}catch{}}
 function updateLegend(){legend.firstElementChild.style.background='linear-gradient(90deg,transparent,'+color.value+')';}
 
+updateLegend();
 if(typeof L==='undefined'){statusEl.textContent='地圖元件載入失敗';button.disabled=true;}else{
 const map=L.map('map').setView([23.7,120.8],7);
 L.tileLayer('https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png',{attribution:'&copy; OpenStreetMap contributors',maxZoom:18}).addTo(map);
@@ -52,8 +58,29 @@ const fields=['cloud_cover_low','cloud_cover_mid','cloud_cover_high','visibility
 const clamp=x=>Math.max(0,Math.min(1,x));
 function score(v){const [lo,mid,hi,vis,rain,rh]=v;const cloud=1-Math.abs(clamp((hi+.65*mid)/100)-.55)/.55;return Math.round(100*clamp(cloud)*Math.pow(1-lo/100,1.4)*(.35+.65*clamp(vis/20000))*Math.exp(-rain)*(.8+.2*(1-rh/100)));}
 const colors=['#64748b','#3b82f6','#22c55e','#eab308','#f97316','#dc2626'];
-let data=null, fetched=0, busy=false;
-function render(){layer.clearLayers();if(!data)return;let count=0;const samples=[];const now=Date.parse(date.value+'+08:00');if(!Number.isFinite(now)){heat([]);statusEl.textContent='請選擇有效時間';return;}for(let i=0;i<localCount;i++){const d=data[i], events=d.daily?.[period.value]||[];const event=events.find(t=>{const ms=Date.parse(t+'+08:00');return ms>=now&&ms<=now+86400000;});if(!event)continue;const ms=Date.parse(event+'+08:00');const times=d.hourly?.time||[];let k=-1,best=Infinity;times.forEach((t,j)=>{const diff=Math.abs(Date.parse(t+'+08:00')-ms);if(diff<best){best=diff;k=j;}});if(k<0||best>3600000)continue;const v=fields.map(f=>d.hourly[f]?.[k]);if(!v.every(Number.isFinite)||[v[0],v[1],v[2],v[5]].some(x=>x<0||x>100)||v[3]<0||v[4]<0)continue;const [lat,lon]=points[i];const az=azimuth(lat,event,period.value),block=screen(lat,lon,ms,az);const s=Math.round(score(v)*(1-(block??0)*shade.value/100));samples.push({lat,lon,s});L.circleMarker([lat,lon],{radius:9,stroke:false,fillOpacity:0}).bindPopup('潛勢指數：'+s+' / 100（非機率）<br>太陽方位：'+az.toFixed(1)+'°<br>遠方雲遮蔽代理值：'+(block===null?'無資料':Math.round(block*100)+'%')+'<br>日出／日落：'+event.replace('T',' ')+'<br>低／中／高雲：'+v.slice(0,3).join(' / ')+' %<br>能見度：'+(v[3]/1000).toFixed(1)+' km<br>降水：'+v[4]+' mm<br>濕度：'+v[5]+' %').addTo(layer);count++;}heat(samples);statusEl.textContent=(period.value==='sunrise'?'晨間':'黃昏')+'｜未來24小時有效取樣 '+count+'/'+localCount+' 點｜資料取得：'+new Date(fetched).toLocaleString('zh-TW',{timeZone:'Asia/Taipei'})+'｜實驗指數，非機率';}
-async function load(){if(busy)return;if(data&&Date.now()-fetched<3600000){render();return;}busy=true;button.disabled=true;statusEl.textContent='正在取得真實氣象資料…';try{const out=[];for(let i=0;i<points.length;i+=20){const p=points.slice(i,i+20);const q=new URLSearchParams({latitude:p.map(x=>x[0]).join(','),longitude:p.map(x=>x[1]).join(','),hourly:fields.join(','),daily:'sunrise,sunset',timezone:'Asia/Taipei',forecast_days:'3'});const res=await fetch('https://api.open-meteo.com/v1/forecast?'+q,{signal:AbortSignal.timeout(25000)});if(!res.ok)throw Error('氣象服務 HTTP '+res.status);const raw=await res.json();const a=Array.isArray(raw)?raw:[raw];if(a.length!==p.length)throw Error('氣象資料點數不符');out.push(...a);}data=out;fetched=Date.now();render();}catch(e){layer.clearLayers();heat([]);statusEl.textContent='無法取得氣象資料：'+e.message+'。請稍後再試。';}finally{busy=false;button.disabled=false;}}
-for(const el of [color,opacity,smooth,shade])el.addEventListener('change',()=>{updateLegend();render();});date.addEventListener('change',render);period.addEventListener('change',render);button.addEventListener('click',load);statusEl.textContent='請按「取得氣象預報」載入未來24小時晨昏氣象。';
+let data=null, fetched=0, busy=false, latest=[], selected=null;
+const rays=L.layerGroup().addTo(map);
+const analysis=document.createElement('section');analysis.className='footnote';analysis.innerHTML='<b>太陽方位與遠方雲層遮蔽分析</b><p>點選地圖任意位置查看分析。</p>';document.querySelector('.map-wrap').after(analysis);
+function render(){layer.clearLayers();if(!data)return;let count=0;const samples=[];latest=samples;const now=Date.parse(date.value+'+08:00');if(!Number.isFinite(now)){heat([]);statusEl.textContent='請選擇有效時間';return;}for(let i=0;i<localCount;i++){const d=data[i], events=d.daily?.[period.value]||[];const event=events.find(t=>{const ms=Date.parse(t+'+08:00');return ms>=now&&ms<=now+86400000;});if(!event)continue;const ms=Date.parse(event+'+08:00');const times=d.hourly?.time||[];let k=-1,best=Infinity;times.forEach((t,j)=>{const diff=Math.abs(Date.parse(t+'+08:00')-ms);if(diff<best){best=diff;k=j;}});if(k<0||best>3600000)continue;const v=fields.map(f=>d.hourly[f]?.[k]);if(!v.every(Number.isFinite)||[v[0],v[1],v[2],v[5]].some(x=>x<0||x>100)||v[3]<0||v[4]<0)continue;const [lat,lon]=points[i];const az=azimuth(lat,event,period.value),block=screen(lat,lon,ms,az);const s=Math.round(score(v)*(1-(block??0)*shade.value/100));samples.push({lat,lon,s,event,v,az,block,index:i});/* L.circleMarker([lat,lon],{radius:9,stroke:false,fillOpacity:0}).bindPopup('潛勢指數：'+s+' / 100（非機率）<br>太陽方位：'+az.toFixed(1)+'°<br>遠方雲遮蔽代理值：'+(block===null?'無資料':Math.round(block*100)+'%')+'<br>日出／日落：'+event.replace('T',' ')+'<br>低／中／高雲：'+v.slice(0,3).join(' / ')+' %<br>能見度：'+(v[3]/1000).toFixed(1)+' km<br>降水：'+v[4]+' mm<br>濕度：'+v[5]+' %').addTo(layer); */count++;}heat(samples);if(selected)inspect(selected);statusEl.textContent=(period.value==='sunrise'?'晨間':'黃昏')+'｜未來24小時有效取樣 '+count+'/'+localCount+' 點｜資料取得：'+new Date(fetched).toLocaleString('zh-TW',{timeZone:'Asia/Taipei'})+'｜實驗指數，非機率';}
+function inspect(ll){
+ selected=ll;rays.clearLayers();
+ const heading='<b>太陽方位與遠方雲層遮蔽分析</b><p>位置：'+ll.lat.toFixed(4)+'°N，'+ll.lng.toFixed(4)+'°E</p>';
+ if(!latest.length){analysis.innerHTML=heading+'<p>尚無預報，請先取得氣象資料。</p>';return;}
+ const near=latest.map(p=>({p,d:Math.hypot(ll.lat-p.lat,(ll.lng-p.lon)*.91)})).sort((a,b)=>a.d-b.d);
+ if(near[0].d>.60){analysis.innerHTML=heading+'<p>超出有效氣象取樣範圍。</p>';return;}
+ const p=near[0].p,ms=Date.parse(p.event+'+08:00'),az=azimuth(ll.lat,p.event,period.value),rad=az*Math.PI/180;
+ let sum=0,w=0;for(const q of near){if(q.d>.85)continue;const k=Math.exp(-q.d*q.d/Math.pow(+smooth.value/100,2));sum+=k*q.p.s;w+=k;}
+ const d=data[p.index].daily,day=p.event.slice(0,10),idx=d.time.indexOf(day);
+ const fmt=t=>t?t.replace('T',' '):'無資料';
+ const positions=[[ll.lat,ll.lng]],values=[];
+ for(const km of [50,100,150]){const lat=ll.lat+km*Math.cos(rad)/111,lon=ll.lng+km*Math.sin(rad)/(111*Math.cos(ll.lat*Math.PI/180));positions.push([lat,lon]);const v=cloudAt(lat,lon,ms);values.push(v);L.circleMarker([lat,lon],{radius:5,color:'#fff',fillColor:v===null?'#888':v>.6?'#dc0000':'#ffb347',fillOpacity:1}).bindTooltip(km+' km：'+(v===null?'無資料':Math.round(v*100)+'%')).addTo(rays);}
+ L.polyline(positions,{color:'#ffb347',weight:3,dashArray:'7 5'}).addTo(rays);L.circleMarker(ll,{radius:6,color:'#fff',fillColor:'#ffb347',fillOpacity:1}).addTo(rays);
+ const valid=values.filter(v=>v!==null),block=valid.length?valid.reduce((a,b)=>a+b,0)/valid.length:null;
+ const bars=values.map((v,i)=>'<div style="margin:8px 0">'+[50,100,150][i]+' km：'+(v===null?'無資料':Math.round(v*100)+'%')+'<div style="background:#8883;height:10px;border-radius:5px"><div style="background:#e65a45;height:10px;border-radius:5px;width:'+((v??0)*100)+'%"></div></div></div>').join('');
+ analysis.innerHTML=heading+'<p>插值潛勢指數：'+Math.round(sum/w)+' / 100（非機率）<br>日出：'+fmt(d.sunrise[idx])+'<br>日落：'+fmt(d.sunset[idx])+'<br>太陽方位：'+az.toFixed(1)+'°（正北 0°）<br>遠方雲遮蔽代理值：'+(block===null?'無資料':Math.round(block*100)+'%')+'</p>'+bars+'<p>分析簡述：'+(block===null?'遠方雲資料不足。':block>.65?'太陽方向低中雲偏多，可能阻礙照明。':block>.35?'太陽方向有部分雲層，可能影響照明。':'太陽方向雲遮蔽代理值偏低。')+' 日出日落採最近氣象取樣點，時間為台灣 UTC+8；遮蔽為近似分析。</p>';
+ L.popup().setLatLng(ll).setContent('潛勢指數：'+Math.round(sum/w)+' / 100<br>日出：'+fmt(d.sunrise[idx])+'<br>日落：'+fmt(d.sunset[idx])+'<br>太陽方位：'+az.toFixed(1)+'°<br>完整遮蔽分析見地圖下方').openOn(map);
+}
+map.on('click',e=>inspect(e.latlng));
+async function load(){if(busy)return;if(data&&Date.now()-fetched<3600000){render();return;}busy=true;button.disabled=true;statusEl.textContent='正在取得真實氣象資料…';try{const out=[];for(let i=0;i<points.length;i+=20){const p=points.slice(i,i+20);const q=new URLSearchParams({latitude:p.map(x=>x[0]).join(','),longitude:p.map(x=>x[1]).join(','),hourly:fields.join(','),daily:'sunrise,sunset',timezone:'Asia/Taipei',forecast_days:'3'});const res=await fetch('https://api.open-meteo.com/v1/forecast?'+q,{signal:AbortSignal.timeout(25000)});if(!res.ok)throw Error('氣象服務 HTTP '+res.status);const raw=await res.json();const a=Array.isArray(raw)?raw:[raw];if(a.length!==p.length)throw Error('氣象資料點數不符');out.push(...a);}data=out;fetched=Date.now();render();}catch(e){layer.clearLayers();latest=[];heat([]);rays.clearLayers();if(selected)inspect(selected);statusEl.textContent='無法取得氣象資料：'+e.message+'。請稍後再試。';}finally{busy=false;button.disabled=false;}}
+for(const el of [color,opacity,smooth,shade])el.addEventListener('change',()=>{saveSettings();updateLegend();render();});date.addEventListener('change',render);period.addEventListener('change',render);button.addEventListener('click',load);statusEl.textContent='請按「取得氣象預報」載入未來24小時晨昏氣象。';
 }
