@@ -1,0 +1,31 @@
+name: CWA D1 ingestion test
+on:
+  workflow_dispatch:
+permissions:
+  contents: read
+concurrency:
+  group: d1-ingestion
+  cancel-in-progress: false
+jobs:
+  ingest:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.11'
+      - run: pip install requests
+      - run: python -m unittest discover -s tests
+      - name: Fetch weather
+        env:
+          CWA_API_KEY: ${{ secrets.CWA_API_KEY }}
+          CWA_DATASET_IDS: O-A0001-001,F-C0032-001
+        run: python -m backend.cwa.fetch
+      - run: python -m backend.weather.cwa_pipeline
+      - name: Test D1 and import
+        env:
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+          CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
+          CLOUDFLARE_D1_DATABASE_ID: ${{ secrets.CLOUDFLARE_D1_DATABASE_ID }}
+        run: python -m backend.weather.d1_ingest
