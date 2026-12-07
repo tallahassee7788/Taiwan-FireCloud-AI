@@ -1,0 +1,49 @@
+name: CWA satellite snapshot
+on:
+  workflow_dispatch:
+  schedule:
+    - cron: '7,37 * * * *'
+permissions:
+  contents: write
+concurrency:
+  group: cwa-satellite
+  cancel-in-progress: false
+jobs:
+  fetch:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v4
+      - name: Download official image
+        env:
+          CWA_API_KEY: ${{ secrets.CWA_API_KEY }}
+        run: |
+          python - <<'PY'
+          import os, urllib.request, urllib.parse, pathlib, json, datetime
+          key=os.environ.get('CWA_API_KEY')
+          if not key: raise SystemExit('Missing CWA_API_KEY')
+          url='https://opendata.cwa.gov.tw/fileapi/v1/opendataapi/O-C0032-004?'+urllib.parse.urlencode({'Authorization':key,'format':'JPG'})
+          try:
+              with urllib.request.urlopen(url,timeout=45) as response:
+                  data=response.read(10000001)
+          except Exception as e:
+              raise SystemExit('CWA download failed: '+type(e).__name__+' '+str(getattr(e,'code',''))) from None
+          if len(data)>10000000 or not data.startswith(b'\xff\xd8\xff') or not data.endswith(b'\xff\xd9'):
+              raise SystemExit('Response is not a valid JPEG payload')
+          p=pathlib.Path('frontend/satellite')
+          p.mkdir(exist_ok=True)
+          f=p/'O-C0032-004.jpg'
+          if not f.exists() or f.read_bytes()!=data:
+              f.write_bytes(data)
+              (p/'O-C0032-004.json').write_text(json.dumps({'downloaded_at':datetime.datetime.now(datetime.timezone.utc).isoformat()}))
+          PY
+      - name: Publish snapshot
+        run: |
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add frontend/satellite/
+          if ! git diff --cached --quiet; then
+            git commit -m "Refresh CWA satellite snapshot"
+            git pull --rebase origin main
+            git push origin HEAD:main
+          fi
