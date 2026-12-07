@@ -1,6 +1,6 @@
 // V1.4 experimental non-commercial weather forecast preview.
 const statusEl=document.getElementById('status'), period=document.getElementById('period'), date=document.getElementById('validAt'), button=document.getElementById('load');
-document.querySelector('.tag').textContent='V2.1 · EXPERIMENTAL';
+document.querySelector('.tag').textContent='V2.2 · EXPERIMENTAL';
 document.querySelector('.hero p:not(.eyebrow)').textContent='真實數值天氣預報｜晨昏火燒雲預測指數';
 date.parentElement.hidden=false;
 date.parentElement.firstChild.textContent='有效時間（台灣 UTC+8，24小時制）';
@@ -106,5 +106,5 @@ const bars=values.map((v,i)=>'<div style="margin:8px 0">'+[50,100,150,300][i]+' 
 map.on('click',e=>inspect(e.latlng));
 gps.addEventListener('submit',async e=>{e.preventDefault();const raw=gpsInput.value.trim().split(/[,，\s]+/);const [lat,lon]=raw.map(Number);if(raw.length!==2||!Number.isFinite(lat)||!Number.isFinite(lon)||lat<21.1||lat>27.1||lon<117.4||lon>123){gpsStatus.textContent='請輸入預報範圍內的十進位緯度、經度，例如 24.1477, 120.6736';return;}gpsStatus.textContent='已定位：'+lat.toFixed(5)+', '+lon.toFixed(5);const ll=L.latLng(lat,lon);map.setView(ll,Math.max(map.getZoom(),10));inspect(ll);if(!data&&!busy)await load();});
 async function load(){if(busy)return;if(data&&Date.now()-fetched<3600000){render();return;}busy=true;button.disabled=true;statusEl.textContent='正在取得真實氣象資料…';try{const out=[];for(let i=0;i<points.length;i+=20){const p=points.slice(i,i+20);const q=new URLSearchParams({latitude:p.map(x=>x[0]).join(','),longitude:p.map(x=>x[1]).join(','),hourly:[...fields,'weather_code','temperature_2m','wind_speed_10m','precipitation_probability'].join(','),daily:'sunrise,sunset',timezone:'Asia/Taipei',forecast_days:'3'});const res=await fetch('https://api.open-meteo.com/v1/forecast?'+q,{signal:AbortSignal.timeout(25000)});if(!res.ok)throw Error('氣象服務 HTTP '+res.status);const raw=await res.json();const a=Array.isArray(raw)?raw:[raw];if(a.length!==p.length)throw Error('氣象資料點數不符');out.push(...a);}data=out;fetched=Date.now();render();}catch(e){layer.clearLayers();latest=[];heat([]);rays.clearLayers();if(selected)inspect(selected);statusEl.textContent='無法取得氣象資料：'+e.message+'。請稍後再試。';}finally{busy=false;button.disabled=false;}}
-for(const el of [color,opacity,smooth,shade])el.addEventListener('change',()=>{saveSettings();updateLegend();render();});date.addEventListener('change',render);period.addEventListener('change',render);button.addEventListener('click',load);statusEl.textContent='請按「取得氣象預報」載入未來24小時晨昏氣象。';
+for(const el of [color,opacity,smooth,shade])el.addEventListener('change',()=>{saveSettings();updateLegend();render();});date.addEventListener('change',render);period.addEventListener('change',render);button.addEventListener('click',load);load();
 }
