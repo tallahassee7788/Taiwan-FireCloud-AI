@@ -1,20 +1,25 @@
-// Static preview: no API or database required.
-const statusEl = document.getElementById('status');
-const period = document.getElementById('period');
-const date = document.getElementById('validAt');
-const button = document.getElementById('load');
-document.querySelector('.tag').textContent = 'V1.3 · PREVIEW';
-document.querySelector('label:has(#validAt)').firstChild.textContent = '有效時間（台灣時間）';
-button.textContent = '更新地圖預覽';
-date.value = new Intl.DateTimeFormat('sv-SE',{timeZone:'Asia/Taipei',year:'numeric',month:'2-digit',day:'2-digit',hour:'2-digit',minute:'2-digit'}).format(new Date()).replace(' ','T');
-function status(){statusEl.textContent = (period.value==='sunrise'?'晨間':'黃昏')+'｜介面預覽模式：目前沒有正式火燒雲預測資料。地圖標記為城市參考位置，非氣象測站或預測結果。';}
-status();
-if(typeof L === 'undefined'){statusEl.textContent='地圖元件載入失敗，請重新整理或檢查網路。';button.disabled=true;}else{
-const map=L.map('map').setView([23.7,120.9],7);
+// V1.4 experimental non-commercial weather forecast preview.
+const statusEl=document.getElementById('status'), period=document.getElementById('period'), date=document.getElementById('validAt'), button=document.getElementById('load');
+document.querySelector('.tag').textContent='V1.4 · EXPERIMENTAL';
+document.querySelector('.hero p:not(.eyebrow)').textContent='真實數值天氣預報｜晨昏火燒雲潛勢指數（非機率）';
+date.parentElement.hidden=true;
+button.textContent='取得氣象預報';
+const note=document.querySelector('.footnote');
+note.innerHTML='<b>資料與限制</b><p>氣象來源：<a style="color:#ffb487" href="https://open-meteo.com/">Open-Meteo</a> 自動選模，非商業測試。約 20–30 km 取樣，非 3 km 原生預報。指數為未校準的經驗公式，未納入遠方地平線遮蔽、地形或 CWA 觀測修正。</p>';
+const legend=document.createElement('div');legend.style.cssText='margin-top:12px;font-size:12px';legend.innerHTML='<div style="height:12px;border-radius:6px;background:linear-gradient(90deg,#64748b,#3b82f6,#22c55e,#eab308,#f97316,#dc2626)"></div><div style="display:flex;justify-content:space-between"><span>0 低</span><span>50</span><span>100 高</span></div>';statusEl.after(legend);
+if(typeof L==='undefined'){statusEl.textContent='地圖元件載入失敗';button.disabled=true;}else{
+const map=L.map('map').setView([23.7,120.8],7);
 L.tileLayer('https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png',{attribution:'&copy; OpenStreetMap contributors',maxZoom:18}).addTo(map);
-const cities=[['台北',25.04,121.56],['新竹',24.8,120.97],['台中',24.15,120.67],['嘉義',23.48,120.45],['台南',22.99,120.21],['高雄',22.63,120.3],['屏東',22.67,120.49],['宜蘭',24.75,121.75],['花蓮',23.98,121.61],['台東',22.76,121.15],['澎湖',23.57,119.58],['金門',24.43,118.32],['馬祖',26.16,119.95]];
 const layer=L.layerGroup().addTo(map);
-function render(){status();layer.clearLayers();for(const [name,lat,lon] of cities){L.circleMarker([lat,lon],{radius:7,color:'#fff',weight:1,fillColor:period.value==='sunrise'?'#ffd17a':'#ff895c',fillOpacity:.9}).bindPopup(name+'<br>城市參考位置<br>火燒雲預測：尚無資料').addTo(layer);}}
-L.control.layers({}, {'城市參考位置':layer}).addTo(map);
-button.addEventListener('click',render);period.addEventListener('change',render);date.addEventListener('change',status);render();
+const points=[];
+for(const [lat,west,east] of [[25.1,121.45,121.85],[24.85,121.05,121.85],[24.6,120.85,121.65],[24.35,120.65,121.65],[24.1,120.45,121.65],[23.85,120.35,121.45],[23.6,120.25,121.35],[23.35,120.15,121.35],[23.1,120.15,121.15],[22.85,120.25,121.05],[22.6,120.35,120.85],[22.35,120.55,120.85],[22.05,120.75,120.85]]){for(let lon=west;lon<=east+.001;lon+=.25)points.push([lat,+lon.toFixed(3)]);}
+points.push([23.57,119.58],[24.43,118.32],[26.16,119.95]);
+const fields=['cloud_cover_low','cloud_cover_mid','cloud_cover_high','visibility','precipitation','relative_humidity_2m'];
+const clamp=x=>Math.max(0,Math.min(1,x));
+function score(v){const [lo,mid,hi,vis,rain,rh]=v;const cloud=1-Math.abs(clamp((hi+.65*mid)/100)-.55)/.55;return Math.round(100*clamp(cloud)*Math.pow(1-lo/100,1.4)*(.35+.65*clamp(vis/20000))*Math.exp(-rain)*(.8+.2*(1-rh/100)));}
+const colors=['#64748b','#3b82f6','#22c55e','#eab308','#f97316','#dc2626'];
+let data=null, fetched=0, busy=false;
+function render(){layer.clearLayers();if(!data)return;let count=0;const now=Date.now();for(let i=0;i<data.length;i++){const d=data[i], events=d.daily?.[period.value]||[];const event=events.find(t=>{const ms=Date.parse(t+'+08:00');return ms>=now&&ms<=now+86400000;});if(!event)continue;const ms=Date.parse(event+'+08:00');const times=d.hourly?.time||[];let k=-1,best=Infinity;times.forEach((t,j)=>{const diff=Math.abs(Date.parse(t+'+08:00')-ms);if(diff<best){best=diff;k=j;}});if(k<0||best>3600000)continue;const v=fields.map(f=>d.hourly[f]?.[k]);if(!v.every(Number.isFinite)||[v[0],v[1],v[2],v[5]].some(x=>x<0||x>100)||v[3]<0||v[4]<0)continue;const s=score(v),c=colors[Math.min(5,Math.floor(s/20))];const [lat,lon]=points[i];L.rectangle([[lat-.105,lon-.105],[lat+.105,lon+.105]],{color:c,weight:1,fillColor:c,fillOpacity:.65}).bindPopup('潛勢指數：'+s+' / 100（非機率）<br>日出／日落：'+event.replace('T',' ')+'<br>低／中／高雲：'+v.slice(0,3).join(' / ')+' %<br>能見度：'+(v[3]/1000).toFixed(1)+' km<br>降水：'+v[4]+' mm<br>濕度：'+v[5]+' %').addTo(layer);count++;}statusEl.textContent=(period.value==='sunrise'?'晨間':'黃昏')+'｜未來24小時有效取樣 '+count+'/'+points.length+' 點｜資料取得：'+new Date(fetched).toLocaleString('zh-TW',{timeZone:'Asia/Taipei'})+'｜實驗指數，非機率';}
+async function load(){if(busy)return;if(data&&Date.now()-fetched<3600000){render();return;}busy=true;button.disabled=true;statusEl.textContent='正在取得真實氣象資料…';try{const out=[];for(let i=0;i<points.length;i+=20){const p=points.slice(i,i+20);const q=new URLSearchParams({latitude:p.map(x=>x[0]).join(','),longitude:p.map(x=>x[1]).join(','),hourly:fields.join(','),daily:'sunrise,sunset',timezone:'Asia/Taipei',forecast_days:'2'});const res=await fetch('https://api.open-meteo.com/v1/forecast?'+q,{signal:AbortSignal.timeout(25000)});if(!res.ok)throw Error('氣象服務 HTTP '+res.status);const raw=await res.json();const a=Array.isArray(raw)?raw:[raw];if(a.length!==p.length)throw Error('氣象資料點數不符');out.push(...a);}data=out;fetched=Date.now();render();}catch(e){layer.clearLayers();statusEl.textContent='無法取得氣象資料：'+e.message+'。請稍後再試。';}finally{busy=false;button.disabled=false;}}
+period.addEventListener('change',render);button.addEventListener('click',load);statusEl.textContent='請按「取得氣象預報」載入未來24小時晨昏氣象。';
 }
