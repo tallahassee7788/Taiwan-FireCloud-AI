@@ -1,0 +1,38 @@
+<!doctype html>
+<html lang="zh-Hant">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <meta name="theme-color" content="#101a2b" />
+  <title>Taiwan FireCloud AI</title>
+  <link rel="stylesheet" href="https://unpkg.com/leaflet@1.9.4/dist/leaflet.css" />
+  <link rel="stylesheet" href="./style.css" />
+</head>
+<body>
+  <header><div class="brand">Taiwan <b>FireCloud AI</b></div><span class="tag">V1.0 · BETA</span></header>
+  <main>
+    <section class="hero">
+      <p class="eyebrow">TAIWAN SKY CONDITION INTELLIGENCE</p>
+      <h1>晨昏火燒雲預測</h1>
+      <p>以氣象觀測、雲層環境與歷史實況，逐步建立可驗證的預測模型。</p>
+      <div class="controls">
+        <label>預測時段
+          <select id="period"><option value="sunrise">晨間</option><option value="sunset">黃昏</option></select>
+        </label>
+        <label>有效時間（UTC ISO）
+          <input id="validAt" type="datetime-local" />
+        </label>
+        <button id="load">載入預測</button>
+      </div>
+      <div id="status" role="status">尚未連接正式預測 API；目前不顯示虛構機率。</div>
+    </section>
+    <section class="map-wrap"><div id="map" aria-label="台灣預測地圖"></div></section>
+    <section class="footnote">
+      <b>機率說明</b>
+      <p>正式機率需經歷史資料訓練、獨立時間驗證與校準。資料不足時應顯示「尚無可靠預測」，而不是以任意分數代替。</p>
+    </section>
+  </main>
+  <script src="https://unpkg.com/leaflet@1.9.4/dist/leaflet.js"></script>
+  <script src="./app.js"></script>
+</body>
+</html>

@@ -1,0 +1,30 @@
+name: Candidate model training
+on:
+  workflow_dispatch:
+  schedule:
+    - cron: "30 2 * * 1"
+permissions:
+  contents: read
+jobs:
+  train:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+          cache: pip
+      - run: pip install -r requirements.txt
+      - name: Download reviewed training data
+        run: |
+          if [ ! -f data/training_examples.csv ]; then
+            echo "No reviewed training dataset is committed/provided yet."
+            exit 1
+          fi
+      - name: Train and evaluate candidate
+        run: python -m ai.training.train
+      - uses: actions/upload-artifact@v4
+        with:
+          name: firecloud-candidate-${{ github.run_id }}
+          path: artifacts/
+          retention-days: 30
