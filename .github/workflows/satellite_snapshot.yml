@@ -39,7 +39,7 @@ jobs:
                   with urllib.request.urlopen(req,timeout=40) as response:
                       body=response.read(10000001)
                       mime=response.headers.get('Content-Type','')
-                  if len(body)>10000000 or not body.startswith(b'\\xff\\xd8\\xff') or not body.rstrip().endswith(b'\\xff\\xd9'):
+                  if len(body)>10000000 or not body.startswith(bytes.fromhex('ffd8ff')) or not body.rstrip().endswith(bytes.fromhex('ffd9')):
                       print('Source',attempt,'returned non-JPEG data; content type:',mime,'bytes:',len(body))
                       continue
                   data=body
