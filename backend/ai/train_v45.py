@@ -46,7 +46,7 @@ def main():
         except (ValueError, TypeError, KeyError, AttributeError, OverflowError):
             rejected += 1
     a.out.mkdir(parents=True, exist_ok=True)
-    report = {"version":"4.5","source":"historical reanalysis","operational_forecast_validated":False,"accepted":len(rows),"rejected":rejected,"models":{}}
+    report = {"version":"4.6","generated_at":datetime.now(TZ).isoformat(),"source":"historical reanalysis","operational_forecast_validated":False,"accepted":len(rows),"rejected":rejected,"models":{}}
     for period in ("sunrise","sunset"):
         subset = sorted((r for r in rows if r[3]==period),key=lambda r:r[0])
         dates = sorted({r[0].date() for r in subset})
@@ -64,6 +64,12 @@ def main():
         model = lgb.LGBMRegressor(n_estimators=100,num_leaves=7,max_depth=3,min_child_samples=10,learning_rate=.05,random_state=42,n_jobs=2,verbosity=-1)
         model.fit(X,y,feature_name=FIELDS)
         pred = np.clip(model.predict(Xt),0,5)
+        rounded = np.floor(pred + .5).astype(int)
+        actual = yt.astype(int)
+        confusion = np.zeros((6,6),dtype=int)
+        for a_grade,p_grade in zip(actual,rounded):
+            confusion[a_grade,p_grade] += 1
+        info.update(exact_grade_rate=float(np.mean(rounded==actual)),within_one_grade_rate=float(np.mean(abs(rounded-actual)<=1)),bias=float(np.mean(pred-yt)),confusion_matrix=confusion.tolist(),grade_distribution=np.bincount(actual,minlength=6).tolist(),train_grade_distribution=np.bincount(y.astype(int),minlength=6).tolist())
         model.booster_.save_model(str(a.out / (period+".txt")))
         info.update(status="trained_experimental",train=len(train),test=len(test),test_start=str(cutoff),mae=float(np.mean(abs(pred-yt))),rmse=float(np.sqrt(np.mean((pred-yt)**2))),baseline_mae=float(np.mean(abs(np.median(y)-yt))),importance=dict(zip(FIELDS,map(float,model.booster_.feature_importance(importance_type="gain")))))
     (a.out/"report.json").write_text(json.dumps(report,indent=2,ensure_ascii=False),encoding="utf-8")
