@@ -13,29 +13,52 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 5
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v5
       - name: Download official image
         env:
           CWA_API_KEY: ${{ secrets.CWA_API_KEY }}
         run: |
           python - <<'PY'
-          import os, urllib.request, urllib.parse, pathlib, json, datetime
-          key=os.environ.get('CWA_API_KEY')
-          if not key: raise SystemExit('Missing CWA_API_KEY')
-          url='https://opendata.cwa.gov.tw/fileapi/v1/opendataapi/O-C0032-004?'+urllib.parse.urlencode({'Authorization':key,'format':'JPG'})
-          try:
-              with urllib.request.urlopen(url,timeout=45) as response:
-                  data=response.read(10000001)
-          except Exception as e:
-              raise SystemExit('CWA download failed: '+type(e).__name__+' '+str(getattr(e,'code',''))) from None
-          if len(data)>10000000 or not data.startswith(b'\xff\xd8\xff') or not data.endswith(b'\xff\xd9'):
-              raise SystemExit('Response is not a valid JPEG payload')
+          import os, urllib.request, urllib.parse, urllib.error, pathlib, json, datetime, time
+          key=os.environ.get('CWA_API_KEY','').strip()
+          dataset='O-C0032-004'
+          urls=[
+              'https://cwaopendata.s3.ap-northeast-1.amazonaws.com/Observation/'+dataset+'.jpg',
+          ]
+          if key:
+              urls += [
+                  'https://opendata.cwa.gov.tw/fileapi/v1/opendataapi/'+dataset+'?'+urllib.parse.urlencode({'Authorization':key,'downloadType':'WEB','format':'JPG'}),
+                  'https://opendata.cwa.gov.tw/fileapi/v1/opendataapi/'+dataset+'?'+urllib.parse.urlencode({'Authorization':key,'format':'JPG'}),
+              ]
+          else:
+              print('CWA_API_KEY not configured; using published direct image endpoint')
+          data=None
+          for attempt,url in enumerate(urls,1):
+              try:
+                  req=urllib.request.Request(url,headers={'User-Agent':'Taiwan-FireCloud-AI/2.6','Accept':'image/jpeg,image/*'})
+                  with urllib.request.urlopen(req,timeout=40) as response:
+                      body=response.read(10000001)
+                      mime=response.headers.get('Content-Type','')
+                  if len(body)>10000000 or not body.startswith(b'\\xff\\xd8\\xff') or not body.rstrip().endswith(b'\\xff\\xd9'):
+                      print('Source',attempt,'returned non-JPEG data; content type:',mime,'bytes:',len(body))
+                      continue
+                  data=body
+                  print('Image downloaded using source',attempt,'bytes:',len(body))
+                  break
+              except urllib.error.HTTPError as e:
+                  print('Source',attempt,'HTTP',e.code,'(no credentials or URLs printed)')
+              except Exception as e:
+                  print('Source',attempt,'failed:',type(e).__name__)
+          if data is None:
+              raise SystemExit('No valid CWA JPEG available. Official API returned HTTP 404 in previous run; verify dataset download availability on CWA portal.')
           p=pathlib.Path('frontend/satellite')
-          p.mkdir(exist_ok=True)
-          f=p/'O-C0032-004.jpg'
+          p.mkdir(parents=True,exist_ok=True)
+          f=p/(dataset+'.jpg')
           if not f.exists() or f.read_bytes()!=data:
               f.write_bytes(data)
-              (p/'O-C0032-004.json').write_text(json.dumps({'downloaded_at':datetime.datetime.now(datetime.timezone.utc).isoformat()}))
+              (p/(dataset+'.json')).write_text(json.dumps({'downloaded_at':datetime.datetime.now(datetime.timezone.utc).isoformat(),'dataset':dataset}))
+          else:
+              print('CWA image unchanged; preserving existing snapshot timestamp')
           PY
       - name: Publish snapshot
         run: |
