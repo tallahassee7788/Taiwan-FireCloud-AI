@@ -1,1 +1,1 @@
-{"observation_at": "2026-12-08T13:30:00+08:00", "sha256": "4fbf951591e1ceef1a3059d694d82dec084750bfc8d5a9725f455e3026cf1c64", "verified": false}
+{"observation_at": "2026-12-08T13:30:00+08:00", "sha256": "4fbf951591e1ceef1a3059d694d82dec084750bfc8d5a9725f455e3026cf1c64", "verified": false, "time_quality": "metadata_bracketed", "frame_sha256": "c17a1c9cead519f5a4fafbcbc647dfb04aab6cef462ce0274dd92103392618a0"}
