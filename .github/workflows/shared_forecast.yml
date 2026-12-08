@@ -41,6 +41,17 @@ jobs:
           const p=planRetention([m],[{observed_at:new Date(m.fetched+7200000).toISOString(),payload:'{}'}],now,100,100);
           assert.equal(p.archive_candidates,0);assert.equal(p.deletion_enabled,false);
           assert.equal(planRetention([m],[{observed_at:'invalid',payload:'{}'}],now,100,100).blocked,true);
+          const fs=await import('node:fs'),vm=await import('node:vm');
+          const app=fs.readFileSync('frontend/app.js','utf8');
+          const points=[[24,120]],fields=['cloud_cover_low'],ctx=vm.createContext({points,fields});
+          vm.runInContext(app.slice(app.indexOf('function validSharedForecast('),app.indexOf('async function load(){if(busy)')),ctx);
+          const snapshot={points,fetched:now,data:[{hourly:{time:['2026-12-08T12:00'],cloud_cover_low:[20]},daily:{sunrise:[],sunset:[]}}]};
+          assert(ctx.validSharedForecast(snapshot,now));
+          assert(!ctx.validSharedForecast({...snapshot,fetched:now-day},now));
+          assert(!ctx.validSharedForecast({...snapshot,points:[]},now));
+          assert(!ctx.validSharedForecast({...snapshot,data:[]},now));
+          assert(app.includes("['forecast.json','forecast-previous.json']"));
+          console.log('SHARED_FORECAST_REGRESSION passed');
           console.log('Capacity and retention regression passed');
           JS
       - name: Refresh shared cache
