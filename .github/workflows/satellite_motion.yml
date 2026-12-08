@@ -1,8 +1,9 @@
-name: V4.9.3.10 satellite motion validation
+name: V4.9.3.11 satellite motion validation
 on:
   workflow_dispatch:
   schedule:
     - cron: '23 5-11,19-23 * * *'
+    - cron: '8,38 8-9,21-22 * * *'
   push:
     branches: [main]
     paths: ['backend/weather/satellite_motion.py', 'backend/weather/satellite_collect.py', 'backend/weather/satellite_quality.py', 'backend/weather/satellite_prospective.py', '.github/workflows/satellite_motion.yml']
@@ -108,6 +109,16 @@ jobs:
               process(p,meta(t+d.timedelta(minutes=60),a+3),a+3,{},pred,t+d.timedelta(minutes=61))
               s=json.loads((p/'prospective.json').read_text())
               assert all(len(g)==1 for g in s['groups'].values()) and not s['pending']
+          import satellite_prospective as sp
+          with tempfile.TemporaryDirectory() as tmp:
+              p=pathlib.Path(tmp);m=meta(t,a)
+              j=dict(algorithm='structure_tensor_v1',observation_at=m['observation_at'],vectors=[{}])
+              sp.DAILY_PAYLOAD_LIMIT=1
+              process(p,m,a,j,pred,t+d.timedelta(minutes=1))
+              s=json.loads((p/'prospective.json').read_text())
+              assert not s['pending'] and s['budget']['skipped_budget']==3
+              assert s['budget']['payload_bytes']==0
+          print('DAILY_BUDGET_REGRESSION passed')
           print('PROSPECTIVE_REGRESSION passed')
           PY
       - name: Collect real frames
