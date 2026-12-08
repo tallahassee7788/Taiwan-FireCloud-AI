@@ -240,6 +240,7 @@ function lightDemAt(dem,lat,lon){
  const v=dem.elevation[y*dem.width+x];return Number.isFinite(v)&&v>=-100&&v<=9000?v:null;
 }
 function lightTerrain(dem,lat,lon,alt,height){
+ if(alt.alt<0&&(6371000+height)*Math.cos(alt.alt*Math.PI/180)<6371000)return {state:'earth_shadow',count:0};
  if(!dem)return {state:'unknown',count:0};
  let count=0,missing=0;
  for(let km=1;km<=300;km+=1){
@@ -279,6 +280,7 @@ async function refreshLight(){
    if(!points.slice(0,localCount).some(([a,b])=>Math.hypot(y-a,x-b)<.18))continue;
    L.circleMarker([y,x],{radius:1.5,stroke:false,fillColor:p.alt>=-4&&p.alt<=6?'#f59e0b':'#64748b',fillOpacity:.5,interactive:false}).addTo(lightLayer);
   }
+  if(!lightPanel.open){map.removeLayer(lightLayer);return;}
   if(!selected)return;
   const {lat,lng:lon}=selected,p=solarPositionNow(lat,lon,new Date(ms)),ground=lightDemAt(lightDem,lat,lon);
   const line=document.createElement('p');line.textContent='選點太陽高度 '+p.alt.toFixed(2)+'°｜方位 '+p.az.toFixed(2)+'°｜地面高程 '+(ground===null?'未知':ground+'m');out.append(line);
