@@ -1,4 +1,4 @@
-name: V4.9.3.3.1 satellite motion validation
+name: V4.9.3.3.2 satellite motion validation
 on:
   workflow_dispatch:
   schedule:
@@ -31,6 +31,13 @@ jobs:
           v=motion(a,b,600)
           assert len(v)>20
           assert 40<np.median([x['direction_deg'] for x in v])<70
+          tv=motion(a,b,600,{},True,"tensor")
+          assert len(tv)>20
+          assert 40<np.median([x['direction_deg'] for x in tv])<70
+          assert not motion(a,a,600,{},True,"tensor")
+          flat=np.full_like(a,100)
+          assert not motion(flat,flat,600,{},True,"tensor")
+          print('Structure tensor synthetic translation and negative controls passed')
           print('Synthetic displacement regression passed')
           from satellite_collect import pair_quality
           import datetime as dt
@@ -65,8 +72,11 @@ jobs:
               frames.append(a);metas.append(m)
           seconds=(dt.datetime.fromisoformat(metas[1]['observation_at'])-dt.datetime.fromisoformat(metas[0]['observation_at'])).total_seconds()
           assert seconds==1800
-          for enhance in (False,True):
-              d={};v=motion(*frames,seconds,d,enhance)
+          for method,enhance in (("laplacian",False),("laplacian",True),("tensor",True)):
+              d={};v=motion(*frames,seconds,d,enhance,method)
+              if v:
+                  d["speed_percentiles"]=np.percentile([x["speed_kmh"] for x in v],[10,50,90]).tolist()
+                  d["quality_min"]=min(x["quality"] for x in v)
               print('REAL_PAIR_DIAGNOSTICS',json.dumps(d))
           PY
       - name: Collect real frames
