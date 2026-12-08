@@ -1,4 +1,4 @@
-name: V4.9.3.7 satellite direction tests
+name: V4.9.3.8 satellite direction tests
 on:
   workflow_dispatch:
   push:
@@ -17,7 +17,7 @@ jobs:
           node <<'JS'
           const fs=require('fs'),assert=require('assert'),vm=require('vm');
           const c=fs.readFileSync('frontend/app.js','utf8');
-          const s=c.slice(c.indexOf('function irDestination'),c.indexOf('const irPanel='));
+          const s=c.slice(c.indexOf('function irArrowScale'),c.indexOf('const irPanel='));
           const ctx={};vm.createContext(ctx);vm.runInContext(s,ctx);
           const {irDestination,irSolarAz,irSample,irSector,irVector,irConfidence,irAnimationFrame}=ctx;
           const gray=new Uint8Array(292500).fill(100);
@@ -41,6 +41,13 @@ jobs:
           assert.equal(irAnimationFrame(gray,[],0,26,18).coverage,1);
           assert.equal(irAnimationFrame(gray,[],15,26,18).coverage,0);
           assert(irAnimationFrame(gray,neighbors,30,26,18).coverage>0);
+          assert.equal(ctx.irArrowScale(32),1);
+          assert.equal(ctx.irArrowScale(128),.5);
+          assert.equal(ctx.irArrowScale(0),0);
+          assert.equal(ctx.irArrowScale(NaN),0);
+          assert(c.includes("animControl.addTo(map)"));
+          assert(c.includes("animOverlay.setOpacity"));
+          console.log('Arrow cap and map integration source checks passed');
           console.log('Confidence and animation regression passed');
           console.log('Direction sampling and missing-data regression passed');
           JS
