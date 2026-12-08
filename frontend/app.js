@@ -653,6 +653,53 @@ gps.addEventListener('submit',async e=>{
  map.setView(ll,Math.max(map.getZoom(),10));map.fire('click',{latlng:ll});
  if(!data&&!busy)await load();
 });
+// V4.9.4 device location: opt-in, ephemeral, no location upload.
+function deviceFix(p,now){
+ const {latitude:lat,longitude:lon,accuracy}=p?.coords||{};
+ if(![lat,lon,accuracy,p?.timestamp,now].every(Number.isFinite)||Math.abs(lat)>90||Math.abs(lon)>180||accuracy<0||now-p.timestamp>60000||p.timestamp>now+5000)return null;
+ return {lat,lon,accuracy};
+}
+const devicePane=map.createPane('deviceLocation');devicePane.style.zIndex='680';devicePane.style.pointerEvents='none';
+const deviceControl=L.control({position:'bottomright'});
+let deviceWatch=null,deviceEpoch=0,deviceDot=null,deviceCircle=null,deviceLast=null,deviceAnalysisAt=0,deviceAnalysisFix=null;
+deviceControl.onAdd=()=>{
+ const el=L.DomUtil.create('div');el.style.cssText='background:#142436;color:white;padding:8px;border-radius:8px;max-width:min(240px,65vw);font-size:12px';
+ el.innerHTML='<button type="button" data-locate style="min-height:44px;width:100%">◎ 定位我的位置</button><label style="display:block;padding:6px 0"><input type="checkbox" data-follow checked> 跟隨地圖與分析</label><button type="button" data-stop style="min-height:44px;width:100%" disabled>停止定位</button><div role="status" aria-live="polite">定位需授權；座標僅在本頁使用。</div>';
+ L.DomEvent.disableClickPropagation(el);L.DomEvent.disableScrollPropagation(el);
+ const start=el.querySelector('[data-locate]'),stop=el.querySelector('[data-stop]'),follow=el.querySelector('[data-follow]'),msg=el.querySelector('[role=status]');
+ function halt(message){
+  deviceEpoch++;if(deviceWatch!==null)navigator.geolocation.clearWatch(deviceWatch);deviceWatch=null;
+  if(deviceDot)deviceDot.remove();if(deviceCircle)deviceCircle.remove();deviceDot=deviceCircle=deviceLast=deviceAnalysisFix=null;deviceAnalysisAt=0;
+  start.disabled=false;stop.disabled=true;msg.textContent=message;
+ }
+ function analyze(f,center){
+  const ll=L.latLng(f.lat,f.lon);
+  if(center)map.setView(ll,Math.max(map.getZoom(),10));
+  if(!parseGps(f.lat.toFixed(7)+','+f.lon.toFixed(7)))return;
+  gpsInput.value=f.lat.toFixed(6)+', '+f.lon.toFixed(6);
+  map.fire('click',{latlng:ll});deviceAnalysisAt=Date.now();deviceAnalysisFix=f;
+ }
+ start.onclick=()=>{
+  if(!window.isSecureContext||!navigator.geolocation){msg.textContent='此瀏覽器不支援安全定位，請手動輸入 GPS。';return;}
+  if(deviceWatch!==null){if(deviceLast)analyze(deviceLast,true);return;}
+  const epoch=++deviceEpoch;stop.disabled=false;msg.textContent='等待定位授權與裝置座標…';
+  try{deviceWatch=navigator.geolocation.watchPosition(p=>{
+   if(epoch!==deviceEpoch)return;const f=deviceFix(p,Date.now());if(!f){msg.textContent='定位資料過期或無效，等待更新。';return;}
+   const first=!deviceLast;deviceLast=f;const ll=L.latLng(f.lat,f.lon);
+   if(!deviceDot){deviceCircle=L.circle(ll,{pane:'deviceLocation',radius:f.accuracy,color:'#60a5fa',fillColor:'#258aff',fillOpacity:.18,weight:1,interactive:false}).addTo(map);deviceDot=L.circleMarker(ll,{pane:'deviceLocation',radius:8,color:'#fff',weight:3,fillColor:'#1684ff',fillOpacity:1,interactive:false}).addTo(map);}
+   else{deviceDot.setLatLng(ll);deviceCircle.setLatLng(ll).setRadius(f.accuracy);}
+   const inRange=!!parseGps(f.lat.toFixed(7)+','+f.lon.toFixed(7));
+   msg.textContent=f.lat.toFixed(6)+', '+f.lon.toFixed(6)+'｜精度約 '+Math.round(f.accuracy)+' m'+(inRange?'':'｜超出預報範圍');
+   if(first||(follow.checked&&Date.now()-deviceAnalysisAt>=15000&&(!deviceAnalysisFix||map.distance(ll,[deviceAnalysisFix.lat,deviceAnalysisFix.lon])>=Math.max(30,f.accuracy))))analyze(f,true);
+   else if(follow.checked)map.panTo(ll,{animate:false});
+  },e=>{if(epoch!==deviceEpoch)return;const message=e.code===1?'定位權限遭拒，請在瀏覽器設定允許或手動輸入 GPS。':e.code===2?'裝置無法取得位置，請確認定位服務。':'定位逾時，請移至開闊處再試。';halt(message);},{enableHighAccuracy:true,maximumAge:0,timeout:20000});}catch{halt('無法啟動定位，請手動輸入 GPS。');}
+ };
+ stop.onclick=()=>halt('已停止定位並移除藍點。');
+ follow.onchange=()=>{if(follow.checked&&deviceLast)analyze(deviceLast,true);};
+ window.addEventListener('pagehide',()=>halt('已停止定位。'));
+ return el;
+};
+deviceControl.addTo(map);
 const forecastKey='firecloud-forecast-v3:'+JSON.stringify([points,fields]);const cooldownKey='firecloud-api-cooldown';let cooldown=0;try{cooldown=Number(localStorage.getItem(cooldownKey))||0;if(!Number.isFinite(cooldown)||cooldown>Date.now()+86400000){cooldown=0;localStorage.removeItem(cooldownKey);}if(!Number.isFinite(cooldown)||cooldown>Date.now()+86400000||cooldown<Date.now()){cooldown=0;localStorage.removeItem(cooldownKey);}if(!Number.isFinite(cooldown)||cooldown>Date.now()+86400000||cooldown<0){cooldown=0;localStorage.removeItem(cooldownKey);}const saved=JSON.parse(localStorage.getItem(forecastKey)||'null');if(saved&&Array.isArray(saved.data)&&saved.data.length===points.length&&Number.isFinite(saved.fetched)&&Date.now()-saved.fetched<86400000&&saved.data.every(d=>d&&d.hourly&&d.daily)){data=saved.data;fetched=saved.fetched;}}catch{}const stationLayer=L.layerGroup().addTo(map);
 async function showStationFallback(){
  stationLayer.clearLayers();
