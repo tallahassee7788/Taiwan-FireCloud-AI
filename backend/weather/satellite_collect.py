@@ -79,10 +79,31 @@ def audit_prior(old,m,frame):
 
 def run():
     now=dt.datetime.now(dt.timezone.utc)
+    from satellite_solar import publish,eligible,TZ
+    publish(now)
+    if os.environ.get("SATELLITE_SCHEDULED")=="true" and not eligible(now):
+        print("SOLAR_WINDOW_SKIP");return
+    budget_path=P/"request-budget.json"
+    budget=json.loads(budget_path.read_text()) if budget_path.exists() else {}
+    day=now.astimezone(TZ).date().isoformat()
+    if budget.get("day")!=day:budget=dict(day=day,metadata_requests=0,image_requests=0,duplicate_skips=0)
+    def save():budget_path.write_text(json.dumps(budget))
+    if budget["metadata_requests"]+2>40 or budget["image_requests"]>=20:
+        print("REQUEST_BUDGET_SKIP");return
+    budget["metadata_requests"]+=1;save()
     t=metadata()
+    current=P/"current.json"
+    old=json.loads(current.read_text()) if current.exists() else None
+    if old and dt.datetime.fromisoformat(old["observation_at"])==t and old.get("frame_sha256"):
+        saved=cv2.imread(str(P/"current.png"),0)
+        if saved is not None and hashlib.sha256(saved.tobytes()).hexdigest()==old["frame_sha256"]:
+            budget["duplicate_skips"]+=1;save()
+            print("DUPLICATE_METADATA_SKIP",t.isoformat());return
+    budget["image_requests"]+=1;save()
     seen=dt.datetime.now(dt.timezone.utc)
     raw=get(URL,30000000)
     frame,kml=decode(raw)
+    budget['metadata_requests']+=1;save()
     quality=pair_quality(t,metadata(),kml)
     verified=quality=='embedded_confirmed'
     age=(now-t).total_seconds()
