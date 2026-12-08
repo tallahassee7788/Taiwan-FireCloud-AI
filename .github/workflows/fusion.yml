@@ -26,6 +26,16 @@ jobs:
           vm.runInContext(c.slice(c.indexOf('function parseGps('),c.indexOf("gps.addEventListener('submit'")),ctx);
           for(const s of ['24.1477, 120.6736','24.1477，120.6736','24.1477 120.6736'])assert.equal(ctx.parseGps(s).lat,24.1477);
           for(const s of ['120.67,24.15','24,,120','0x18,120','24,','24,124','NaN,120'])assert.equal(ctx.parseGps(s),null);
+          vm.runInContext(c.slice(c.indexOf('function deviceFix('),c.indexOf('const devicePane=')),ctx);
+          const fix={coords:{latitude:24.15,longitude:120.67,accuracy:8},timestamp:100000};
+          assert.equal(ctx.deviceFix(fix,100001).accuracy,8);
+          assert.equal(ctx.deviceFix(fix,160001),null);
+          assert.equal(ctx.deviceFix({...fix,coords:{...fix.coords,accuracy:-1}},100001),null);
+          assert.equal(ctx.deviceFix({...fix,coords:{...fix.coords,latitude:91}},100001),null);
+          assert.equal(ctx.deviceFix(null,100001),null);
+          assert(c.includes("enableHighAccuracy:true,maximumAge:0"));
+          assert(c.includes("navigator.geolocation.clearWatch(deviceWatch)"));
+          console.log('DEVICE_GPS_REGRESSION passed');
           console.log('GPS_PARSE_REGRESSION passed');
           console.log('FUSION_REGRESSION passed');
           JS
