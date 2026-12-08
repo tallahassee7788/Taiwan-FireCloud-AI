@@ -35,7 +35,10 @@ class CWAClient:
             raise RuntimeError(f"CWA API reported failure for {dataset_id}")
         return payload
 
+FILE_DATASET_ALIASES = {"O-A0003-001": {"O-A0003-001", "O-A0003_001"}}
+
 def normalize_file_payload(payload, dataset_id):
+    allowed_ids = FILE_DATASET_ALIASES.get(dataset_id, {dataset_id})
     # Accept only a matching official file envelope or a matching REST envelope.
     if payload.get("result", {}).get("resource_id") == dataset_id:
         return payload
@@ -45,10 +48,10 @@ def normalize_file_payload(payload, dataset_id):
     if not isinstance(root, dict):
         raise ValueError("Invalid file envelope")
     identities = [root[k] for k in ("dataid", "dataId", "dataID") if k in root]
-    print("CWA_FILE_IDENTITY", dataset_id, "fields:", [k for k in ("dataid", "dataId", "dataID") if k in root], "matches:", [v == dataset_id for v in identities])
+    print("CWA_FILE_IDENTITY", dataset_id, "fields:", [k for k in ("dataid", "dataId", "dataID") if k in root], "matches:", [isinstance(v, str) and v in allowed_ids for v in identities])
     safe_ids = [v if isinstance(v, str) and re.fullmatch(r"[A-Za-z0-9_-]{1,40}", v) else "<redacted>" for v in identities]
     print("CWA_FILE_ACTUAL_ID", dataset_id, safe_ids)
-    if not identities or any(v != dataset_id for v in identities):
+    if not identities or any(not isinstance(v, str) or v not in allowed_ids for v in identities):
         raise ValueError("File dataset identity mismatch")
     dataset = root.get("dataset", {})
     stations = dataset.get("Station") or dataset.get("station")

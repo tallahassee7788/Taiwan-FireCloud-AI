@@ -22,6 +22,17 @@ class PipelineTests(unittest.TestCase):
         payload["cwaopendata"]["dataid"] = "O-A0001-001"
         with self.assertRaises(ValueError):
             normalize_file_payload(payload, "O-A0003-001")
+    def test_official_a0003_file_identity(self):
+        stations = [{"StationId": "466940", "ObsTime": {"DateTime": "2026-11-20T03:40:00+08:00"}, "WeatherElement": {"RelativeHumidity": 55}}]
+        payload = {"cwaopendata": {"dataid": "O-A0003_001", "dataset": {"Station": stations}}}
+        result = normalize_file_payload(payload, "O-A0003-001")
+        self.assertEqual(result["result"]["resource_id"], "O-A0003-001")
+        self.assertEqual(result["records"]["Station"], stations)
+        with self.assertRaises(ValueError):
+            normalize_file_payload(payload, "O-A0001-001")
+        payload["cwaopendata"]["dataId"] = "O-A0001-001"
+        with self.assertRaises(ValueError):
+            normalize_file_payload(payload, "O-A0003-001")
     def test_freshness_boundary(self):
         now = datetime(2026, 12, 8, 12, tzinfo=timezone.utc)
         def row(t, humidity):
