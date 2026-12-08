@@ -1,6 +1,6 @@
 // V1.4 experimental non-commercial weather forecast preview.
 const statusEl=document.getElementById('status'), period=document.getElementById('period'), date=document.getElementById('validAt'), button=document.getElementById('load');
-document.querySelector('.tag').textContent='V4.9.3.8 / D1 V1.8.5 · EXPERIMENTAL';
+document.querySelector('.tag').textContent='V4.9.3.9 / D1 V1.8.5 · EXPERIMENTAL';
 document.querySelector('.hero p:not(.eyebrow)').textContent='真實數值天氣預報｜晨昏火燒雲預測指數';
 date.parentElement.hidden=false;
 function forecastBounds(now=Date.now()){const day=Math.floor((now+8*3600000)/86400000)*86400000-8*3600000;return {min:day-86400000,max:day+3*86400000-60000};}
@@ -200,6 +200,28 @@ async function refreshValidation(){
  }catch(e){out.textContent=e.message+'；不顯示模擬數據';}
 }
 validationPanel.querySelector('button').onclick=refreshValidation;validationPanel.addEventListener('toggle',()=>{if(validationPanel.open)refreshValidation();});
+
+const qualityPanel=document.createElement('details');
+qualityPanel.innerHTML='<summary>V4.9.3.9 衛星歷史品質與可信度（實驗）</summary><p>15／30／60分鐘各容許±5分鐘；至少30筆、7個台灣日期、覆蓋20%。可信指標為優於靜止基準比例的 Wilson 下界（未校正時間相關性），不是火燒雲機率。</p><button type="button">更新品質報告</button><div role="status"></div>';
+validationPanel.after(qualityPanel);
+async function refreshQuality(){
+ const out=qualityPanel.querySelector('[role=status]');out.textContent='讀取品質報告…';
+ try{
+ const res=await fetch('./satellite/motion/quality.json',{cache:'no-store',signal:AbortSignal.timeout(8000)});if(!res.ok)throw Error('品質報告尚未發布');
+ const j=await res.json();if(j.version!=='V4.9.3.9'||!Array.isArray(j.groups))throw Error('報告版本不符');
+ out.textContent='衛星融合權重 0%｜歷史回溯驗證';
+ for(const g of j.groups){
+ const p=document.createElement('p'),pct=x=>Number.isFinite(x)?(100*x).toFixed(1)+'%':'資料不足';
+ p.textContent=g.lead_minutes+'分鐘｜'+g.count+'筆／'+g.days+'日｜平均改善 '+pct(g.mean_skill)+'｜優於靜止 '+pct(g.win_rate)+'｜可信下界 '+pct(g.confidence_lower)+'｜'+(!g.calibration_ready?'樣本不足':g.degraded?'退化警示':'未觸發退化警示');out.append(p);
+ const rows=g.trend.filter(x=>Number.isFinite(x.skill));if(!rows.length)continue;
+ const cv=document.createElement('canvas');cv.width=320;cv.height=100;cv.style.cssText='width:100%;max-width:480px';cv.setAttribute('aria-label',g.lead_minutes+'分鐘歷史改善率趨勢');out.append(cv);
+ const ctx=cv.getContext('2d'),lo=Math.min(-.1,...rows.map(x=>x.skill)),hi=Math.max(.1,...rows.map(x=>x.skill)),y=x=>85-70*(x-lo)/(hi-lo);
+ ctx.strokeStyle='#94a3b8';ctx.beginPath();ctx.moveTo(10,y(0));ctx.lineTo(310,y(0));ctx.stroke();ctx.strokeStyle='#38bdf8';ctx.fillStyle='#38bdf8';ctx.beginPath();rows.forEach((r,i)=>{const x=10+300*i/Math.max(1,rows.length-1);if(i)ctx.lineTo(x,y(r.skill));else ctx.moveTo(x,y(r.skill));});ctx.stroke();rows.forEach((r,i)=>{ctx.beginPath();ctx.arc(10+300*i/Math.max(1,rows.length-1),y(r.skill),2,0,Math.PI*2);ctx.fill();});ctx.fillStyle='#94a3b8';ctx.fillText('0%',0,y(0)-3);
+ }
+ }catch(e){out.textContent=e.message;}
+}
+qualityPanel.querySelector('button').onclick=refreshQuality;qualityPanel.addEventListener('toggle',()=>{if(qualityPanel.open)refreshQuality();});
+
 motionPanel.append(document.createTextNode('速度色階：藍 <10、綠 10–30、黃 30–60、橙 60–100、紅 ≥100 km/h；品質越高越不透明；每32像素格保留一筆。'));
 
 /* V4.9.3.4 independent experimental IR directional sampling */
