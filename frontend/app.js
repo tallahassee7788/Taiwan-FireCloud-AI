@@ -1,6 +1,6 @@
 // V1.4 experimental non-commercial weather forecast preview.
 const statusEl=document.getElementById('status'), period=document.getElementById('period'), date=document.getElementById('validAt'), button=document.getElementById('load');
-document.querySelector('.tag').textContent='V4.9.3.13 / D1 V1.8.5 · EXPERIMENTAL';
+document.querySelector('.tag').textContent='V4.9.3.14 / D1 V1.8.5 · EXPERIMENTAL';
 document.querySelector('.hero p:not(.eyebrow)').textContent='真實數值天氣預報｜晨昏火燒雲預測指數';
 date.parentElement.hidden=false;
 function forecastBounds(now=Date.now()){const day=Math.floor((now+8*3600000)/86400000)*86400000-8*3600000;return {min:day-86400000,max:day+3*86400000-60000};}
@@ -228,6 +228,74 @@ function solarPositionNow(lat,lon,now=new Date()){
  const h=((local.getUTCHours()*60+local.getUTCMinutes()+local.getUTCSeconds()/60+eq+4*lon-480)/4-180)*Math.PI/180,p=lat*Math.PI/180;
  return {alt:Math.asin(Math.max(-1,Math.min(1,Math.sin(p)*Math.sin(dec)+Math.cos(p)*Math.cos(dec)*Math.cos(h))))*180/Math.PI,az:(Math.atan2(Math.sin(h),Math.cos(h)*Math.sin(p)-Math.tan(dec)*Math.cos(p))*180/Math.PI+180)%360};
 }
+// V4.9.3.14 independent experimental physical diagnostics.
+function lightRayHeight(height,alt,km){
+ const R=6371000,d=km*1000/R,a=alt*Math.PI/180,den=Math.cos(d)-Math.tan(a)*Math.sin(d);
+ return den>0?(R+height)/den-R:null;
+}
+function lightDemAt(dem,lat,lon){
+ if(!dem)return null;
+ const x=Math.round((lon-dem.west)/dem.step),y=Math.round((dem.north-lat)/dem.step);
+ if(x<0||y<0||x>=dem.width||y>=dem.height)return null;
+ const v=dem.elevation[y*dem.width+x];return Number.isFinite(v)&&v>=-100&&v<=9000?v:null;
+}
+function lightTerrain(dem,lat,lon,alt,height){
+ if(!dem)return {state:'unknown',count:0};
+ let count=0,missing=0;
+ for(let km=1;km<=300;km+=1){
+  const [y,x]=irDestination(lat,lon,alt.az,km),h=lightRayHeight(height,alt.alt,km),z=lightDemAt(dem,y,x);
+  if(h===null||h<0)return {state:'blocked',count,km};
+  if(z===null){missing++;continue;}count++;
+  if(z>h)return {state:'blocked',count,km};
+ }
+ return {state:missing?'unknown':'sampled_clear',count};
+}
+function lightLowAt(lat,lon,ms){
+ let sum=0,w=0;
+ for(let j=0;j<points.length;j++){
+  const [y,x]=points[j],d=Math.hypot(lat-y,(lon-x)*.91);if(d>.65)continue;
+  const h=data?.[j]?.hourly;if(!h)continue;
+  let k=-1,best=1800001;h.time.forEach((t,i)=>{const e=Math.abs(Date.parse(t+'+08:00')-ms);if(e<best){best=e;k=i;}});
+  const v=h.cloud_cover_low?.[k];if(best>1800000||!Number.isFinite(v)||v<0||v>100)continue;
+  const q=1/(.03+d*d);sum+=q*v;w+=q;
+ }
+ return w?sum/w:null;
+}
+const lightPanel=document.createElement('details');lightPanel.innerHTML='<summary>V4.9.3.14 太陽光路與地形（實驗）</summary><button type="button">更新獨立分析圖層</button><div role="status">不影響正式預測；展開後更新。</div>';solarPanel.after(lightPanel);
+const lightLayer=L.layerGroup();let lightDem=null,lightBusy=false;
+async function refreshLight(){
+ if(lightBusy||!lightPanel.open)return;lightBusy=true;
+ const out=lightPanel.querySelector('[role=status]');
+ try{
+  if(!lightDem){try{const r=await fetch('./terrain/dem.json',{signal:AbortSignal.timeout(5000)});if(r.ok){const j=await r.json();if(j.source&&Number.isFinite(j.west)&&Number.isFinite(j.north)&&j.step>0&&j.step<=.02&&Number.isInteger(j.width)&&Number.isInteger(j.height)&&j.width>0&&j.height>0&&j.width*j.height<=1000000&&Array.isArray(j.elevation)&&j.elevation.length===j.width*j.height)lightDem=j;}}catch{}}
+  lightLayer.clearLayers();if(!map.hasLayer(lightLayer))lightLayer.addTo(map);
+  const ms=Date.parse(date.value+'+08:00');if(!Number.isFinite(ms))throw Error('請選擇有效時間');
+  out.textContent='選定時間的太陽位置｜約3公里顯示網格，非氣象原生解析度｜DEM '+(lightDem?lightDem.source:'未提供，地形未知')+'｜雲層高度為假設，不是實測';
+  // Canvas-free bounded grid, independent of official score.
+  for(let y=21.9;y<=26.4;y+=.027)for(let x=118.2;x<=122.1;x+=.03){
+   const p=solarPositionNow(y,x,new Date(ms));
+   if(Math.abs(p.alt)>18)continue;
+   // Only show grid close to existing Taiwan sampling locations.
+   if(!points.slice(0,localCount).some(([a,b])=>Math.hypot(y-a,x-b)<.18))continue;
+   L.circleMarker([y,x],{radius:1.5,stroke:false,fillColor:p.alt>=-4&&p.alt<=6?'#f59e0b':'#64748b',fillOpacity:.5,interactive:false}).addTo(lightLayer);
+  }
+  if(!selected)return;
+  const {lat,lng:lon}=selected,p=solarPositionNow(lat,lon,new Date(ms)),ground=lightDemAt(lightDem,lat,lon);
+  const line=document.createElement('p');line.textContent='選點太陽高度 '+p.alt.toFixed(2)+'°｜方位 '+p.az.toFixed(2)+'°｜地面高程 '+(ground===null?'未知':ground+'m');out.append(line);
+  for(const height of [3000,8000]){
+   const t=lightTerrain(lightDem,lat,lon,p,height),row=document.createElement('p');row.textContent='假設雲高 '+height/1000+'km｜地形 '+t.state+'｜有效地形取樣 '+t.count+'/300';out.append(row);
+   for(const km of [50,100,150,300]){
+    const [y,x]=irDestination(lat,lon,p.az,km),h=lightRayHeight(height,p.alt,km),low=lightLowAt(y,x,ms),node=document.createElement('div');
+    node.textContent=km+'km｜光路海拔 '+(h===null?'未知':Math.round(h)+'m')+'｜低雲量 '+(low===null?'未知':low.toFixed(0)+'%')+'｜'+(h===null?'未知':h<0?'地球遮光':h<=2000?'可能穿越假設低雲層':'高於假設2km低雲上界');
+    out.append(node);L.circleMarker([y,x],{radius:5,color:'#f59e0b',fillOpacity:.6}).bindTooltip(node.textContent).addTo(lightLayer);
+   }
+  }
+  L.polyline([[lat,lon],irDestination(lat,lon,p.az,300)],{color:'#f59e0b',dashArray:'4 6'}).addTo(lightLayer);
+ }catch(e){out.textContent=e.message;}finally{lightBusy=false;}
+}
+lightPanel.querySelector('button').onclick=refreshLight;
+lightPanel.addEventListener('toggle',()=>{if(lightPanel.open)refreshLight();else map.removeLayer(lightLayer);});
+map.on('click',()=>{if(lightPanel.open)refreshLight();});
 let solarMap=null,solarMarkers=null,solarTimer=null;
 solarPanel.addEventListener('toggle',async()=>{clearInterval(solarTimer);if(!solarPanel.open)return;const out=solarPanel.querySelector('[role=status]');try{const get=async n=>{const r=await fetch('./satellite/motion/'+n,{cache:'no-store',signal:AbortSignal.timeout(8000)});if(!r.ok)throw Error('時間表尚未發布');return r.json();};const j=await get('solar-plan.json');if(!solarPanel.open)return;out.textContent='天文近似值｜UTC+8｜延遲緩衝 '+(j.delay_buffer_minutes??0)+'分｜黃金時段太陽高度 −4° 至 +6°';const fmt=s=>new Date(s).toLocaleTimeString('zh-TW',{timeZone:'Asia/Taipei',hour:'2-digit',minute:'2-digit',hour12:false});if(!solarMap){solarMap=L.map(solarPanel.querySelector('.solar-map')).setView([24,120],6);L.tileLayer('https://tile.openstreetmap.org/{z}/{x}/{y}.png',{attribution:'© OpenStreetMap contributors'}).addTo(solarMap);solarMarkers=L.layerGroup().addTo(solarMap);}solarMap.invalidateSize();solarMarkers.clearLayers();const live=[];for(const day of [j.today,j.tomorrow]){const p=document.createElement('p');p.textContent=day.date+'｜'+day.windows.map(w=>(w.event==='sunrise'?'晨':'昏')+' '+fmt(w.start)+'–'+fmt(w.end)).join('｜');out.append(p);for(const [name,s] of Object.entries(day.sites)){if(!Number.isFinite(s.lat)||!s.golden_morning_start)continue;const line=document.createElement('div');const desc=name+'｜天文/航海/民用曙光 '+[s.astronomical_dawn,s.nautical_dawn,s.civil_dawn].map(fmt).join('/')+'｜日出 '+fmt(s.sunrise)+'｜晨金 '+fmt(s.golden_morning_start)+'–'+fmt(s.golden_morning_end)+'｜昏金 '+fmt(s.golden_evening_start)+'–'+fmt(s.golden_evening_end)+'｜日落 '+fmt(s.sunset)+'｜民用/航海/天文暮光 '+[s.civil_dusk,s.nautical_dusk,s.astronomical_dusk].map(fmt).join('/');line.textContent=desc;out.append(line);if(day===j.today){const marker=L.circleMarker([s.lat,s.lon],{radius:7}).addTo(solarMarkers);live.push({marker,s,desc});}}}const tick=()=>{for(const {marker,s,desc} of live){const pos=solarPositionNow(s.lat,s.lon),node=document.createElement('div');node.textContent=desc+'｜即時高度 '+pos.alt.toFixed(1)+'° 方位 '+pos.az.toFixed(1)+'°';marker.setStyle({color:pos.alt>=-4&&pos.alt<=6?'#f59e0b':'#64748b'});marker.bindPopup(node);}};tick();solarTimer=setInterval(tick,60000);const b=await get('request-budget.json');const p=document.createElement('p');p.textContent=b.day+'｜metadata '+b.metadata_requests+'/40｜影像 '+b.image_requests+'/20｜重複跳過 '+b.duplicate_skips;out.append(p);}catch(e){const p=document.createElement('p');p.textContent=e.message;out.append(p);}});
 qualityPanel.querySelector('button').onclick=refreshQuality;qualityPanel.addEventListener('toggle',()=>{if(qualityPanel.open)refreshQuality();});
