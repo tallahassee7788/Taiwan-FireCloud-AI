@@ -1,6 +1,6 @@
 // V1.4 experimental non-commercial weather forecast preview.
 const statusEl=document.getElementById('status'), period=document.getElementById('period'), date=document.getElementById('validAt'), button=document.getElementById('load');
-document.querySelector('.tag').textContent='V4.9.3.10 / D1 V1.8.5 · EXPERIMENTAL';
+document.querySelector('.tag').textContent='V4.9.3.11 / D1 V1.8.5 · EXPERIMENTAL';
 document.querySelector('.hero p:not(.eyebrow)').textContent='真實數值天氣預報｜晨昏火燒雲預測指數';
 date.parentElement.hidden=false;
 function forecastBounds(now=Date.now()){const day=Math.floor((now+8*3600000)/86400000)*86400000-8*3600000;return {min:day-86400000,max:day+3*86400000-60000};}
@@ -202,14 +202,15 @@ async function refreshValidation(){
 validationPanel.querySelector('button').onclick=refreshValidation;validationPanel.addEventListener('toggle',()=>{if(validationPanel.open)refreshValidation();});
 
 const qualityPanel=document.createElement('details');
-qualityPanel.innerHTML='<summary>V4.9.3.10 衛星歷史品質與可信度（實驗）</summary><p>15／30／60分鐘各容許±5分鐘；至少30筆、7個台灣日期、覆蓋20%。可信指標採每日分組 Hoeffding 下界（假設不同日期獨立），不是火燒雲機率。</p><button type="button">更新品質報告</button><div role="status"></div>';
+qualityPanel.innerHTML='<summary>V4.9.3.11 衛星歷史品質與可信度（實驗）</summary><p>15／30／60分鐘各容許±5分鐘；至少30筆、7個台灣日期、覆蓋20%。可信指標採每日分組 Hoeffding 下界（假設不同日期獨立），不是火燒雲機率。</p><button type="button">更新品質報告</button><div role="status"></div>';
 validationPanel.after(qualityPanel);
 async function refreshQuality(){
  const out=qualityPanel.querySelector('[role=status]');out.textContent='讀取品質報告…';
  try{
  const res=await fetch('./satellite/motion/quality.json',{cache:'no-store',signal:AbortSignal.timeout(8000)});if(!res.ok)throw Error('品質報告尚未發布');
- const j=await res.json();if(j.version!=='V4.9.3.9'||!Array.isArray(j.groups))throw Error('報告版本不符');
+ const j=await res.json();if(!['V4.9.3.9','V4.9.3.11'].includes(j.version)||!Array.isArray(j.groups))throw Error('報告版本不符');
  out.textContent='衛星融合權重 0%｜'+(j.prospective_only?'預先封存驗證':'舊版回溯驗證');
+ const a=j.acquisition,b=j.resources;const info=document.createElement('p');info.textContent=(a?'最近取得延遲 '+(a.latest_delay_seconds/60).toFixed(1)+'分｜首次取得延遲中位數 '+(a.median_first_seen_seconds/60).toFixed(1)+'分｜'+a.samples.length+'筆':'尚無延遲統計')+(b?'｜每日封存 '+(b.budget?.payload_bytes??0)+' / '+b.daily_payload_limit+' Bytes｜排程 '+b.scheduled_runs_per_day+'次/日｜帳號剩餘額度未知':'');out.append(info);
  for(const g of j.groups){
  const p=document.createElement('p'),pct=x=>Number.isFinite(x)?(100*x).toFixed(1)+'%':'資料不足';
  p.textContent=g.lead_minutes+'分鐘｜'+g.count+'筆／'+g.days+'日｜平均改善 '+pct(g.mean_skill)+'｜優於靜止 '+pct(g.win_rate)+'｜可信下界 '+pct(g.confidence_lower)+'｜'+(!g.calibration_ready?'樣本不足':g.degraded?'退化警示':'未觸發退化警示');out.append(p);
