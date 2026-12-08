@@ -39,7 +39,13 @@ def normalize_file_payload(payload, dataset_id):
     if payload.get("result", {}).get("resource_id") == dataset_id:
         return payload
     root = payload.get("cwaopendata", payload)
-    if root.get("dataid") != dataset_id:
+    # Log only structural keys and allowlisted dataset identifiers, never raw values.
+    print("CWA_FILE_ENVELOPE", dataset_id, "top:", sorted(payload), "root:", sorted(root) if isinstance(root, dict) else type(root).__name__)
+    if not isinstance(root, dict):
+        raise ValueError("Invalid file envelope")
+    identities = [root[k] for k in ("dataid", "dataId", "dataID") if k in root]
+    print("CWA_FILE_IDENTITY", dataset_id, "fields:", [k for k in ("dataid", "dataId", "dataID") if k in root], "matches:", [v == dataset_id for v in identities])
+    if not identities or any(v != dataset_id for v in identities):
         raise ValueError("File dataset identity mismatch")
     dataset = root.get("dataset", {})
     stations = dataset.get("Station") or dataset.get("station")

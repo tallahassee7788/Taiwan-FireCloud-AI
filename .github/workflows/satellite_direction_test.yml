@@ -45,9 +45,13 @@ jobs:
           assert.equal(ctx.irArrowScale(128),.5);
           assert.equal(ctx.irArrowScale(0),0);
           assert.equal(ctx.irArrowScale(NaN),0);
-          assert(c.includes("animControl.addTo(map)"));
-          assert(c.includes("animOverlay.setOpacity"));
-          console.log('Arrow cap and map integration source checks passed');
+          // V4.9.4 intentionally removed dynamic playback (bce6f98).
+          // Retain numerical animation tests and verify the remaining map integration.
+          assert(!c.includes("animControl.addTo(map)"));
+          assert(c.includes("irRays=L.layerGroup().addTo(map)"));
+          assert(c.includes("irRays.clearLayers()"));
+          assert(c.includes(".addTo(irRays)"));
+          console.log('Arrow cap and retained static map integration source checks passed');
           console.log('Confidence and animation regression passed');
           console.log('Direction sampling and missing-data regression passed');
           JS

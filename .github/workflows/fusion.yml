@@ -43,5 +43,15 @@ jobs:
           assert.equal(ctx.shadowTexture([],null,15).weight,0);
           assert(c.includes('ensureLightDem()'));
           console.log('DEM_UNKNOWN_AND_SATELLITE_REGRESSION passed');
+          vm.runInContext(c.slice(c.indexOf('function fuseHumidity('),c.indexOf('const fusionControl=')),ctx);
+          const now=Date.parse('2026-12-08T13:00:00Z'), v=[20,40,60,10000,0,50];
+          const station={lat:24,lon:120,humidity_pct:80,observed_at:new Date(now-60000).toISOString()};
+          const stale={...station,observed_at:new Date(now-10800001).toISOString()};
+          assert.equal(ctx.fuseHumidity(24,120,now,now,v,[stale],50).weight,0);
+          assert.equal(ctx.fuseHumidity(24,120,now,now,v,[],50).weight,0);
+          assert(ctx.fuseHumidity(24,120,now,now,v,[station],50).weight>0);
+          assert(ctx.cwaHealthLabel([stale],now).includes('僅使用氣象模型'));
+          assert(ctx.cwaHealthLabel([station],now).includes('1 站'));
+          console.log('CWA_DEGRADE_RECOVER_REGRESSION passed');
           console.log('FUSION_REGRESSION passed');
           JS
