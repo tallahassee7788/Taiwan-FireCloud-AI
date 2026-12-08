@@ -1,0 +1,46 @@
+name: D1 V1.6.6 forecast regression
+on:
+  workflow_dispatch:
+  push:
+    branches: [main]
+    paths:
+      - '.github/workflows/reports_forecast_verify.yml'
+permissions:
+  contents: read
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v5
+      - run: node --check backend/reports/worker.mjs && node --check frontend/app.js
+      - run: |
+          node --input-type=module <<'JS'
+          import assert from 'node:assert/strict';
+          import fs from 'node:fs';
+          const {quality,selectForecast,forecastFields}=await import('data:text/javascript;base64,'+Buffer.from(fs.readFileSync('backend/reports/worker.mjs','utf8')+'\nexport {quality,selectForecast,forecastFields};').toString('base64'));
+          const r={latitude:24,longitude:121,grade:3,period:'sunrise',review_status:'verified',observed_at:'2020-01-01T00:10:00Z',payload:'{}'};
+          const m={fetched:Date.parse('2019-12-31T20:00:00Z'),point_count:1,sha256:'a'.repeat(64)};
+          const s={fetched:m.fetched,points:[[24,121]],data:[{latitude:24,longitude:121,utc_offset_seconds:28800,hourly:{time:['2020-01-01T08:00'],...Object.fromEntries(forecastFields.map(k=>[k,[20]]))}}]};
+          const f=selectForecast(r,s,m);assert(f);assert.equal(f.lead_hours,4);
+          assert.equal(quality({...r,payload:JSON.stringify({forecast_match:f})}).eligible,true);
+          assert.equal(quality({...r,review_status:'pending',payload:JSON.stringify({forecast_match:f})}).eligible,false);
+          assert.equal(quality({...r,longitude:120,payload:JSON.stringify({forecast_match:f})}).eligible,false);
+          assert.equal(quality(r).eligible,false);
+          assert.equal(selectForecast({...r,latitude:25},s,m),null);
+          const late={...m,fetched:Date.parse('2020-01-01T00:05:00Z')};assert.equal(selectForecast(r,{...s,fetched:late.fetched},late),null);
+          s.data[0].hourly.visibility=[null];assert.equal(selectForecast(r,s,m),null);
+          console.log('Forecast temporal, spatial, feature and review gates passed');
+          JS
+      - name: Read-only D1 archive audit
+        env:
+          TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+          ACCOUNT: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
+          DB: ${{ secrets.CLOUDFLARE_D1_DATABASE_ID }}
+        run: |
+          node --input-type=module <<'JS'
+          const {TOKEN,ACCOUNT,DB}=process.env;
+          async function q(sql){const r=await fetch('https://api.cloudflare.com/client/v4/accounts/'+ACCOUNT+'/d1/database/'+DB+'/query',{method:'POST',headers:{Authorization:'Bearer '+TOKEN,'Content-Type':'application/json'},body:JSON.stringify({sql}),signal:AbortSignal.timeout(30000)});if(!r.ok)throw Error('D1 HTTP '+r.status);const j=await r.json();if(!j.success)throw Error('D1 query failed');return j.result[0].results;}
+          const tables=await q("SELECT name FROM sqlite_master WHERE name IN ('forecast_archive_manifest','forecast_archive_chunks')");
+          console.log('Archive tables:',tables.length);
+          if(tables.length===2){console.log('Archive summary:',JSON.stringify(await q('SELECT COUNT(*) AS snapshots,MIN(fetched) AS earliest_ms,MAX(fetched) AS latest_ms,COALESCE(SUM(bytes),0) AS bytes FROM forecast_archive_manifest'))));console.log('Temporal candidates:',JSON.stringify(await q("SELECT COUNT(*) AS reports, SUM(CASE WHEN EXISTS(SELECT 1 FROM forecast_archive_manifest m WHERE m.fetched BETWEEN unixepoch(r.observed_at)*1000-86400000 AND unixepoch(r.observed_at)*1000-3600000) THEN 1 ELSE 0 END) AS with_candidate FROM central_reports"))));}
+          JS
