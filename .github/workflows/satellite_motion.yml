@@ -1,8 +1,8 @@
-name: V4.9.3.1 satellite motion validation
+name: V4.9.3.3 satellite motion validation
 on:
   workflow_dispatch:
   schedule:
-    - cron: '23,53 * * * *'
+    - cron: '23 5-10,19-23 * * *'
   push:
     branches: [main]
     paths: ['backend/weather/satellite_motion.py', 'backend/weather/satellite_collect.py', '.github/workflows/satellite_motion.yml']
@@ -18,7 +18,8 @@ jobs:
     steps:
       - uses: actions/checkout@v5
       - run: pip install numpy opencv-python-headless
-      - name: Test motion and inspect real official KMZ
+      - name: Test motion and timestamp gates
+        if: github.event_name != 'schedule'
         run: |
           python - <<'PY'
           import sys, urllib.request, json
@@ -31,14 +32,16 @@ jobs:
           assert len(v)>20
           assert 40<np.median([x['direction_deg'] for x in v])<70
           print('Synthetic displacement regression passed')
-          url='https://cwaopendata.s3.ap-northeast-1.amazonaws.com/Observation/O-B0033-003.kmz'
-          with urllib.request.urlopen(url,timeout=40) as r:
-              raw=r.read(30000001)
-          if len(raw)>30000000: raise ValueError('KMZ size limit')
-          frame,t=decode(raw)
-          print('Real KMZ decoded:',frame.shape,'KML timestamp:',t)
-          if t is None: print('Observation time unverified; motion withheld')
-          print('Real two-frame motion not yet validated')
+          from satellite_collect import pair_quality
+          import datetime as dt
+          t=dt.datetime.now(dt.timezone.utc)
+          assert pair_quality(t,t,None)=='metadata_bracketed'
+          assert pair_quality(t,t,t)=='embedded_confirmed'
+          try:
+              pair_quality(t,t+dt.timedelta(minutes=10),None)
+          except ValueError: pass
+          else: raise AssertionError('mismatch accepted')
+          print('Timestamp gates passed')
           PY
       - name: Collect real frames
         env:
