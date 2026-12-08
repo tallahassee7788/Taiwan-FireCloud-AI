@@ -145,6 +145,10 @@ def main():
             continue
         if loc not in latest or observed > latest[loc]["observed_at"]:
             latest[loc] = dict(id=loc, dataset_id=dataset, delivery_source=p.get("delivery_source", "rest"), lat=lat, lon=lon, observed_at=observed, name=p.get("name"), humidity_pct=p["humidity_pct"], temperature_c=p.get("temperature_c"), wind_speed_mps=p.get("wind_speed_mps"))
+    health = dict(checked_at=now.isoformat(), status="healthy" if latest else "degraded", fresh_stations=len(latest), freshness_limit_minutes=180, reason=None if latest else "no_fresh_valid_humidity", prediction_mode="cwa_optional" if latest else "model_only")
+    health_path = Path("frontend/weather/cwa-health.json")
+    health_path.parent.mkdir(parents=True, exist_ok=True)
+    health_path.write_text(json.dumps(health, ensure_ascii=False), encoding="utf-8")
     if not latest:
         raise SystemExit("No fresh valid humidity stations; existing publication preserved")
     out = Path("frontend/weather/cwa.json")

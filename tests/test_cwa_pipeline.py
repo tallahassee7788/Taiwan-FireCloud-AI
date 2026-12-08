@@ -11,6 +11,10 @@ class PipelineTests(unittest.TestCase):
         self.assertEqual(normalize_file_payload(payload, "O-A0001-001")["records"]["Station"], stations)
         with self.assertRaises(ValueError):
             normalize_file_payload(payload, "O-A0003-001")
+    def test_file_nested_stations(self):
+        stations = [{"StationId": "A"}]
+        payload = {"cwaopendata": {"dataid": "O-A0003-001", "dataset": {"Stations": {"Station": stations}}}}
+        self.assertEqual(normalize_file_payload(payload, "O-A0003-001")["records"]["Station"], stations)
     def test_freshness_boundary(self):
         now = datetime(2026, 12, 8, 12, tzinfo=timezone.utc)
         def row(t, humidity):

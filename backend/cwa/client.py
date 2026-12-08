@@ -42,7 +42,13 @@ def normalize_file_payload(payload, dataset_id):
     if root.get("dataid") != dataset_id:
         raise ValueError("File dataset identity mismatch")
     dataset = root.get("dataset", {})
-    stations = dataset.get("Station")
+    stations = dataset.get("Station") or dataset.get("station")
+    if stations is None and isinstance(dataset.get("Stations"), dict):
+        stations = dataset["Stations"].get("Station")
+    if isinstance(stations, dict) and "StationId" in stations:
+        stations = [stations]
+    if not isinstance(stations, list) or not stations:
+        print("CWA_FILE_SCHEMA", dataset_id, "root keys:", sorted(root), "dataset keys:", sorted(dataset) if isinstance(dataset, dict) else type(dataset).__name__)
     if not isinstance(stations, list) or not stations:
         raise ValueError("Missing file station array")
     print("CWA_FILE_METADATA", dataset_id, "sent:", root.get("sent"))
