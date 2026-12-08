@@ -2,7 +2,7 @@ name: V4.9.3.3 satellite motion validation
 on:
   workflow_dispatch:
   schedule:
-    - cron: '23 5-10,19-23 * * *'
+    - cron: '23 5-11,19-23 * * *'
   push:
     branches: [main]
     paths: ['backend/weather/satellite_motion.py', 'backend/weather/satellite_collect.py', '.github/workflows/satellite_motion.yml']
