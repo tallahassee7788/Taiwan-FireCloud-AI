@@ -1,4 +1,4 @@
-name: V4.9.3.4 satellite direction tests
+name: V4.9.3.7 satellite direction tests
 on:
   workflow_dispatch:
   push:
@@ -19,7 +19,7 @@ jobs:
           const c=fs.readFileSync('frontend/app.js','utf8');
           const s=c.slice(c.indexOf('function irDestination'),c.indexOf('const irPanel='));
           const ctx={};vm.createContext(ctx);vm.runInContext(s,ctx);
-          const {irDestination,irSolarAz,irSample,irSector,irVector}=ctx;
+          const {irDestination,irSolarAz,irSample,irSector,irVector,irConfidence,irAnimationFrame}=ctx;
           const gray=new Uint8Array(292500).fill(100);
           assert.equal(irSample(gray,24,120).mean,100);
           assert.equal(irSample(gray,10,120),null);
@@ -33,5 +33,14 @@ jobs:
           assert(irVector(vectors[0]));
           assert(!irVector({...vectors[0],quality:.2}));
           assert(irSector(gray,vectors,24,120,270,60).every(x=>x.mean===100));
+          const v={lat:24,lon:120,speed_kmh:20,direction_deg:90,quality:.8};
+          const neighbors=[v,...[.1,.2,.3].map(d=>({...v,lat:24+d}))];
+          assert(irConfidence(neighbors,0)[0].agreement===1);
+          assert(irConfidence([{...v,direction_deg:270},...neighbors.slice(1)],0)[0].anomaly);
+          assert(irConfidence(neighbors,3600000).every(v=>v.confidence===0));
+          assert.equal(irAnimationFrame(gray,[],0,26,18).coverage,1);
+          assert.equal(irAnimationFrame(gray,[],15,26,18).coverage,0);
+          assert(irAnimationFrame(gray,neighbors,30,26,18).coverage>0);
+          console.log('Confidence and animation regression passed');
           console.log('Direction sampling and missing-data regression passed');
           JS
