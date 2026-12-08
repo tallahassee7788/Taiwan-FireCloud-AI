@@ -1,7 +1,7 @@
 name: V4.9.3.14 solar ray regression
 on:
   push:
-    paths: ['frontend/app.js', '.github/workflows/solar_ray.yml']
+    paths: ['frontend/app.js', 'frontend/terrain/dem.json', '.github/workflows/solar_ray.yml']
   workflow_dispatch:
 permissions:
   contents: read
@@ -30,5 +30,21 @@ jobs:
           assert.equal(ctx.lightTerrain(null,24,120,{az:90,alt:0},3000).state,'unknown');
           assert.equal(ctx.lightTerrain(dem,24,120,{az:90,alt:-10},3000).state,'earth_shadow');
           assert.equal(ctx.lightTerrain(dem,24,120,{az:90,alt:0},3000).state,'unknown');
+          if(fs.existsSync('frontend/terrain/dem.json')){
+            const j=JSON.parse(fs.readFileSync('frontend/terrain/dem.json'));
+            const raw=require('zlib').gunzipSync(Buffer.from(j.payload,'base64'));
+            assert.equal(raw.length,j.width*j.height*2);
+            assert.equal(require('crypto').createHash('sha256').update(raw).digest('hex'),j.sha256);
+            j.elevation=Array.from({length:j.width*j.height},(_,i)=>raw.readInt16LE(i*2));
+            const ground=ctx.lightDemAt(j,23.5,120.45);
+            assert(ground!==null&&ground<500);
+            const east=ctx.lightTerrain(j,23.5,120.45,{az:90,alt:0.5},ground+2);
+            assert.equal(east.state,'blocked');
+            const mid=ctx.lightTerrain(j,23.5,120.45,{az:90,alt:-4},3000);
+            assert.equal(mid.state,'earth_shadow');
+            const high=ctx.lightTerrain(j,23.5,120.45,{az:90,alt:-1},8000);
+            assert.equal(high.state,'sampled_clear');
+            console.log('REAL_DEM_REGRESSION passed',JSON.stringify({ground,east,mid,high}));
+          }else console.log('REAL_DEM_REGRESSION unavailable: no published DEM');
           console.log('SOLAR_RAY_REGRESSION passed');
           JS
