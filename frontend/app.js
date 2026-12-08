@@ -1,6 +1,6 @@
 // V1.4 experimental non-commercial weather forecast preview.
 const statusEl=document.getElementById('status'), period=document.getElementById('period'), date=document.getElementById('validAt'), button=document.getElementById('load');
-document.querySelector('.tag').textContent='V4.9.3.6 / D1 V1.8.5 · EXPERIMENTAL';
+document.querySelector('.tag').textContent='V4.9.3.7 / D1 V1.8.5 · EXPERIMENTAL';
 document.querySelector('.hero p:not(.eyebrow)').textContent='真實數值天氣預報｜晨昏火燒雲預測指數';
 date.parentElement.hidden=false;
 function forecastBounds(now=Date.now()){const day=Math.floor((now+8*3600000)/86400000)*86400000-8*3600000;return {min:day-86400000,max:day+3*86400000-60000};}
@@ -136,16 +136,16 @@ async function refreshMotion(){
   const age=Date.now()-Date.parse(j.observation_at);
   if((j.verified!==true&&!(j.experimental===true&&j.time_quality==='metadata_bracketed'))||!Number.isFinite(age)||age<0||age>3600000||!Array.isArray(j.vectors))throw Error('尚無可信且新鮮的雙影像向量');
   let count=0;const occupied=new Set();
-  for(const v of j.vectors.slice(0,1000)){
+  for(const v of irConfidence(j.vectors.slice(0,1000),age)){
    if(![v.lat,v.lon,v.speed_kmh,v.direction_deg,v.quality].every(Number.isFinite)||v.lat<20||v.lat>29||v.lon<114||v.lon>127||v.speed_kmh<1||v.speed_kmh>200||v.quality<.6||v.direction_deg<0||v.direction_deg>=360)continue;
    if(!irVector(v))continue;
    const pixel=map.latLngToContainerPoint([v.lat,v.lon]),cell=Math.floor(pixel.x/32)+':'+Math.floor(pixel.y/32);
    if(occupied.has(cell))continue;occupied.add(cell);
-   const color=v.speed_kmh<10?'#38bdf8':v.speed_kmh<30?'#22c55e':v.speed_kmh<60?'#eab308':v.speed_kmh<100?'#f97316':'#ef4444',opacity=.35+.65*(v.quality-.6)/.4;
+   const color=v.speed_kmh<10?'#38bdf8':v.speed_kmh<30?'#22c55e':v.speed_kmh<60?'#eab308':v.speed_kmh<100?'#f97316':'#ef4444',opacity=.25+.75*v.confidence;
    const a=v.direction_deg*Math.PI/180,k=v.speed_kmh/6/111.2*Number(motionScale.value),dy=k*Math.cos(a),dx=k*Math.sin(a)/Math.cos(v.lat*Math.PI/180),end=[v.lat+dy,v.lon+dx];
    const line=L.polyline([[v.lat,v.lon],end],{color,opacity,weight:2}).addTo(motionLayer);
    for(const sign of [-1,1]){const h=a+Math.PI+sign*.5;L.polyline([end,[end[0]+k*.3*Math.cos(h),end[1]+k*.3*Math.sin(h)/Math.cos(v.lat*Math.PI/180)]],{color,opacity,weight:2,interactive:false}).addTo(motionLayer);}
-   line.bindTooltip(v.speed_kmh.toFixed(1)+' km/h｜'+v.direction_deg.toFixed(0)+'°｜IR 紋理移動');count++;
+   line.bindTooltip(v.speed_kmh.toFixed(1)+' km/h｜'+v.direction_deg.toFixed(0)+'°｜IR 紋理移動｜局部可信指標 '+Math.round(v.confidence*100)+'%｜鄰居 '+v.neighbors+(v.anomaly?'｜異常候選':''));count++;
   }
   motionMsg.textContent=(j.verified===true?'內嵌時間確認':'官方 XML 前後一致，影像時間未獨立確認（實驗）')+'｜顯示向量 '+count+' / '+j.vectors.filter(irVector).length+'｜箭頭為10分鐘位移 × '+motionScale.value+'｜非已驗證雲層風場';
  }catch(e){if(seq===motionSeq)motionMsg.textContent=e.message+'；不顯示推測向量';}
@@ -219,6 +219,33 @@ function irSample(gray,lat,lon){
  return {mean:sum/25,sd:Math.sqrt(Math.max(0,sq/25-(sum/25)**2))};
 }
 function irVector(v){return [v.lat,v.lon,v.speed_kmh,v.direction_deg,v.quality].every(Number.isFinite)&&v.lat>=20&&v.lat<=29&&v.lon>=114&&v.lon<=127&&v.speed_kmh>=1&&v.speed_kmh<=200&&v.direction_deg>=0&&v.direction_deg<360&&v.quality>=.6&&v.quality<=1;}
+
+function irConfidence(vectors,age){
+ return vectors.filter(irVector).map(v=>{
+  const near=vectors.filter(u=>u!==v&&irVector(u)).map(u=>({u,d:111.2*Math.hypot(u.lat-v.lat,(u.lon-v.lon)*Math.cos(v.lat*Math.PI/180))})).filter(q=>q.d<=100).sort((a,b)=>a.d-b.d).slice(0,6);
+  const agreement=near.length?near.reduce((s,{u})=>s+(Math.cos((u.direction_deg-v.direction_deg)*Math.PI/180)+1)/2,0)/near.length:null;
+  const speeds=near.map(q=>q.u.speed_kmh).sort((a,b)=>a-b),median=speeds[Math.floor(speeds.length/2)];
+  const anomaly=near.length>=3&&(agreement<.35||v.speed_kmh>Math.max(30,median*3));
+  return {...v,agreement,neighbors:near.length,anomaly,confidence:v.quality*(agreement===null?.4:.4+.6*agreement)*Math.max(0,1-age/3600000)*(anomaly?.25:1)};
+ });
+}
+function irAnimationFrame(gray,vectors,minutes,width=260,height=180){
+ const out=new Uint8ClampedArray(width*height*4);let count=0;
+ for(let y=0;y<height;y++)for(let x=0;x<width;x++){
+  let lat=28.99-y*449/(height-1)*.02,lon=114.01+x*649/(width-1)*.02;
+  if(minutes){
+   const near=vectors.map(v=>({v,d:111.2*Math.hypot(v.lat-lat,(v.lon-lon)*Math.cos(lat*Math.PI/180))})).filter(q=>q.d<=45).sort((a,b)=>a.d-b.d).slice(0,3);
+   if(!near.length)continue;
+   let e=0,n=0,w=0;for(const q of near){const k=q.v.quality/(5+q.d),a=q.v.direction_deg*Math.PI/180;e+=k*q.v.speed_kmh*Math.sin(a);n+=k*q.v.speed_kmh*Math.cos(a);w+=k;}
+   [lat,lon]=irDestination(lat,lon,Math.atan2(-e,-n)*180/Math.PI,Math.hypot(e,n)/w*minutes/60);
+  }
+  const sx=Math.round((lon-114.01)/.02),sy=Math.round((28.99-lat)/.02);
+  if(sx<0||sx>=650||sy<0||sy>=450)continue;
+  const i=(y*width+x)*4;out[i]=out[i+1]=out[i+2]=gray[sy*650+sx];out[i+3]=255;count++;
+ }
+ return {out,coverage:count/(width*height)};
+}
+
 function irSector(gray,vectors,lat,lon,az,minutes){
  return [50,100,150,300].map(km=>{
   const samples=[];let supported=0;
@@ -270,6 +297,26 @@ async function refreshIR(){
 }
 irPanel.querySelector('button').onclick=refreshIR;irPanel.addEventListener('toggle',refreshIR);
 date.addEventListener('change',refreshIR);period.addEventListener('change',refreshIR);setInterval(()=>{if(irPanel.open)refreshIR();},60000);
+
+
+const anim=document.createElement('details');anim.innerHTML='<summary>V4.9.3.7 衛星位移動畫（實驗）</summary><p>真實 IR 起始影像；後續為等速外推，透明區無足夠向量。非實際未來影像。</p><button type="button">載入動畫</button> <button type="button">停止</button><p role="status"></p><canvas width="260" height="180" style="width:100%;max-width:650px;background:#172033"></canvas>';
+irPanel.after(anim);let animSeq=0,animTimer=null;
+function stopAnim(){animSeq++;clearInterval(animTimer);animTimer=null;}
+anim.querySelectorAll('button')[1].onclick=stopAnim;anim.addEventListener('toggle',()=>{if(!anim.open)stopAnim();});
+anim.querySelector('button').onclick=async()=>{
+ stopAnim();const seq=animSeq,msg=anim.querySelector('[role=status]'),cv=anim.querySelector('canvas'),ctx=cv.getContext('2d');ctx.clearRect(0,0,260,180);msg.textContent='讀取衛星…';
+ try{
+ const read=async n=>{const r=await fetch('./satellite/motion/'+n,{cache:'no-store',signal:AbortSignal.timeout(8000)});if(!r.ok)throw Error('衛星資料不可用');return r;};
+ const [m,j,p]=await Promise.all([read('current.json').then(r=>r.json()),read('vectors.json').then(r=>r.json()),read('current.png').then(r=>r.blob())]);
+ const age=Date.now()-Date.parse(m.observation_at);
+ if(!Number.isFinite(age)||age<0||age>3600000||m.observation_at!==j.observation_at||j.algorithm!=='structure_tensor_v1'||!['metadata_bracketed','embedded_confirmed'].includes(m.time_quality)||!Array.isArray(j.vectors))throw Error('衛星過期或不同步');
+ const b=await createImageBitmap(p),tmp=document.createElement('canvas');tmp.width=650;tmp.height=450;if(b.width!==650||b.height!==450){b.close();throw Error('網格不符');}const tc=tmp.getContext('2d');tc.drawImage(b,0,0);b.close();const rgba=tc.getImageData(0,0,650,450).data,gray=Uint8Array.from({length:292500},(_,i)=>rgba[i*4]);
+ const hash=Array.from(new Uint8Array(await crypto.subtle.digest('SHA-256',gray)),x=>x.toString(16).padStart(2,'0')).join('');if(hash!==m.frame_sha256)throw Error('影像完整性不符');
+ const vectors=j.vectors.filter(irVector).slice(0,1000);if(!vectors.length)throw Error('無合格向量');
+ const frames=[];for(const t of [0,15,30,60]){await new Promise(r=>setTimeout(r,0));if(seq!==animSeq)return;frames.push({t,...irAnimationFrame(gray,vectors,t)});}
+ let i=0;const draw=()=>{if(Date.now()-Date.parse(m.observation_at)>3600000){stopAnim();ctx.clearRect(0,0,260,180);msg.textContent='衛星已過期';return;}const f=frames[i++%frames.length];ctx.putImageData(new ImageData(f.out,260,180),0,0);msg.textContent=m.observation_at+'｜+'+f.t+'分 '+(f.t?'估測':'實況')+'｜覆蓋 '+(f.coverage*100).toFixed(1)+'%｜權重0%';};draw();animTimer=setInterval(draw,1200);
+ }catch(e){if(seq===animSeq)msg.textContent=e.message;}
+};
 
 // Satellite fusion gate: source publication time is not observation time.
 function satelliteGate(meta,now,event){
