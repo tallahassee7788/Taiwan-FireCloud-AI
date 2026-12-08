@@ -311,12 +311,12 @@ animControl.onAdd=()=>{
  L.DomEvent.disableClickPropagation(el);L.DomEvent.disableScrollPropagation(el);
  const q=s=>el.querySelector(s),msg=q('[role=status]'),axis=q('[data-axis]'),play=q('[data-play]'),live=q('[data-live]'),alpha=q('[data-alpha]');
  function pause(){clearInterval(animTimer);animTimer=null;play.textContent='播放';}
- function close(){animSeq++;pause();clearInterval(animExpiry);animExpiry=null;animFrames=[];animMeta=null;if(animOverlay){map.removeLayer(animOverlay);animOverlay=null;}axis.disabled=play.disabled=live.disabled=true;msg.textContent='動態衛星已關閉';}
+ function close(){animSeq++;pause();clearInterval(animExpiry);animExpiry=null;animFrames=[];animMeta=null;if(animOverlay){map.removeLayer(animOverlay);animOverlay=null;satGroup.addTo(map);}axis.disabled=play.disabled=live.disabled=true;msg.textContent='動態衛星已關閉';}
  function draw(i){
   if(!animMeta||!animFrames.length)return;
   if(Date.now()-Date.parse(animMeta.observation_at)>3600000){close();msg.textContent='衛星已過期';return;}
   animIndex=i;axis.value=i;const f=animFrames[i];q('[data-time]').textContent=f.t?'+'+f.t+'分估測':'實況';
-  if(animOverlay)animOverlay.setUrl(f.url);else animOverlay=L.imageOverlay(f.url,[[20,114],[29,127]],{pane:'satellite',opacity:Number(alpha.value)/100,interactive:false}).addTo(map);
+  if(animOverlay)animOverlay.setUrl(f.url);else {map.removeLayer(satGroup);animOverlay=L.imageOverlay(f.url,[[20,114],[29,127]],{pane:'satellite',opacity:Number(alpha.value)/100,interactive:false}).addTo(map);}
   msg.textContent=new Date(animMeta.observation_at).toLocaleString('zh-TW',{timeZone:'Asia/Taipei'})+'｜'+(f.t?'+'+f.t+'分估測':'實況')+'｜覆蓋 '+(f.coverage*100).toFixed(1)+'%｜權重0%';
  }
  function start(){pause();if(!animFrames.length)return;play.textContent='暫停';animTimer=setInterval(()=>draw((animIndex+1)%4),Number(q('[data-speed]').value));}
