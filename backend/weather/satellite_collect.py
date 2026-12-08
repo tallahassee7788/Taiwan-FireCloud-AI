@@ -22,7 +22,7 @@ def pair_quality(before,after,kml):
     return 'embedded_confirmed' if kml is not None else 'metadata_bracketed'
 
 
-def evaluate_advection(a,b,vectors,seconds):
+def evaluate_advection(a,b,vectors,seconds,return_image=False):
     """Compare frozen prior motion against persistence on identical supported pixels."""
     if a.shape!=(450,650) or b.shape!=a.shape or not 300<=seconds<=4500: return None
     y,x=np.indices(a.shape,dtype=np.float32)
@@ -51,6 +51,7 @@ def evaluate_advection(a,b,vectors,seconds):
     n=int(mask.sum())
     if n<100:return None
     predicted=cv2.remap(a.astype(np.float32),sx,sy,cv2.INTER_LINEAR)
+    if return_image:return predicted,mask
     baseline=np.abs(a.astype(np.float32)-b)[mask]
     error=np.abs(predicted-b)[mask]
     p=float(baseline.mean());m=float(error.mean())
@@ -116,6 +117,9 @@ def run():
             vectors=motion(a,b,seconds,diagnostics,True,"tensor")
             result.update(algorithm="structure_tensor_v1",diagnostics=diagnostics,verified=bool(p["verified"] and m["verified"]),experimental=True,time_quality="metadata_bracketed" if not (p["verified"] and m["verified"]) else "embedded_confirmed",vectors=vectors,interval_seconds=seconds,reason="experimental IR texture motion; not forecast eligible")
     (P/"vectors.json").write_text(json.dumps(result))
+    from satellite_prospective import process
+    if m["observation_at"]==t.isoformat() and digest==m["sha256"]:
+        process(P,m,frame,result,evaluate_advection)
     print("Official Datetime:",t.isoformat(),"time quality:",quality,"vectors:",len(result["vectors"]))
 if __name__=="__main__":
     try: run()
