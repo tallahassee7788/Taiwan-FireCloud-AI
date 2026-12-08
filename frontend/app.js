@@ -1,6 +1,6 @@
 // V1.4 experimental non-commercial weather forecast preview.
 const statusEl=document.getElementById('status'), period=document.getElementById('period'), date=document.getElementById('validAt'), button=document.getElementById('load');
-document.querySelector('.tag').textContent='V4.9.3.14.1 / D1 V1.8.5 · EXPERIMENTAL';
+document.querySelector('.tag').textContent='V4.9.4 / D1 V1.8.5 · EXPERIMENTAL';
 document.querySelector('.hero p:not(.eyebrow)').textContent='真實數值天氣預報｜晨昏火燒雲預測指數';
 date.parentElement.hidden=false;
 function forecastBounds(now=Date.now()){const day=Math.floor((now+8*3600000)/86400000)*86400000-8*3600000;return {min:day-86400000,max:day+3*86400000-60000};}
@@ -298,6 +298,44 @@ async function refreshLight(){
 lightPanel.querySelector('button').onclick=refreshLight;
 lightPanel.addEventListener('toggle',()=>{if(lightPanel.open)refreshLight();else map.removeLayer(lightLayer);});
 map.on('click',()=>{if(lightPanel.open)refreshLight();});
+// V4.9.4 shadow-mode fusion: never writes official samples or score.
+function comparisonBlend(rows){
+ const valid=rows.filter(r=>Number.isFinite(r.age)&&r.age>=0&&r.age<24&&Number.isFinite(r.distance)&&r.distance>=0&&r.distance<=35&&Array.isArray(r.v)&&r.v.length===6&&r.v.every(Number.isFinite)&&r.v.slice(0,4).every(x=>x>=0&&x<=100)&&r.v[4]>=-80&&r.v[4]<=60&&r.v[5]>=0);
+ const weights=valid.map(r=>(1-r.age/24)/(1+r.distance/15)/(1+Math.max(0,r.lead||0)/48));
+ const total=weights.reduce((a,b)=>a+b,0);
+ return {mode:valid.length===2?'dual':valid.length?'single':'unavailable',weights:valid.map((r,i)=>({name:r.name,weight:weights[i]/total})),v:total?valid[0].v.map((_,k)=>valid.reduce((a,r,i)=>a+r.v[k]*weights[i],0)/total):null,spread:valid.length===2?valid[0].v.map((x,k)=>Math.abs(x-valid[1].v[k])):null};
+}
+const multiPanel=document.createElement('details');multiPanel.innerHTML='<summary>V4.9.4 多來源動態融合（實驗）</summary><button type="button">更新選點比較</button><div role="status">選擇地圖位置後更新；正式權重不變。</div>';lightPanel.after(multiPanel);
+let multiBusy=false;
+async function refreshMulti(){
+ if(multiBusy||!multiPanel.open)return;multiBusy=true;const out=multiPanel.querySelector('[role=status]');
+ const get=async n=>{try{const r=await fetch(n,{signal:AbortSignal.timeout(8000)});return r.ok?await r.json():null;}catch{return null;}};
+ try{
+ const [j,q,b]=await Promise.all([get('./weather/comparison.json'),get('./satellite/motion/quality.json'),get('./weather/quota-status.json')]);
+ const now=Date.now(),ms=Date.parse(date.value+'+08:00'),loc=selected||{lat:24.15,lng:120.67},rows=[];
+ const keys=['cloud_cover_low','cloud_cover_mid','cloud_cover_high','relative_humidity_2m','temperature_2m','precipitation'];
+ if(j&&Array.isArray(j.points))for(const name of ['gfs_seamless','ecmwf_ifs025']){
+ const m=j.models?.[name];if(!m||!Number.isFinite(m.fetched)||ms<m.fetched)continue;
+ let idx=-1,dist=Infinity;j.points.forEach(([y,x],i)=>{const d=111.2*Math.hypot(y-loc.lat,(x-loc.lng)*Math.cos(loc.lat*Math.PI/180));if(d<dist){idx=i;dist=d;}});
+ const rec=m.records?.[idx],h=rec?.hourly;if(!Array.isArray(h?.time)||!Number.isFinite(rec.latitude)||!Number.isFinite(rec.longitude))continue;
+ dist=111.2*Math.hypot(rec.latitude-loc.lat,(rec.longitude-loc.lng)*Math.cos(loc.lat*Math.PI/180));
+ let k=-1,best=1800001;h.time.forEach((t,i)=>{const d=Math.abs(Date.parse(t+'+08:00')-ms);if(d<best){best=d;k=i;}});if(best>1800000)continue;
+ rows.push({name,age:(now-m.fetched)/3600000,lead:(ms-m.fetched)/3600000,distance:dist,v:keys.map(f=>h[f]?.[k]),elevation:rec.elevation});
+ }
+ const result=comparisonBlend(rows);out.textContent='實驗模式｜'+result.mode+'｜選點 '+loc.lat.toFixed(3)+','+loc.lng.toFixed(3)+'｜正式預測權重不變';
+ const add=s=>{const p=document.createElement('p');p.textContent=s;out.append(p);};
+ for(const w of result.weights)add(w.name+' 實驗模式權重 '+(100*w.weight).toFixed(1)+'%');
+ if(result.v)add('低/中/高雲、濕度、溫度、降水：'+result.v.map(x=>x.toFixed(1)).join(' / '));
+ if(result.spread)add('模式絕對差異：'+result.spread.map(x=>x.toFixed(1)).join(' / '));
+ const ground=lightDemAt(lightDem,loc.lat,loc.lng);
+ for(const r of rows)if(ground!==null&&Number.isFinite(r.elevation))add(r.name+' 假設溫度海拔修正 '+(-.0065*(ground-r.elevation)).toFixed(2)+'°C（不介入雲量）');
+ const rh=fuseHumidity(loc.lat,loc.lng,ms,now,[0,0,0,0,0,result.v?.[3]??0],fusionStations,result.v?.[3]);
+ add('CWA 鄰近測站 '+rh.count+'；濕度修正僅供既有引擎，跨模式偏差未校準');
+ add('DEM '+(ground===null?'請先開啟地形面板':'高程 '+ground+'m')+'｜衛星正式權重 0%；驗證樣本 '+(q?.groups||[]).map(g=>g.lead_minutes+'分:'+g.count).join(' / '));
+ add('API 估計用量 '+(b?.estimated_openmeteo_units??'未知')+' / '+(b?.estimated_daily_budget??8000)+'；帳號實際用量未知');
+ }catch(e){out.textContent='比較資料不可用：'+e.message;}finally{multiBusy=false;}
+}
+multiPanel.querySelector('button').onclick=refreshMulti;multiPanel.addEventListener('toggle',refreshMulti);
 let solarMap=null,solarMarkers=null,solarTimer=null;
 solarPanel.addEventListener('toggle',async()=>{clearInterval(solarTimer);if(!solarPanel.open)return;const out=solarPanel.querySelector('[role=status]');try{const get=async n=>{const r=await fetch('./satellite/motion/'+n,{cache:'no-store',signal:AbortSignal.timeout(8000)});if(!r.ok)throw Error('時間表尚未發布');return r.json();};const j=await get('solar-plan.json');if(!solarPanel.open)return;out.textContent='天文近似值｜UTC+8｜延遲緩衝 '+(j.delay_buffer_minutes??0)+'分｜黃金時段太陽高度 −4° 至 +6°';const fmt=s=>new Date(s).toLocaleTimeString('zh-TW',{timeZone:'Asia/Taipei',hour:'2-digit',minute:'2-digit',hour12:false});if(!solarMap){solarMap=L.map(solarPanel.querySelector('.solar-map')).setView([24,120],6);L.tileLayer('https://tile.openstreetmap.org/{z}/{x}/{y}.png',{attribution:'© OpenStreetMap contributors'}).addTo(solarMap);solarMarkers=L.layerGroup().addTo(solarMap);}solarMap.invalidateSize();solarMarkers.clearLayers();const live=[];for(const day of [j.today,j.tomorrow]){const p=document.createElement('p');p.textContent=day.date+'｜'+day.windows.map(w=>(w.event==='sunrise'?'晨':'昏')+' '+fmt(w.start)+'–'+fmt(w.end)).join('｜');out.append(p);for(const [name,s] of Object.entries(day.sites)){if(!Number.isFinite(s.lat)||!s.golden_morning_start)continue;const line=document.createElement('div');const desc=name+'｜天文/航海/民用曙光 '+[s.astronomical_dawn,s.nautical_dawn,s.civil_dawn].map(fmt).join('/')+'｜日出 '+fmt(s.sunrise)+'｜晨金 '+fmt(s.golden_morning_start)+'–'+fmt(s.golden_morning_end)+'｜昏金 '+fmt(s.golden_evening_start)+'–'+fmt(s.golden_evening_end)+'｜日落 '+fmt(s.sunset)+'｜民用/航海/天文暮光 '+[s.civil_dusk,s.nautical_dusk,s.astronomical_dusk].map(fmt).join('/');line.textContent=desc;out.append(line);if(day===j.today){const marker=L.circleMarker([s.lat,s.lon],{radius:7}).addTo(solarMarkers);live.push({marker,s,desc});}}}const tick=()=>{for(const {marker,s,desc} of live){const pos=solarPositionNow(s.lat,s.lon),node=document.createElement('div');node.textContent=desc+'｜即時高度 '+pos.alt.toFixed(1)+'° 方位 '+pos.az.toFixed(1)+'°';marker.setStyle({color:pos.alt>=-4&&pos.alt<=6?'#f59e0b':'#64748b'});marker.bindPopup(node);}};tick();solarTimer=setInterval(tick,60000);const b=await get('request-budget.json');const p=document.createElement('p');p.textContent=b.day+'｜metadata '+b.metadata_requests+'/40｜影像 '+b.image_requests+'/20｜重複跳過 '+b.duplicate_skips;out.append(p);}catch(e){const p=document.createElement('p');p.textContent=e.message;out.append(p);}});
 qualityPanel.querySelector('button').onclick=refreshQuality;qualityPanel.addEventListener('toggle',()=>{if(qualityPanel.open)refreshQuality();});
