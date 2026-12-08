@@ -1,4 +1,4 @@
-name: V4.9.3.3.2 satellite motion validation
+name: V4.9.3.6 satellite motion validation
 on:
   workflow_dispatch:
   schedule:
@@ -39,7 +39,12 @@ jobs:
           assert not motion(flat,flat,600,{},True,"tensor")
           print('Structure tensor synthetic translation and negative controls passed')
           print('Synthetic displacement regression passed')
-          from satellite_collect import pair_quality
+          from satellite_collect import pair_quality,evaluate_advection
+          assert evaluate_advection(a,b,[],600) is None
+          assert evaluate_advection(a,b,tv,4501) is None
+          metrics=evaluate_advection(a,b,tv,600)
+          assert metrics and metrics['pixels']>=100 and metrics['skill']>0.5,metrics
+          print('ADVECTION_REGRESSION',json.dumps(metrics))
           import datetime as dt
           t=dt.datetime.now(dt.timezone.utc)
           assert pair_quality(t,t,None)=='metadata_bracketed'
