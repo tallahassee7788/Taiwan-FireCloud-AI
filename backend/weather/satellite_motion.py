@@ -30,7 +30,7 @@ def decode(raw):
     raise ValueError("No supported full-region GroundOverlay")
 
 def motion(a,b,seconds):
-    if a.shape!=b.shape or not 300<=seconds<=3600: raise ValueError("frame interval")
+    if a.shape!=b.shape or not 300<=seconds<=4500: raise ValueError("frame interval")
     f=cv2.calcOpticalFlowFarneback(a,b,None,.5,4,21,3,7,1.5,0)
     rev=cv2.calcOpticalFlowFarneback(b,a,None,.5,4,21,3,7,1.5,0)
     y,x=np.indices(a.shape,dtype=np.float32)
