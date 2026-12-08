@@ -1,0 +1,34 @@
+name: V4.9.3.14 solar ray regression
+on:
+  push:
+    paths: ['frontend/app.js', '.github/workflows/solar_ray.yml']
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    timeout-minutes: 3
+    steps:
+      - uses: actions/checkout@v5
+      - run: node --check frontend/app.js
+      - run: |
+          node <<'JS'
+          const fs=require('fs'),assert=require('assert'),vm=require('vm');
+          const c=fs.readFileSync('frontend/app.js','utf8');
+          const a=c.slice(c.indexOf('function lightRayHeight('),c.indexOf('function lightLowAt('));
+          const b=c.slice(c.indexOf('function irDestination('),c.indexOf('function irSolarAz('));
+          const ctx=vm.createContext({});vm.runInContext(a+b,ctx);
+          const h=ctx.lightRayHeight;
+          assert(Math.abs(h(0,0,100)-785)<2);
+          assert(h(3000,-4,100)<0);
+          assert(h(8000,-4,100)>0);
+          assert.equal(ctx.lightDemAt(null,24,120),null);
+          const dem={west:120,north:24,step:.01,width:2,height:2,elevation:[null,100,200,300]};
+          assert.equal(ctx.lightDemAt(dem,24,120),null);
+          assert.equal(ctx.lightDemAt(dem,24,120.01),100);
+          assert.equal(ctx.lightTerrain(null,24,120,{az:90,alt:0},3000).state,'unknown');
+          assert.equal(ctx.lightTerrain(dem,24,120,{az:90,alt:-10},3000).state,'blocked');
+          assert.equal(ctx.lightTerrain(dem,24,120,{az:90,alt:0},3000).state,'unknown');
+          console.log('SOLAR_RAY_REGRESSION passed');
+          JS
