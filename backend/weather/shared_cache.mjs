@@ -36,14 +36,17 @@ if(probeState[0]?.value!==probeVersion){
 console.log('CWA fallback stations:',stations.size);
 const state=await query('SELECT value FROM app_config WHERE key=?',['forecast-cache-attempt']);
 const last=Number(state[0]?.value)||0;
+function publishCooldown(at){fs.writeFileSync(dir+'/forecast-status.json',JSON.stringify({next_eligible_at:at?new Date(at+21600000).toISOString():null,updated_at:new Date().toISOString()}));}
+publishCooldown(last);
 if(now-last<6*3600000){console.log('Forecast cooldown active; next eligible:',new Date(last+6*3600000).toISOString());if(!fs.existsSync(dir+'/forecast.json'))console.log('No published forecast yet; CWA observation fallback only');process.exit(0);}
 await query("INSERT INTO app_config(key,value,updated_at) VALUES(?,?,?) ON CONFLICT(key) DO UPDATE SET value=excluded.value,updated_at=excluded.updated_at",['forecast-cache-attempt',String(now),iso]);
+publishCooldown(now);
 try{
  const out=[];
  for(let i=0;i<points.length;i+=20){
   const p=points.slice(i,i+20),q=new URLSearchParams({latitude:p.map(x=>x[0]).join(','),longitude:p.map(x=>x[1]).join(','),hourly:fields.join(','),daily:'sunrise,sunset',timezone:'Asia/Taipei',forecast_days:'3',past_days:'2'});
   const r=await fetch('https://api.open-meteo.com/v1/forecast?'+q,{signal:AbortSignal.timeout(25000)});
-  if(r.status===429){const h=r.headers.get('Retry-After'),delay=h&&/^\d+$/.test(h)?Number(h)*1000:Date.parse(h||'')-now;const extra=Math.max(0,Math.min(86400000,Number.isFinite(delay)?delay-6*3600000:0));await query("UPDATE app_config SET value=? WHERE key=?", [String(now+extra),'forecast-cache-attempt']);throw Error('Open-Meteo HTTP 429');}
+  if(r.status===429){const h=r.headers.get('Retry-After'),delay=h&&/^\d+$/.test(h)?Number(h)*1000:Date.parse(h||'')-now;const extra=Math.max(0,Math.min(86400000,Number.isFinite(delay)?delay-6*3600000:0));await query("UPDATE app_config SET value=? WHERE key=?", [String(now+extra),'forecast-cache-attempt']);publishCooldown(now+extra);throw Error('Open-Meteo HTTP 429');}
   if(!r.ok)throw Error('Open-Meteo HTTP '+r.status);
   const j=await r.json(),a=Array.isArray(j)?j:[j];if(a.length!==p.length||a.some(x=>!Array.isArray(x.hourly?.time)||!x.hourly.time.length||!fields.every(f=>Array.isArray(x.hourly[f])&&x.hourly[f].length===x.hourly.time.length)||!Array.isArray(x.daily?.sunrise)||!Array.isArray(x.daily?.sunset)))throw Error('Forecast schema mismatch');out.push(...a);
  }
