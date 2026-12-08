@@ -17,9 +17,24 @@ const rows=await query("SELECT location_id,latitude,longitude,observed_at,payloa
 const stations=new Map();for(const r of rows){if(!stations.has(r.location_id)&&Number.isFinite(r.latitude)&&Number.isFinite(r.longitude)&&now-Date.parse(r.observed_at)<=6*3600000&&Date.parse(r.observed_at)<=now+600000){const p=JSON.parse(r.payload_json);stations.set(r.location_id,{id:r.location_id,lat:r.latitude,lon:r.longitude,observed_at:r.observed_at,name:p.name,temperature_c:p.temperature_c,humidity_pct:p.humidity_pct,wind_speed_mps:p.wind_speed_mps});}}
 fs.writeFileSync(dir+'/cwa.json',JSON.stringify({generated_at:iso,stations:[...stations.values()]}));
 await query('CREATE TABLE IF NOT EXISTS shared_forecast_cache (slot INTEGER PRIMARY KEY, payload TEXT NOT NULL, updated_at TEXT NOT NULL)');
+// One-time real D1 roundtrip test, independent of Open-Meteo cooldown.
+const probeVersion='v1.3.2';
+const probeState=await query('SELECT value FROM app_config WHERE key=?',['forecast-cache-probe']);
+if(probeState[0]?.value!==probeVersion){
+ const sample=JSON.stringify({test:'synthetic-only',values:Array.from({length:25000},(_,i)=>i%997)});
+ const parts=sample.match(/[\s\S]{1,40000}/g);
+ try{
+  for(let i=0;i<parts.length;i++)await query('INSERT INTO shared_forecast_cache(slot,payload,updated_at) VALUES(?,?,?) ON CONFLICT(slot) DO UPDATE SET payload=excluded.payload,updated_at=excluded.updated_at',[-1-i,parts[i],iso]);
+  const result=await query('SELECT payload FROM shared_forecast_cache WHERE slot<0 ORDER BY slot DESC');
+  if(result.map(x=>x.payload).join('')!==sample)throw Error('D1 synthetic chunk reconstruction failed');
+  console.log('D1 synthetic chunk roundtrip verified:',parts.length,'chunks');
+ }finally{await query('DELETE FROM shared_forecast_cache WHERE slot<0');}
+ await query('INSERT INTO app_config(key,value,updated_at) VALUES(?,?,?) ON CONFLICT(key) DO UPDATE SET value=excluded.value,updated_at=excluded.updated_at',['forecast-cache-probe',probeVersion,iso]);
+}
+console.log('CWA fallback stations:',stations.size);
 const state=await query('SELECT value FROM app_config WHERE key=?',['forecast-cache-attempt']);
 const last=Number(state[0]?.value)||0;
-if(now-last<6*3600000){console.log('Forecast cooldown active');process.exit(0);}
+if(now-last<6*3600000){console.log('Forecast cooldown active; next eligible:',new Date(last+6*3600000).toISOString());if(!fs.existsSync(dir+'/forecast.json'))console.log('No published forecast yet; CWA observation fallback only');process.exit(0);}
 await query("INSERT INTO app_config(key,value,updated_at) VALUES(?,?,?) ON CONFLICT(key) DO UPDATE SET value=excluded.value,updated_at=excluded.updated_at",['forecast-cache-attempt',String(now),iso]);
 try{
  const out=[];
