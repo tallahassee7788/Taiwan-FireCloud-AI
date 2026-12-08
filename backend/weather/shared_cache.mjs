@@ -32,9 +32,18 @@ try{
  }
  const snapshot={points,data:out,fetched:Date.now()};
  const payload=JSON.stringify(snapshot);
- if(Buffer.byteLength(payload)>1900000)throw Error('Snapshot exceeds D1 row safety limit');
- await query('INSERT INTO shared_forecast_cache(slot,payload,updated_at) VALUES(1,?,?) ON CONFLICT(slot) DO UPDATE SET payload=excluded.payload,updated_at=excluded.updated_at',[payload,iso]);
- const check=await query('SELECT length(payload) AS n FROM shared_forecast_cache WHERE slot=1');
- if(check[0]?.n!==payload.length)throw Error('D1 cache readback mismatch');
+ if(Buffer.byteLength(payload)>12000000)throw Error('Snapshot exceeds total safety limit');
+ // Alternate two bounded banks; publish manifest only after all chunks verify.
+ const active=await query('SELECT payload FROM shared_forecast_cache WHERE slot=0');
+ const bank=active.length&&JSON.parse(active[0].payload).bank===1?2:1;
+ const chunks=payload.match(/[\s\S]{1,40000}/g);
+ if(chunks.length>=1000)throw Error('Too many cache chunks');
+ for(let i=0;i<chunks.length;i++){
+  const slot=bank*1000+i;
+  await query('INSERT INTO shared_forecast_cache(slot,payload,updated_at) VALUES(?,?,?) ON CONFLICT(slot) DO UPDATE SET payload=excluded.payload,updated_at=excluded.updated_at',[slot,chunks[i],iso]);
+  const check=await query('SELECT payload FROM shared_forecast_cache WHERE slot=?',[slot]);
+  if(check[0]?.payload!==chunks[i])throw Error('D1 chunk readback mismatch');
+ }
+ await query('INSERT INTO shared_forecast_cache(slot,payload,updated_at) VALUES(0,?,?) ON CONFLICT(slot) DO UPDATE SET payload=excluded.payload,updated_at=excluded.updated_at',[JSON.stringify({bank,chunks:chunks.length,fetched:snapshot.fetched}),iso]);
  fs.writeFileSync(dir+'/forecast.json',payload);console.log('Forecast cached and verified:',out.length,'points');
 }catch(e){console.log('Forecast refresh failed; retaining previous published snapshot:',e.message);process.exitCode=2;}
