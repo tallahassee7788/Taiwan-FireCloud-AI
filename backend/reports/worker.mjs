@@ -38,6 +38,12 @@ async function admin(req,env,reply,url){
  const a=await digest(req.headers.get('Authorization')||''),b=await digest('Bearer '+env.ADMIN_TOKEN);let diff=0;for(let i=0;i<a.length;i++)diff|=a[i]^b[i];if(diff)return reply({error:'Unauthorized'},401);
  try{
  const action=url.searchParams.get('action'),month=url.searchParams.get('month')||'';
+ if(action==='quality_stats'||action==='training_export'){
+ // Fail closed until a trusted, pre-observation forecast archive join is implemented.
+ if(action==='training_export')return reply({rows:[],next:null,training_ready:false,reason:'trusted_forecast_join_missing'});
+ const q=await env.DB.prepare("SELECT substr(datetime(observed_at,'+8 hours'),1,7) AS month,period,COUNT(*) AS total FROM central_reports GROUP BY 1,2 ORDER BY 1 DESC,2").all();
+ return reply({rows:q.results.map(r=>({...r,eligible:0,ineligible:r.total})),training_ready:false});
+ }
  if(action==='stats'){
  const rows=await env.DB.prepare("SELECT substr(datetime(observed_at,'+8 hours'),1,7) AS month,period,review_status,COUNT(*) AS count,AVG(grade) AS mean_grade FROM central_reports GROUP BY 1,2,3 ORDER BY 1 DESC,2,3").all();
  return reply({rows:rows.results});
@@ -66,7 +72,7 @@ async function admin(req,env,reply,url){
  const cursor=url.searchParams.get('cursor')||'';if(cursor.length>200)return reply({error:'Invalid cursor'},400);
  const limit=action==='export'?200:50;
  const rows=await env.DB.prepare('SELECT report_key,observed_at,latitude,longitude,period,grade,payload,review_status FROM central_reports WHERE observed_at>=? AND observed_at<? AND report_key>? '+(action==='export'?"AND review_status='verified' ":"")+'ORDER BY report_key LIMIT ?').bind(...range,cursor,limit+1).all();
- const page=rows.results.slice(0,limit);return reply({rows:page,next:rows.results.length>limit?page.at(-1).report_key:null,training_ready:false});
+ const page=rows.results.slice(0,limit);return reply({rows:page.map(r=>({...r,quality:quality(r)})),next:rows.results.length>limit?page.at(-1).report_key:null,training_ready:false});
  }catch{return reply({error:'Database unavailable'},503);}
 }
 
@@ -75,8 +81,9 @@ async function rematch(env,reply,x,range){
  const db=env.DB;
  const r=await db.prepare("SELECT * FROM central_reports WHERE report_key=? AND observed_at>=? AND observed_at<?").bind(x.key,...range).first();
  if(!r|| (JSON.parse(r.payload).gps_history?.length||0)!==x.revision)return reply({error:'Stale sample'},409);
- const ms=Date.parse(r.observed_at),hour=new Date(Math.floor(ms/3600000)*3600000).toISOString().slice(0,13)+':00',day=hour.slice(0,10);
- if(!Number.isFinite(ms)||Date.now()-ms<6*86400000)return reply({error:'Archive may not yet be available; retry after six days'},409);
+ const ms=Date.parse(r.observed_at);if(!Number.isFinite(ms))return reply({error:'Invalid observation time'},400);const hour=new Date(Math.floor(ms/3600000)*3600000).toISOString().slice(0,13)+':00',day=hour.slice(0,10);
+ if(!Number.isFinite(ms))return reply({error:'Invalid observation time'},400);
+ if(Date.now()-ms<6*86400000)return reply({error:'Archive may not yet be available; retry after six days',retry_at:new Date(ms+6*86400000).toISOString()},409);
  const fields=['temperature_2m','relative_humidity_2m','precipitation','cloud_cover','cloud_cover_low','cloud_cover_mid','cloud_cover_high','wind_speed_10m','wind_direction_10m','surface_pressure'];
  const key='history-v1:'+JSON.stringify([r.latitude,r.longitude,hour]);
  await db.prepare("CREATE TABLE IF NOT EXISTS report_weather_cache (key TEXT PRIMARY KEY, payload TEXT NOT NULL, fetched_at TEXT NOT NULL)").run();
@@ -102,4 +109,20 @@ async function rematch(env,reply,x,range){
  if(s){const p=JSON.parse(s.payload_json);cwa={status:'comparison_only',station:s.location_id,distance_km:s.distance_km,offset_minutes:s.offset_minutes,observed_at:s.observed_at,temperature_c:p.temperature_c,humidity_pct:p.humidity_pct,temperature_difference:Number.isFinite(p.temperature_c)?match.values.temperature_2m-p.temperature_c:null,humidity_difference:Number.isFinite(p.humidity_pct)?match.values.relative_humidity_2m-p.humidity_pct:null};}
  const result=await db.prepare("UPDATE central_reports SET payload=json_set(payload,'$.historical_match',json(?)) WHERE report_key=? AND latitude=? AND longitude=? AND COALESCE(json_array_length(payload,'$.gps_history'),0)=?").bind(JSON.stringify({...match,cwa}),r.report_key,r.latitude,r.longitude,x.revision).run();
  return result.meta.changes===1?reply({status:'matched',historical_match:match,cwa,training_ready:false}):reply({error:'Sample changed'},409);
+}
+
+function quality(r){
+ const reasons=[];let p={};try{p=JSON.parse(r.payload);if(!p||typeof p!=='object'||Array.isArray(p))throw Error();}catch{p={};reasons.push('invalid_payload');}
+ const t=Date.parse(r.observed_at);
+ if(!Number.isFinite(t)||t>Date.now()||t<Date.UTC(2000,0,1))reasons.push('invalid_time');
+ if(!Number.isFinite(r.latitude)||!Number.isFinite(r.longitude)||r.latitude<21.1||r.latitude>27.1||r.longitude<117.4||r.longitude>123)reasons.push('invalid_gps');
+ else if(r.latitude<21.8||r.latitude>25.4||r.longitude<119.3||r.longitude>122.1)reasons.push('gps_needs_confirmation');
+ if(!['sunrise','sunset'].includes(r.period)||!Number.isInteger(r.grade)||r.grade<0||r.grade>5)reasons.push('invalid_label');
+ if(r.review_status!=='verified')reasons.push('review_required');
+ const h=p.historical_match,fields=['temperature_2m','relative_humidity_2m','precipitation','cloud_cover','cloud_cover_low','cloud_cover_mid','cloud_cover_high','wind_speed_10m','wind_direction_10m','surface_pressure'];
+ const expected=Number.isFinite(t)?new Date(Math.floor(t/3600000)*3600000).toISOString().slice(0,13)+':00':null;
+ const historical_complete=!!h&&h.kind==='reanalysis'&&h.requested_latitude===r.latitude&&h.requested_longitude===r.longitude&&h.hour===expected&&fields.every(f=>Number.isFinite(h.values?.[f]))&&['relative_humidity_2m','cloud_cover','cloud_cover_low','cloud_cover_mid','cloud_cover_high'].every(f=>h.values[f]>=0&&h.values[f]<=100)&&h.values.precipitation>=0&&h.values.wind_speed_10m>=0;
+ if(!historical_complete)reasons.push('historical_missing_or_invalid');
+ reasons.push('trusted_forecast_join_missing');
+ return {eligible:false,historical_complete,reasons};
 }
