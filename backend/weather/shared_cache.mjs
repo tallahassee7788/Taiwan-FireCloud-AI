@@ -1,5 +1,6 @@
 import fs from 'node:fs';
 import {retentionPreview} from './retention.mjs';
+import {capacitySnapshot} from './capacity.mjs';
 const dir='frontend/weather';fs.mkdirSync(dir,{recursive:true});
 const app=fs.readFileSync('frontend/app.js','utf8');
 const start=app.indexOf('const points=[];'),end=app.indexOf('function azimuth',start);
@@ -50,7 +51,8 @@ if(!info.ok)throw Error('Storage check HTTP '+info.status);
 const dbBytes=(await info.json()).result?.file_size;
 const archive= (await query('SELECT COUNT(*) AS snapshots,COALESCE(SUM(bytes),0) AS bytes,MIN(fetched) AS earliest,MAX(fetched) AS latest FROM forecast_archive_manifest'))[0];
 let retention;try{retention=await retentionPreview(query,now,dbBytes,archive.bytes);}catch(e){retention={mode:'preview_only',deletion_enabled:false,blocked:true,reason:'preview_failed'};console.log('Retention preview unavailable:',e.message);}
-function publishQuota(estimatedUsed,reason){fs.writeFileSync(dir+'/quota-status.json',JSON.stringify({updated_at:new Date().toISOString(),utc_day:quotaDay,estimated_openmeteo_units:estimatedUsed,estimated_daily_budget:quotaLimit,estimated_next_refresh_units:estimatedCost,database_bytes:Number.isFinite(dbBytes)?dbBytes:null,database_guard_bytes:350000000,archive,archive_guard_bytes:100000000,retention,reason}));}
+let capacity;try{capacity=await capacitySnapshot(query,now,dbBytes,archive.bytes);}catch(e){capacity={error:'measurement_unavailable'};console.log('Capacity measurement unavailable:',e.message);}
+function publishQuota(estimatedUsed,reason){fs.writeFileSync(dir+'/quota-status.json',JSON.stringify({updated_at:new Date().toISOString(),utc_day:quotaDay,estimated_openmeteo_units:estimatedUsed,estimated_daily_budget:quotaLimit,estimated_next_refresh_units:estimatedCost,database_bytes:Number.isFinite(dbBytes)?dbBytes:null,database_guard_bytes:350000000,archive,archive_guard_bytes:100000000,retention,capacity,reason}));}
 publishQuota(used,'checked');
 if(!Number.isFinite(dbBytes)||dbBytes<0||dbBytes+24000000>350000000){publishQuota(used,'storage_guard');console.log('Forecast storage guard: skipped');process.exit(0);}
 if(!Number.isFinite(used)||used<0||used+estimatedCost>quotaLimit){publishQuota(used,'daily_budget_guard');console.log('Estimated API budget guard: skipped');process.exit(0);}
