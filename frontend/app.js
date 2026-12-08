@@ -305,6 +305,30 @@ function comparisonBlend(rows){
  const total=weights.reduce((a,b)=>a+b,0);
  return {mode:valid.length===2?'dual':valid.length?'single':'unavailable',weights:valid.map((r,i)=>({name:r.name,weight:weights[i]/total})),v:total?valid[0].v.map((_,k)=>valid.reduce((a,r,i)=>a+r.v[k]*weights[i],0)/total):null,spread:valid.length===2?valid[0].v.map((x,k)=>Math.abs(x-valid[1].v[k])):null};
 }
+function shadowHumidity(rows,stations,loc,ms,now){
+ const lead=(ms-now)/3600000;if(lead<0||lead>=3)return {bias:0,weight:0,count:0};
+ const pairs=[];
+ for(const s of stations){
+ const t=Date.parse(s.observed_at),age=(now-t)/3600000,d=111.2*Math.hypot(s.lat-loc.lat,(s.lon-loc.lng)*Math.cos(loc.lat*Math.PI/180));
+ if(!Number.isFinite(age)||age<0||age>=3||!Number.isFinite(d)||d>=15||!Number.isFinite(s.humidity_pct)||s.humidity_pct<0||s.humidity_pct>100)continue;
+ const model=comparisonBlend(rows.map(r=>{const h=r.hourly;let k=-1,best=1800001;h.time.forEach((x,i)=>{const e=Math.abs(Date.parse(x+'+08:00')-t);if(e<best){best=e;k=i;}});return {...r,v:k<0?[]:r.keys.map(f=>h[f]?.[k])};}));
+ if(!model.v)continue;
+ pairs.push({d,w:(1-d/15)*(1-age/3),bias:Math.max(-20,Math.min(20,s.humidity_pct-model.v[3]))});
+ }
+ const p=pairs.sort((a,b)=>a.d-b.d).slice(0,3),sum=p.reduce((a,b)=>a+b.w,0);
+ return {count:p.length,weight:sum?.2*(1-lead/3)*Math.max(...p.map(x=>x.w)):0,bias:sum?p.reduce((a,b)=>a+b.w*b.bias,0)/sum:0};
+}
+function shadowTerrain(v,ground,rows,weights,states){
+ if(!v)return null;const out=v.slice();
+ const valid=weights.map(w=>({w:w.weight,z:rows.find(r=>r.name===w.name)?.elevation}));
+ if(ground!==null&&valid.every(x=>Number.isFinite(x.z)))out[4]=Math.max(-80,Math.min(60,out[4]-.0065*(ground-valid.reduce((a,b)=>a+b.w*b.z,0))));
+ return {v:out,litCloud:states.every(s=>s==='blocked'||s==='earth_shadow'||s==='sampled_clear')?(out[1]*(states[0]==='sampled_clear'?1:0)+out[2]*(states[1]==='sampled_clear'?1:0)):null};
+}
+function shadowTexture(sectors,quality,lead){
+ const g=quality?.groups?.find(x=>x.lead_minutes===lead);
+ const valid=sectors.filter(x=>x.count>=4&&Number.isFinite(x.mean));
+ return {mean:valid.length>=2?valid.reduce((a,b)=>a+b.mean,0)/valid.length:null,coverage:valid.length/4,weight:0,validated:!!(quality?.prospective_only&&g?.calibration_ready&&g.confidence_lower>.5&&!g.degraded)};
+}
 const multiPanel=document.createElement('details');multiPanel.innerHTML='<summary>V4.9.4 多來源動態融合（實驗）</summary><button type="button">更新選點比較</button><div role="status">選擇地圖位置後更新；正式權重不變。</div>';lightPanel.after(multiPanel);
 let multiBusy=false;
 async function refreshMulti(){
@@ -320,7 +344,7 @@ async function refreshMulti(){
  const rec=m.records?.[idx],h=rec?.hourly;if(!Array.isArray(h?.time)||!Number.isFinite(rec.latitude)||!Number.isFinite(rec.longitude))continue;
  dist=111.2*Math.hypot(rec.latitude-loc.lat,(rec.longitude-loc.lng)*Math.cos(loc.lat*Math.PI/180));
  let k=-1,best=1800001;h.time.forEach((t,i)=>{const d=Math.abs(Date.parse(t+'+08:00')-ms);if(d<best){best=d;k=i;}});if(best>1800000)continue;
- rows.push({name,age:(now-m.fetched)/3600000,lead:(ms-m.fetched)/3600000,distance:dist,v:keys.map(f=>h[f]?.[k]),elevation:rec.elevation});
+ rows.push({name,age:(now-m.fetched)/3600000,lead:(ms-m.fetched)/3600000,distance:dist,v:keys.map(f=>h[f]?.[k]),elevation:rec.elevation,hourly:h,keys});
  }
  const result=comparisonBlend(rows);out.textContent='實驗模式｜'+result.mode+'｜選點 '+loc.lat.toFixed(3)+','+loc.lng.toFixed(3)+'｜正式預測權重不變';
  const add=s=>{const p=document.createElement('p');p.textContent=s;out.append(p);};
@@ -329,8 +353,21 @@ async function refreshMulti(){
  if(result.spread)add('模式絕對差異：'+result.spread.map(x=>x.toFixed(1)).join(' / '));
  const ground=lightDemAt(lightDem,loc.lat,loc.lng);
  for(const r of rows)if(ground!==null&&Number.isFinite(r.elevation))add(r.name+' 假設溫度海拔修正 '+(-.0065*(ground-r.elevation)).toFixed(2)+'°C（不介入雲量）');
- const rh=fuseHumidity(loc.lat,loc.lng,ms,now,[0,0,0,0,0,result.v?.[3]??0],fusionStations,result.v?.[3]);
- add('CWA 鄰近測站 '+rh.count+'；濕度修正僅供既有引擎，跨模式偏差未校準');
+ const rh=shadowHumidity(rows,fusionStations,loc,ms,now);
+ const sun=solarPositionNow(loc.lat,loc.lng,new Date(ms)),states=[3000,8000].map(h=>lightTerrain(lightDem,loc.lat,loc.lng,sun,h).state);
+ const corrected=shadowTerrain(result.v,ground,rows,result.weights,states);
+ if(corrected){corrected.v[3]=Math.max(0,Math.min(100,corrected.v[3]+rh.weight*rh.bias));add('實驗修正後低/中/高雲、濕度、氣溫、降水：'+corrected.v.map(x=>x.toFixed(1)).join(' / '));add('假設中高雲幾何受光量合計（非機率）：'+(corrected.litCloud??'未知'));}
+ add('CWA 時間對齊測站 '+rh.count+'｜濕度偏差修正 '+(rh.weight*rh.bias).toFixed(2)+'百分點');
+ try{
+ const [m,j,png]=await Promise.all([get('./satellite/motion/current.json'),get('./satellite/motion/vectors.json'),fetch('./satellite/motion/current.png',{signal:AbortSignal.timeout(8000)}).then(r=>{if(!r.ok)throw Error();return r.blob();})]);
+ const obs=Date.parse(m?.observation_at),lead=(ms-obs)/60000;
+ if(now-obs<0||now-obs>3600000||ms<now||![15,30,60].some(x=>Math.abs(x-lead)<=5)||m.observation_at!==j?.observation_at||j.algorithm!=='structure_tensor_v1'||!['metadata_bracketed','embedded_confirmed'].includes(m.time_quality))throw Error();
+ const bm=await createImageBitmap(png),cv=document.createElement('canvas');cv.width=650;cv.height=450;if(bm.width!==650||bm.height!==450){bm.close();throw Error();}
+ const cx=cv.getContext('2d');cx.drawImage(bm,0,0);bm.close();const rgba=cx.getImageData(0,0,650,450).data,gray=Uint8Array.from({length:292500},(_,i)=>rgba[i*4]);
+ const hash=Array.from(new Uint8Array(await crypto.subtle.digest('SHA-256',gray)),x=>x.toString(16).padStart(2,'0')).join('');if(hash!==m.frame_sha256)throw Error();
+ const nominal=[15,30,60].find(x=>Math.abs(x-lead)<=5),tex=shadowTexture(irSector(gray,j.vectors.filter(irVector),loc.lat,loc.lng,sun.az,lead),q,nominal);
+ add('衛星實驗特徵：灰階 '+(tex.mean?.toFixed(1)??'不足')+'｜方向覆蓋 '+Math.round(tex.coverage*100)+'%｜數值權重0%，非雲量');
+ }catch{add('衛星短期特徵不可用，降級為數值模式');}
  add('DEM '+(ground===null?'請先開啟地形面板':'高程 '+ground+'m')+'｜衛星正式權重 0%；驗證樣本 '+(q?.groups||[]).map(g=>g.lead_minutes+'分:'+g.count).join(' / '));
  add('API 估計用量 '+(b?.estimated_openmeteo_units??'未知')+' / '+(b?.estimated_daily_budget??8000)+'；帳號實際用量未知');
  }catch(e){out.textContent='比較資料不可用：'+e.message;}finally{multiBusy=false;}
