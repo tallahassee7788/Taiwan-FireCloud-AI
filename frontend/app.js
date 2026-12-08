@@ -1,6 +1,6 @@
 // V1.4 experimental non-commercial weather forecast preview.
 const statusEl=document.getElementById('status'), period=document.getElementById('period'), date=document.getElementById('validAt'), button=document.getElementById('load');
-document.querySelector('.tag').textContent='V4.9.3.11 / D1 V1.8.5 · EXPERIMENTAL';
+document.querySelector('.tag').textContent='V4.9.3.12 / D1 V1.8.5 · EXPERIMENTAL';
 document.querySelector('.hero p:not(.eyebrow)').textContent='真實數值天氣預報｜晨昏火燒雲預測指數';
 date.parentElement.hidden=false;
 function forecastBounds(now=Date.now()){const day=Math.floor((now+8*3600000)/86400000)*86400000-8*3600000;return {min:day-86400000,max:day+3*86400000-60000};}
@@ -221,6 +221,8 @@ async function refreshQuality(){
  }
  }catch(e){out.textContent=e.message;}
 }
+const solarPanel=document.createElement('details');solarPanel.innerHTML='<summary>V4.9.3.12 四季天文擷取時間</summary><div role="status">展開讀取今日與明日時間表</div>';qualityPanel.after(solarPanel);
+solarPanel.addEventListener('toggle',async()=>{if(!solarPanel.open)return;const out=solarPanel.querySelector('[role=status]');try{const get=async n=>{const r=await fetch('./satellite/motion/'+n,{cache:'no-store',signal:AbortSignal.timeout(8000)});if(!r.ok)throw Error('時間表尚未發布');return r.json();};const j=await get('solar-plan.json');out.textContent='天文近似值｜UTC+8｜固定cron喚醒，動態擷取視窗';const fmt=s=>new Date(s).toLocaleTimeString('zh-TW',{timeZone:'Asia/Taipei',hour:'2-digit',minute:'2-digit',hour12:false});for(const day of [j.today,j.tomorrow]){const p=document.createElement('p');p.textContent=day.date+'｜'+day.windows.map(w=>(w.event==='sunrise'?'晨':'昏')+' '+fmt(w.start)+'–'+fmt(w.end)).join('｜');out.append(p);for(const [name,s] of Object.entries(day.sites)){const line=document.createElement('div');line.textContent=name+'｜曙光 '+fmt(s.civil_dawn)+'｜日出 '+fmt(s.sunrise)+'｜日落 '+fmt(s.sunset)+'｜暮光 '+fmt(s.civil_dusk)+'｜正午高度 '+s.noon_altitude_deg.toFixed(1)+'°';out.append(line);}}const b=await get('request-budget.json');const p=document.createElement('p');p.textContent=b.day+'｜metadata '+b.metadata_requests+'/40｜影像 '+b.image_requests+'/20｜重複跳過 '+b.duplicate_skips;out.append(p);}catch(e){const p=document.createElement('p');p.textContent=e.message;out.append(p);}});
 qualityPanel.querySelector('button').onclick=refreshQuality;qualityPanel.addEventListener('toggle',()=>{if(qualityPanel.open)refreshQuality();});
 
 motionPanel.append(document.createTextNode('速度色階：藍 <10、綠 10–30、黃 30–60、橙 60–100、紅 ≥100 km/h；品質越高越不透明；每32像素格保留一筆。'));
