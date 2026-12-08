@@ -45,6 +45,6 @@ jobs:
             const high=ctx.lightTerrain(j,23.5,120.45,{az:90,alt:-1},8000);
             assert.equal(high.state,'sampled_clear');
             console.log('REAL_DEM_REGRESSION passed',JSON.stringify({ground,east,mid,high}));
-          }else console.log('REAL_DEM_REGRESSION unavailable: no published DEM');
+          }else throw Error('Required published DEM missing');
           console.log('SOLAR_RAY_REGRESSION passed');
           JS
