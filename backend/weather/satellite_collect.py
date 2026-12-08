@@ -153,4 +153,9 @@ if __name__=="__main__":
     try: run()
     except Exception as e:
         (P/"vectors.json").write_text(json.dumps(dict(verified=False,vectors=[],reason=type(e).__name__)))
+        # Preserve the traceback for diagnosis; do not log exception messages that may contain credentials.
+        import traceback
+        traceback.print_tb(e.__traceback__)
+        if isinstance(e, ValueError) and str(e) in {"size limit", "metadata identity", "timezone", "timestamp mismatch", "stale metadata", "nonmonotonic frame", "encode", "legacy frame integrity", "frame integrity"}:
+            print("SATELLITE_VALIDATION_REASON", str(e))
         raise SystemExit("Satellite collection failed: "+type(e).__name__)
