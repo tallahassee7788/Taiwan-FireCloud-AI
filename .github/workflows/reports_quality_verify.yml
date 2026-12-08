@@ -34,13 +34,13 @@ jobs:
           assert.equal(quality(matched).eligible,false);
           assert.equal(quality({...matched,longitude:120}).historical_complete,false);
           const recent={...r,observed_at:new Date().toISOString()};
-          const env={ADMIN_TOKEN:'a'.repeat(32),REPORT_TOKEN:'b'.repeat(32),DB:{prepare(){return {bind(){return this},async first(){return recent},async all(){return {results:[{month:'2020-01',period:'sunrise',total:7}]}}}}}};
+          const env={ADMIN_TOKEN:'a'.repeat(32),REPORT_TOKEN:'b'.repeat(32),DB:{prepare(){return {bind(){return this},async first(){return recent},async all(){return {results:Array.from({length:7},(_,i)=>({...r,report_key:'test-'+i}))}}}}}};
           const reply=(body,status=200)=>({body,status});
           const wait=await rematch(env,reply,{key:'x',revision:0},['2000','2099']);
           assert.equal(wait.status,409);assert.equal(Date.parse(wait.body.retry_at)-Date.parse(recent.observed_at),6*86400000);
-          const call=(action,token)=>{const url=new URL('https://example.com/admin/reports?action='+action);return admin(new Request(url,{method:'POST',headers:{Authorization:'Bearer '+token}}),env,reply,url)};
+          const call=(action,token)=>{const url=new URL('https://example.com/admin/reports?month=2020-01&action='+action);return admin(new Request(url,{method:'POST',headers:{Authorization:'Bearer '+token}}),env,reply,url)};
           assert.equal((await call('training_export','wrong')).status,401);
-          assert.deepEqual((await call('training_export',env.ADMIN_TOKEN)).body.rows,[]);
+          const exported=await call('training_export',env.ADMIN_TOKEN);assert.equal(exported.status,200);assert.deepEqual(exported.body.rows,[]);
           assert.equal((await call('quality_stats',env.ADMIN_TOKEN)).body.rows[0].ineligible,7);
           console.log('Quality, GPS, historical mismatch, leakage, retry date, admin auth and export tests passed');
           JS
