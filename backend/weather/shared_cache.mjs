@@ -43,7 +43,7 @@ publishCooldown(last);
 const quotaDay=new Date(now).toISOString().slice(0,10);
 const quotaKey='openmeteo-estimated:'+quotaDay;
 const quotaLimit=8000;
-const estimatedCost=Math.ceil(points.length*Math.max(1,(fields.length+2)/10)*Math.max(1,7/14));
+const estimatedCost=Math.ceil(points.length*Math.max(1,(fields.length+2)/10)*Math.max(1,6/14));
 const quotaRows=await query('SELECT value FROM app_config WHERE key=?',[quotaKey]);
 const used=Number(quotaRows[0]?.value||0);
 const info=await fetch('https://api.cloudflare.com/client/v4/accounts/'+account+'/d1/database/'+db,{headers:{Authorization:'Bearer '+token},signal:AbortSignal.timeout(30000)});
@@ -65,13 +65,13 @@ publishQuota(used+estimatedCost,'reserved');
 try{
  const out=[];
  for(let i=0;i<points.length;i+=20){
-  const p=points.slice(i,i+20),q=new URLSearchParams({latitude:p.map(x=>x[0]).join(','),longitude:p.map(x=>x[1]).join(','),hourly:fields.join(','),daily:'sunrise,sunset',timezone:'Asia/Taipei',forecast_days:'5',past_days:'2'});
+  const p=points.slice(i,i+20),q=new URLSearchParams({latitude:p.map(x=>x[0]).join(','),longitude:p.map(x=>x[1]).join(','),hourly:fields.join(','),daily:'sunrise,sunset',timezone:'Asia/Taipei',forecast_days:'4',past_days:'2'});
   const r=await fetch('https://api.open-meteo.com/v1/forecast?'+q,{signal:AbortSignal.timeout(25000)});
   if(r.status===429){const h=r.headers.get('Retry-After'),delay=h&&/^\d+$/.test(h)?Number(h)*1000:Date.parse(h||'')-now;const extra=Math.max(0,Math.min(86400000,Number.isFinite(delay)?delay-6*3600000:0));await query("UPDATE app_config SET value=? WHERE key=?", [String(now+extra),'forecast-cache-attempt']);publishCooldown(now+extra);throw Error('Open-Meteo HTTP 429');}
   if(!r.ok)throw Error('Open-Meteo HTTP '+r.status);
   const j=await r.json(),a=Array.isArray(j)?j:[j];if(a.length!==p.length||a.some(x=>!Array.isArray(x.hourly?.time)||!x.hourly.time.length||!fields.every(f=>Array.isArray(x.hourly[f])&&x.hourly[f].length===x.hourly.time.length)||!Array.isArray(x.daily?.sunrise)||!Array.isArray(x.daily?.sunset)))throw Error('Forecast schema mismatch');out.push(...a);
  }
- const snapshot={points,data:out,fetched:Date.now(),past_days:2,forecast_days:5};
+ const snapshot={points,data:out,fetched:Date.now(),past_days:2,forecast_days:4};
  const payload=JSON.stringify(snapshot);
  if(Buffer.byteLength(payload)>12000000)throw Error('Snapshot exceeds total safety limit');
  // Alternate two bounded banks; publish manifest only after all chunks verify.
