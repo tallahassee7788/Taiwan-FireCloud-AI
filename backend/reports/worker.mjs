@@ -1,0 +1,29 @@
+// Deploy as a separate Cloudflare Worker; bind DB and REPORT_TOKEN.
+export default {async fetch(req,env){
+ const reply=(data,status=200)=>new Response(JSON.stringify(data),{status,headers:{'Content-Type':'application/json','Cache-Control':'no-store','Access-Control-Allow-Origin':'https://taiwan-firecloud-ai.asusm6nb.workers.dev','Access-Control-Allow-Headers':'Authorization, Content-Type','Access-Control-Allow-Methods':'POST, OPTIONS','Vary':'Origin'}});
+ if(new URL(req.url).pathname!='/reports')return reply({error:'Not found'},404);
+ if(req.method==='OPTIONS')return reply({});
+ if(req.method!=='POST')return reply({error:'Method not allowed'},405);
+ if(!env.DB||!env.REPORT_TOKEN||env.REPORT_TOKEN.length<32)return reply({error:'Not configured'},503);
+ const supplied=req.headers.get('Authorization')||'';
+ const digest=async s=>new Uint8Array(await crypto.subtle.digest('SHA-256',new TextEncoder().encode(s)));
+ const a=await digest(supplied),b=await digest('Bearer '+env.REPORT_TOKEN);let diff=0;for(let i=0;i<a.length;i++)diff|=a[i]^b[i];
+ if(diff)return reply({error:'Unauthorized'},401);
+ try{
+ const reader=req.body?.getReader();if(!reader)return reply({error:'Empty body'},400);
+ let size=0,parts=[];while(true){const {done,value}=await reader.read();if(done)break;size+=value.length;if(size>16384){await reader.cancel();return reply({error:'Too large'},413);}parts.push(value);}
+ const buf=new Uint8Array(size);let offset=0;for(const p of parts){buf.set(p,offset);offset+=p.length;}
+ let x;try{x=JSON.parse(new TextDecoder().decode(buf));}catch{return reply({error:'Invalid JSON'},400);}
+ if(!x||typeof x!=='object'||!Number.isFinite(x.latitude)||x.latitude<21.1||x.latitude>27.1||!Number.isFinite(x.longitude)||x.longitude<117.4||x.longitude>123||!['sunrise','sunset'].includes(x.period)||!Number.isInteger(x.grade)||x.grade<0||x.grade>5||typeof x.observed_at!=='string'||!/^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}(?::\d{2})?(?:Z|[+-]\d{2}:\d{2})$/.test(x.observed_at))return reply({error:'Invalid observation'},400);
+ const ms=Date.parse(x.observed_at);if(!Number.isFinite(ms)||ms>Date.now()||ms<Date.UTC(2000,0,1))return reply({error:'Invalid time'},400);
+ const observed=new Date(ms).toISOString(),lat=Math.round(x.latitude*100000)/100000,lon=Math.round(x.longitude*100000)/100000;
+ const key=JSON.stringify([observed,lat,lon,x.period]);
+ const numeric=(obj,keys)=>Object.fromEntries(keys.filter(k=>Number.isFinite(obj?.[k])).map(k=>[k,obj[k]]));
+ const payload=JSON.stringify({grade:x.grade,photo_color_features:numeric(x.photo_color_features,['warm_pct','red_pct','orange_pct','magenta_pct','color_index','sky_region_fraction','suggested_grade']),photo:numeric(x.photo,['iso','exposure','aperture','focal_length']),weather_features:numeric(x.weather_features?.values,['temperature_2m','relative_humidity_2m','precipitation','cloud_cover','cloud_cover_low','cloud_cover_mid','cloud_cover_high','wind_speed_10m','wind_direction_10m','surface_pressure']),weather_source:'client supplied; unverified',note:typeof x.note==='string'?x.note.slice(0,500):''});
+ const now=new Date().toISOString(),day=now.slice(0,10);
+ const result=await env.DB.prepare("INSERT INTO central_reports(report_key,submitted_at,observed_at,latitude,longitude,period,grade,payload,review_status) SELECT ?,?,?,?,?,?,?,?,'pending' WHERE (SELECT COUNT(*) FROM central_reports WHERE submitted_at>=?)<200 AND (SELECT COUNT(*) FROM central_reports)<20000 ON CONFLICT(report_key) DO NOTHING").bind(key,now,observed,lat,lon,x.period,x.grade,payload,day).run();
+ if(result.meta.changes===1)return reply({status:'saved',review_status:'pending'});
+ const old=await env.DB.prepare('SELECT report_key FROM central_reports WHERE report_key=?').bind(key).first();
+ return old?reply({status:'duplicate'}):reply({error:'Storage or daily limit reached'},429);
+ }catch{return reply({error:'Database unavailable'},503);}
+}};
