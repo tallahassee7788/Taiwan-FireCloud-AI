@@ -1,9 +1,13 @@
-name: V4.9.3.12 satellite motion validation
+name: V4.9.3.13 satellite motion validation
 on:
   workflow_dispatch:
   schedule:
-    - cron: '23 5-11,19-23 * * *'
-    - cron: '8,38 8-9,21-22 * * *'
+    - cron: '23 6-12,18-22 * 5-8 *'
+    - cron: '8,38 9-10,20-21 * 5-8 *'
+    - cron: '23 4-10,19-23 * 11,12,1,2 *'
+    - cron: '8,38 7-8,22-23 * 11,12,1,2 *'
+    - cron: '23 5-11,19-23 * 3,4,9,10 *'
+    - cron: '8,38 8-9,21-22 * 3,4,9,10 *'
   push:
     branches: [main]
     paths: ['backend/weather/satellite_solar.py', 'backend/weather/satellite_motion.py', 'backend/weather/satellite_collect.py', 'backend/weather/satellite_quality.py', 'backend/weather/satellite_prospective.py', '.github/workflows/satellite_motion.yml']
@@ -140,6 +144,15 @@ jobs:
           b=solar(d.date(2026,12,21),24.15,120.67)
           assert a['sunrise'][11:16]<b['sunrise'][11:16]
           assert a['sunset'][11:16]>b['sunset'][11:16]
+          for day in [d.date(2026,6,21),d.date(2026,12,21),d.date(2028,2,29)]:
+              for s in plan(day)['sites'].values():
+                  assert s['astronomical_dawn']<s['nautical_dawn']<s['civil_dawn']<s['sunrise']
+                  assert s['sunset']<s['civil_dusk']<s['nautical_dusk']<s['astronomical_dusk']
+                  assert s['golden_morning_start']<s['sunrise']<s['golden_morning_end']
+                  pos=position(d.datetime.fromisoformat(s['sunrise']),s['lat'],s['lon'])
+                  assert abs(pos['altitude_deg']+.833)<.02 and 0<pos['azimuth_deg']<180
+              assert plan(day,30)['windows'][0]['start']<plan(day)['windows'][0]['start']
+          print('SOLAR_POSITION_REGRESSION passed')
           print('SOLAR_REGRESSION passed')
           PY
       - name: Collect real frames
