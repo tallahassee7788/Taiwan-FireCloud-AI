@@ -23,5 +23,9 @@ jobs:
           assert.equal(ctx.comparisonBlend([{...a,v:[101,40,60,70,25,0]}]).mode,'unavailable');
           assert.equal(ctx.comparisonBlend([{...a,distance:36}]).mode,'unavailable');
           assert.equal(ctx.comparisonBlend([]).v,null);
+          vm.runInContext(c.slice(c.indexOf('function parseGps('),c.indexOf("gps.addEventListener('submit'")),ctx);
+          for(const s of ['24.1477, 120.6736','24.1477，120.6736','24.1477 120.6736'])assert.equal(ctx.parseGps(s).lat,24.1477);
+          for(const s of ['120.67,24.15','24,,120','0x18,120','24,','24,124','NaN,120'])assert.equal(ctx.parseGps(s),null);
+          console.log('GPS_PARSE_REGRESSION passed');
           console.log('FUSION_REGRESSION passed');
           JS
