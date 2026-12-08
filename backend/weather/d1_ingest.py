@@ -80,6 +80,13 @@ def main():
     print(f"Station observations: {len(values)}; inserted: {inserted}; verified: {verified}; daily prior rows: {used}")
     print("D1 station import and readback verified")
     # Publish fresh, verified observations independently of numerical forecast cooldown.
+    # Diagnose upstream freshness separately from missing humidity.
+    ages = [(now-datetime.fromisoformat(row[2])).total_seconds()/60 for row in values]
+    fresh = [row for row, age in zip(values, ages) if -10 <= age <= 180]
+    print("CWA_DIAGNOSTICS total:", len(values), "fresh:", len(fresh),
+          "valid humidity:", sum(json.loads(row[7]).get("humidity_pct") is not None for row in values),
+          "fresh valid humidity:", sum(json.loads(row[7]).get("humidity_pct") is not None for row in fresh),
+          "age minutes min/max:", round(min(ages),1), round(max(ages),1))
     latest = {}
     for row in values:
         _, _, observed, _, loc, lat, lon, payload = row
