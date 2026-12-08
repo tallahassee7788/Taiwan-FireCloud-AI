@@ -40,6 +40,23 @@ const state=await query('SELECT value FROM app_config WHERE key=?',['forecast-ca
 const last=Number(state[0]?.value)||0;
 function publishCooldown(at){fs.writeFileSync(dir+'/forecast-status.json',JSON.stringify({next_eligible_at:at?new Date(at+21600000).toISOString():null,updated_at:new Date().toISOString()}));}
 publishCooldown(last);
+// Recover verified active D1 snapshot before cooldown or quota exits.
+function validSnapshot(j){return j&&JSON.stringify(j.points)===JSON.stringify(points)&&Array.isArray(j.data)&&j.data.length===points.length&&Number.isFinite(j.fetched)&&j.fetched<=Date.now()+600000&&Date.now()-j.fetched<86400000&&j.data.every(x=>Array.isArray(x.hourly?.time)&&x.hourly.time.length&&fields.every(f=>Array.isArray(x.hourly[f])&&x.hourly[f].length===x.hourly.time.length)&&Array.isArray(x.daily?.sunrise)&&Array.isArray(x.daily?.sunset));}
+function readSnapshot(name){try{const p=fs.readFileSync(dir+'/'+name,'utf8');return validSnapshot(JSON.parse(p))?p:null;}catch{return null;}}
+function publishSnapshot(payload){
+ const j=JSON.parse(payload);if(!validSnapshot(j)||Buffer.byteLength(payload)>12000000)throw Error('Invalid publication snapshot');
+ const old=readSnapshot('forecast.json');
+ if(old&&JSON.parse(old).fetched>=j.fetched)return;
+ if(old){fs.writeFileSync(dir+'/forecast-previous.json.tmp',old);fs.renameSync(dir+'/forecast-previous.json.tmp',dir+'/forecast-previous.json');}
+ fs.writeFileSync(dir+'/forecast.json.tmp',payload);fs.renameSync(dir+'/forecast.json.tmp',dir+'/forecast.json');
+}
+try{
+ const active=await query('SELECT payload FROM shared_forecast_cache WHERE slot=0');
+ if(active.length){const m=JSON.parse(active[0].payload);if([1,2].includes(m.bank)&&Number.isInteger(m.chunks)&&m.chunks>0&&m.chunks<=300){
+ const rows=await query('SELECT slot,payload FROM shared_forecast_cache WHERE slot>=? AND slot<? ORDER BY slot',[m.bank*1000,m.bank*1000+m.chunks]);
+ if(rows.length===m.chunks&&rows.every((r,i)=>r.slot===m.bank*1000+i)){const p=rows.map(r=>r.payload).join('');if(JSON.parse(p).fetched===m.fetched&&validSnapshot(JSON.parse(p)))publishSnapshot(p);}
+ }}
+}catch(e){console.log('D1 recovery unavailable:',e.message);}
 const quotaDay=new Date(now).toISOString().slice(0,10);
 const quotaKey='openmeteo-estimated:'+quotaDay;
 const quotaLimit=8000;
@@ -90,7 +107,7 @@ try{
   if(check[0]?.payload!==chunks[i])throw Error('D1 chunk readback mismatch');
  }
  await query('INSERT INTO shared_forecast_cache(slot,payload,updated_at) VALUES(0,?,?) ON CONFLICT(slot) DO UPDATE SET payload=excluded.payload,updated_at=excluded.updated_at',[JSON.stringify({bank,chunks:chunks.length,fetched:snapshot.fetched}),iso]);
- fs.writeFileSync(dir+'/forecast.json',payload);
+ publishSnapshot(payload);
  // Archive only genuine forecasts, never CWA observations or synthetic probes.
  try {
   const {createHash}=await import('node:crypto');
@@ -136,7 +153,7 @@ console.log('Forecast cached and verified:',out.length,'points');
      records.push(...a);
     }
     models[model]={fetched:Date.now(),records};
-   }catch(e){console.log('Comparison unavailable',model,e.message);if(e.message==='rate_limit'){await query("UPDATE app_config SET value=? WHERE key=?",[String(Date.now()+21600000),'forecast-cache-attempt']);publishCooldown(Date.now()+21600000);break;}}
+   }catch(e){console.log('Comparison unavailable',model,e.message);if(e.message==='rate_limit'){await query("UPDATE app_config SET value=? WHERE key=?",[String(Date.now()),'forecast-cache-attempt']);publishCooldown(Date.now());break;}}
   }
   const comparison=JSON.stringify({version:'V4.9.4',points:comparisonPoints,models,experimental:true});
   if(Buffer.byteLength(comparison)<=3000000)fs.writeFileSync(dir+'/comparison.json',comparison);
