@@ -1,6 +1,6 @@
 // V1.4 experimental non-commercial weather forecast preview.
 const statusEl=document.getElementById('status'), period=document.getElementById('period'), date=document.getElementById('validAt'), button=document.getElementById('load');
-document.querySelector('.tag').textContent='V4.9.3.2 / D1 V1.8.5 · EXPERIMENTAL';
+document.querySelector('.tag').textContent='V4.9.3.3 / D1 V1.8.5 · EXPERIMENTAL';
 document.querySelector('.hero p:not(.eyebrow)').textContent='真實數值天氣預報｜晨昏火燒雲預測指數';
 date.parentElement.hidden=false;
 date.parentElement.firstChild.textContent='有效時間（台灣時間，前後24小時）';
@@ -120,7 +120,7 @@ const fusionControl=document.createElement('label');fusionControl.style.cssText=
 
 const motionLayer=L.layerGroup();
 const motionPanel=document.createElement('details');
-motionPanel.innerHTML='<summary>V4.9.3.2 衛星紋理移動向量（實驗）</summary><label><input type="checkbox"> 顯示移動向量</label><p role="status">預設關閉；不影響預報</p>';
+motionPanel.innerHTML='<summary>V4.9.3.3 衛星紋理移動向量（實驗）</summary><label><input type="checkbox"> 顯示移動向量</label><p role="status">預設關閉；不影響預報</p>';
 statusEl.before(motionPanel);
 const motionCheck=motionPanel.querySelector('input'),motionMsg=motionPanel.querySelector('[role=status]');
 let motionSeq=0;
@@ -132,7 +132,7 @@ async function refreshMotion(){
   const r=await fetch('./satellite/motion/vectors.json',{cache:'no-store',signal:AbortSignal.timeout(8000)});if(!r.ok)throw Error('HTTP '+r.status);
   const j=await r.json();if(seq!==motionSeq||!motionCheck.checked)return;
   const age=Date.now()-Date.parse(j.observation_at);
-  if(j.verified!==true||!Number.isFinite(age)||age<0||age>3600000||!Array.isArray(j.vectors))throw Error('尚無可信且新鮮的雙影像向量');
+  if((j.verified!==true&&!(j.experimental===true&&j.time_quality==='metadata_bracketed'))||!Number.isFinite(age)||age<0||age>3600000||!Array.isArray(j.vectors))throw Error('尚無可信且新鮮的雙影像向量');
   let count=0;
   for(const v of j.vectors.slice(0,1000)){
    if(![v.lat,v.lon,v.speed_kmh,v.direction_deg,v.quality].every(Number.isFinite)||v.lat<20||v.lat>29||v.lon<114||v.lon>127||v.speed_kmh<1||v.speed_kmh>200||v.quality<.6||v.direction_deg<0||v.direction_deg>=360)continue;
@@ -141,7 +141,7 @@ async function refreshMotion(){
    for(const sign of [-1,1]){const h=a+Math.PI+sign*.5;L.polyline([end,[end[0]+k*.3*Math.cos(h),end[1]+k*.3*Math.sin(h)/Math.cos(v.lat*Math.PI/180)]],{color:'#38bdf8',weight:2,interactive:false}).addTo(motionLayer);}
    line.bindTooltip(v.speed_kmh.toFixed(1)+' km/h｜'+v.direction_deg.toFixed(0)+'°｜IR 紋理移動');count++;
   }
-  motionMsg.textContent='有效向量 '+count+'｜箭頭長度代表10分鐘位移｜非已驗證雲層風場';
+  motionMsg.textContent=(j.verified===true?'內嵌時間確認':'官方 XML 前後一致，影像時間未獨立確認（實驗）')+'｜有效向量 '+count+'｜箭頭長度代表10分鐘位移｜非已驗證雲層風場';
  }catch(e){if(seq===motionSeq)motionMsg.textContent=e.message+'；不顯示推測向量';}
 }
 motionCheck.addEventListener('change',refreshMotion);setInterval(()=>{if(motionCheck.checked)refreshMotion();},60000);
