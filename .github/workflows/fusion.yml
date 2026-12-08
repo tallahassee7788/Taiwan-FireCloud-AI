@@ -1,0 +1,27 @@
+name: V4.9.4 fusion regression
+on:
+  push:
+    paths: ['frontend/app.js','backend/weather/shared_cache.mjs','.github/workflows/fusion.yml']
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    timeout-minutes: 3
+    steps:
+      - uses: actions/checkout@v5
+      - run: node --check frontend/app.js && node --check backend/weather/shared_cache.mjs
+      - run: |
+          node <<'JS'
+          const fs=require('fs'),vm=require('vm'),assert=require('assert');
+          const c=fs.readFileSync('frontend/app.js','utf8'),ctx=vm.createContext({});
+          vm.runInContext(c.slice(c.indexOf('function comparisonBlend('),c.indexOf('const multiPanel=')),ctx);
+          const a={name:'gfs',age:1,distance:5,lead:2,v:[20,40,60,70,25,0]},b={...a,name:'ecmwf',age:10,v:[40,60,80,90,27,2]};
+          let r=ctx.comparisonBlend([a,b]);assert.equal(r.mode,'dual');assert(r.weights[0].weight>r.weights[1].weight);assert(Math.abs(r.weights.reduce((s,x)=>s+x.weight,0)-1)<1e-10);assert.equal(r.spread[0],20);
+          assert.equal(ctx.comparisonBlend([a,{...b,age:24}]).mode,'single');
+          assert.equal(ctx.comparisonBlend([{...a,v:[101,40,60,70,25,0]}]).mode,'unavailable');
+          assert.equal(ctx.comparisonBlend([{...a,distance:36}]).mode,'unavailable');
+          assert.equal(ctx.comparisonBlend([]).v,null);
+          console.log('FUSION_REGRESSION passed');
+          JS
