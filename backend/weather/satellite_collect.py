@@ -15,20 +15,24 @@ def metadata():
     t=dt.datetime.fromisoformat(root.findtext(".//{*}ObsTime/{*}Datetime").replace("Z","+00:00"))
     if t.tzinfo is None: raise ValueError("timezone")
     return t
+def pair_quality(before,after,kml):
+    if before!=after or (kml is not None and kml!=before): raise ValueError('timestamp mismatch')
+    return 'embedded_confirmed' if kml is not None else 'metadata_bracketed'
+
 def run():
     now=dt.datetime.now(dt.timezone.utc)
     t=metadata()
     raw=get(URL,30000000)
     frame,kml=decode(raw)
-    if metadata()!=t or (kml is not None and kml!=t): raise ValueError("timestamp mismatch")
-    # Mutable product URL cannot prove image identity without embedded time.
-    verified=kml is not None and kml==t
+    quality=pair_quality(t,metadata(),kml)
+    verified=quality=='embedded_confirmed'
     age=(now-t).total_seconds()
     if not -60<=age<=3600: raise ValueError("stale metadata")
     digest=hashlib.sha256(raw).hexdigest()
     current=P/"current.json"; previous=P/"previous.json"
     old=json.loads(current.read_text()) if current.exists() else None
-    m=dict(observation_at=t.isoformat(),sha256=digest,verified=verified)
+    m=dict(observation_at=t.isoformat(),sha256=digest,verified=verified,time_quality=quality,frame_sha256=hashlib.sha256(frame.tobytes()).hexdigest())
+    if old and dt.datetime.fromisoformat(old["observation_at"])>=t and old["sha256"]!=digest: raise ValueError("nonmonotonic frame")
     if old and old["sha256"]!=digest and dt.datetime.fromisoformat(old["observation_at"])<t:
         (P/"previous.png").write_bytes((P/"current.png").read_bytes());previous.write_text(json.dumps(old))
     if not old or old["sha256"]!=digest:
@@ -40,11 +44,12 @@ def run():
     if previous.exists():
         p=json.loads(previous.read_text())
         seconds=(dt.datetime.fromisoformat(m["observation_at"])-dt.datetime.fromisoformat(p["observation_at"])).total_seconds()
-        if p["verified"] and m["verified"] and p["sha256"]!=m["sha256"] and 300<=seconds<=3600:
+        if p.get("time_quality") in ("embedded_confirmed","metadata_bracketed") and m.get("time_quality") in ("embedded_confirmed","metadata_bracketed") and p["sha256"]!=m["sha256"] and p.get("frame_sha256")!=m.get("frame_sha256") and 300<=seconds<=3600:
             a=cv2.imread(str(P/"previous.png"),0);b=cv2.imread(str(P/"current.png"),0)
-            result.update(verified=True,vectors=motion(a,b,seconds),interval_seconds=seconds,reason="experimental IR texture motion")
+            if a is None or b is None or hashlib.sha256(a.tobytes()).hexdigest()!=p.get("frame_sha256") or hashlib.sha256(b.tobytes()).hexdigest()!=m.get("frame_sha256"): raise ValueError("frame integrity")
+            result.update(verified=bool(p["verified"] and m["verified"]),experimental=True,time_quality="metadata_bracketed" if not (p["verified"] and m["verified"]) else "embedded_confirmed",vectors=motion(a,b,seconds),interval_seconds=seconds,reason="experimental IR texture motion; not forecast eligible")
     (P/"vectors.json").write_text(json.dumps(result))
-    print("Official Datetime:",t.isoformat(),"embedded timestamp verified:",verified,"vectors:",len(result["vectors"]))
+    print("Official Datetime:",t.isoformat(),"time quality:",quality,"vectors:",len(result["vectors"]))
 if __name__=="__main__":
     try: run()
     except Exception as e:
