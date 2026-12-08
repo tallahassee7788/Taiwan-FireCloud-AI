@@ -7,6 +7,8 @@ on:
     branches: [main]
     paths:
       - '.github/workflows/d1_ingest.yml'
+      - 'backend/weather/d1_ingest.py'
+      - 'backend/weather/cwa_pipeline.py'
 permissions:
   contents: write
 concurrency:
