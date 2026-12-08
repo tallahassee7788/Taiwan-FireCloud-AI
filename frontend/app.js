@@ -1,6 +1,6 @@
 // V1.4 experimental non-commercial weather forecast preview.
 const statusEl=document.getElementById('status'), period=document.getElementById('period'), date=document.getElementById('validAt'), button=document.getElementById('load');
-document.querySelector('.tag').textContent='V4.9.3.7 / D1 V1.8.5 · EXPERIMENTAL';
+document.querySelector('.tag').textContent='V4.9.3.8 / D1 V1.8.5 · EXPERIMENTAL';
 document.querySelector('.hero p:not(.eyebrow)').textContent='真實數值天氣預報｜晨昏火燒雲預測指數';
 date.parentElement.hidden=false;
 function forecastBounds(now=Date.now()){const day=Math.floor((now+8*3600000)/86400000)*86400000-8*3600000;return {min:day-86400000,max:day+3*86400000-60000};}
@@ -142,12 +142,14 @@ async function refreshMotion(){
    const pixel=map.latLngToContainerPoint([v.lat,v.lon]),cell=Math.floor(pixel.x/32)+':'+Math.floor(pixel.y/32);
    if(occupied.has(cell))continue;occupied.add(cell);
    const color=v.speed_kmh<10?'#38bdf8':v.speed_kmh<30?'#22c55e':v.speed_kmh<60?'#eab308':v.speed_kmh<100?'#f97316':'#ef4444',opacity=.25+.75*v.confidence;
-   const a=v.direction_deg*Math.PI/180,k=v.speed_kmh/6/111.2*Number(motionScale.value),dy=k*Math.cos(a),dx=k*Math.sin(a)/Math.cos(v.lat*Math.PI/180),end=[v.lat+dy,v.lon+dx];
+   const a=v.direction_deg*Math.PI/180;let k=v.speed_kmh/6/111.2*Number(motionScale.value);
+   const raw=map.latLngToContainerPoint([v.lat+k*Math.cos(a),v.lon+k*Math.sin(a)/Math.cos(v.lat*Math.PI/180)]);k*=irArrowScale(raw.distanceTo(pixel),64);
+   const end=[v.lat+k*Math.cos(a),v.lon+k*Math.sin(a)/Math.cos(v.lat*Math.PI/180)];
    const line=L.polyline([[v.lat,v.lon],end],{color,opacity,weight:2}).addTo(motionLayer);
    for(const sign of [-1,1]){const h=a+Math.PI+sign*.5;L.polyline([end,[end[0]+k*.3*Math.cos(h),end[1]+k*.3*Math.sin(h)/Math.cos(v.lat*Math.PI/180)]],{color,opacity,weight:2,interactive:false}).addTo(motionLayer);}
    line.bindTooltip(v.speed_kmh.toFixed(1)+' km/h｜'+v.direction_deg.toFixed(0)+'°｜IR 紋理移動｜局部可信指標 '+Math.round(v.confidence*100)+'%｜鄰居 '+v.neighbors+(v.anomaly?'｜異常候選':''));count++;
   }
-  motionMsg.textContent=(j.verified===true?'內嵌時間確認':'官方 XML 前後一致，影像時間未獨立確認（實驗）')+'｜顯示向量 '+count+' / '+j.vectors.filter(irVector).length+'｜箭頭為10分鐘位移 × '+motionScale.value+'｜非已驗證雲層風場';
+  motionMsg.textContent=(j.verified===true?'內嵌時間確認':'官方 XML 前後一致，影像時間未獨立確認（實驗）')+'｜顯示向量 '+count+' / '+j.vectors.filter(irVector).length+'｜箭頭為10分鐘位移 × '+motionScale.value+'｜最長64px｜非已驗證雲層風場';
  }catch(e){if(seq===motionSeq)motionMsg.textContent=e.message+'；不顯示推測向量';}
 }
 motionCheck.addEventListener('change',refreshMotion);map.on('zoomend moveend',()=>{if(motionCheck.checked)refreshMotion();});setInterval(()=>{if(motionCheck.checked)refreshMotion();},60000);
@@ -201,6 +203,7 @@ validationPanel.querySelector('button').onclick=refreshValidation;validationPane
 motionPanel.append(document.createTextNode('速度色階：藍 <10、綠 10–30、黃 30–60、橙 60–100、紅 ≥100 km/h；品質越高越不透明；每32像素格保留一筆。'));
 
 /* V4.9.3.4 independent experimental IR directional sampling */
+function irArrowScale(length,cap=64){return Number.isFinite(length)&&length>0?Math.min(1,cap/length):0;}
 function irDestination(lat,lon,az,km){
  const p=lat*Math.PI/180,l=lon*Math.PI/180,a=az*Math.PI/180,d=km/6371;
  const q=Math.asin(Math.sin(p)*Math.cos(d)+Math.cos(p)*Math.sin(d)*Math.cos(a));
@@ -299,12 +302,29 @@ irPanel.querySelector('button').onclick=refreshIR;irPanel.addEventListener('togg
 date.addEventListener('change',refreshIR);period.addEventListener('change',refreshIR);setInterval(()=>{if(irPanel.open)refreshIR();},60000);
 
 
-const anim=document.createElement('details');anim.innerHTML='<summary>V4.9.3.7 衛星位移動畫（實驗）</summary><p>真實 IR 起始影像；後續為等速外推，透明區無足夠向量。非實際未來影像。</p><button type="button">載入動畫</button> <button type="button">停止</button><p role="status"></p><canvas width="260" height="180" style="width:100%;max-width:650px;background:#172033"></canvas>';
-irPanel.after(anim);let animSeq=0,animTimer=null;
-function stopAnim(){animSeq++;clearInterval(animTimer);animTimer=null;}
-anim.querySelectorAll('button')[1].onclick=stopAnim;anim.addEventListener('toggle',()=>{if(!anim.open)stopAnim();});
-anim.querySelector('button').onclick=async()=>{
- stopAnim();const seq=animSeq,msg=anim.querySelector('[role=status]'),cv=anim.querySelector('canvas'),ctx=cv.getContext('2d');ctx.clearRect(0,0,260,180);msg.textContent='讀取衛星…';
+
+const animControl=L.control({position:'bottomleft'});
+let animSeq=0,animTimer=null,animFrames=[],animMeta=null,animIndex=0,animOverlay=null,animExpiry=null;
+animControl.onAdd=()=>{
+ const el=L.DomUtil.create('div');el.style.cssText='background:#142436;color:white;padding:6px;border-radius:6px;width:min(250px,65vw);font-size:12px';
+ el.innerHTML='<details><summary style="cursor:pointer">動態衛星 V4.9.3.8</summary><div style="display:flex;gap:4px;flex-wrap:wrap"><button data-load>載入</button><button data-play disabled>播放</button><button data-live disabled>實況</button><button data-off>關閉</button></div><label>時間 <output data-time>實況</output><input data-axis aria-label="衛星時間軸" type="range" min="0" max="3" step="1" value="0" disabled style="width:100%"></label><label>速度 <select data-speed><option value="2400">0.5×</option><option value="1200" selected>1×</option><option value="600">2×</option></select></label><label>不透明度 <output data-percent>50%</output><input data-alpha type="range" min="0" max="100" value="50" style="width:100%"></label><div role="status">實驗性外推，非未來實況；權重0%</div></details>';
+ L.DomEvent.disableClickPropagation(el);L.DomEvent.disableScrollPropagation(el);
+ const q=s=>el.querySelector(s),msg=q('[role=status]'),axis=q('[data-axis]'),play=q('[data-play]'),live=q('[data-live]'),alpha=q('[data-alpha]');
+ function pause(){clearInterval(animTimer);animTimer=null;play.textContent='播放';}
+ function close(){animSeq++;pause();clearInterval(animExpiry);animExpiry=null;animFrames=[];animMeta=null;if(animOverlay){map.removeLayer(animOverlay);animOverlay=null;}axis.disabled=play.disabled=live.disabled=true;msg.textContent='動態衛星已關閉';}
+ function draw(i){
+  if(!animMeta||!animFrames.length)return;
+  if(Date.now()-Date.parse(animMeta.observation_at)>3600000){close();msg.textContent='衛星已過期';return;}
+  animIndex=i;axis.value=i;const f=animFrames[i];q('[data-time]').textContent=f.t?'+'+f.t+'分估測':'實況';
+  if(animOverlay)animOverlay.setUrl(f.url);else animOverlay=L.imageOverlay(f.url,[[20,114],[29,127]],{pane:'satellite',opacity:Number(alpha.value)/100,interactive:false}).addTo(map);
+  msg.textContent=new Date(animMeta.observation_at).toLocaleString('zh-TW',{timeZone:'Asia/Taipei'})+'｜'+(f.t?'+'+f.t+'分估測':'實況')+'｜覆蓋 '+(f.coverage*100).toFixed(1)+'%｜權重0%';
+ }
+ function start(){pause();if(!animFrames.length)return;play.textContent='暫停';animTimer=setInterval(()=>draw((animIndex+1)%4),Number(q('[data-speed]').value));}
+ play.onclick=()=>animTimer?pause():start();live.onclick=()=>{pause();draw(0);};axis.oninput=()=>{pause();draw(Number(axis.value));};q('[data-speed]').onchange=()=>{if(animTimer)start();};
+ alpha.oninput=()=>{q('[data-percent]').textContent=alpha.value+'%';if(animOverlay)animOverlay.setOpacity(Number(alpha.value)/100);};
+ q('[data-off]').onclick=close;el.querySelector('details').addEventListener('toggle',()=>{if(!el.querySelector('details').open)pause();});
+ q('[data-load]').onclick=async()=>{
+ close();const seq=animSeq;msg.textContent='讀取衛星…';
  try{
  const read=async n=>{const r=await fetch('./satellite/motion/'+n,{cache:'no-store',signal:AbortSignal.timeout(8000)});if(!r.ok)throw Error('衛星資料不可用');return r;};
  const [m,j,p]=await Promise.all([read('current.json').then(r=>r.json()),read('vectors.json').then(r=>r.json()),read('current.png').then(r=>r.blob())]);
@@ -313,10 +333,21 @@ anim.querySelector('button').onclick=async()=>{
  const b=await createImageBitmap(p),tmp=document.createElement('canvas');tmp.width=650;tmp.height=450;if(b.width!==650||b.height!==450){b.close();throw Error('網格不符');}const tc=tmp.getContext('2d');tc.drawImage(b,0,0);b.close();const rgba=tc.getImageData(0,0,650,450).data,gray=Uint8Array.from({length:292500},(_,i)=>rgba[i*4]);
  const hash=Array.from(new Uint8Array(await crypto.subtle.digest('SHA-256',gray)),x=>x.toString(16).padStart(2,'0')).join('');if(hash!==m.frame_sha256)throw Error('影像完整性不符');
  const vectors=j.vectors.filter(irVector).slice(0,1000);if(!vectors.length)throw Error('無合格向量');
- const frames=[];for(const t of [0,15,30,60]){await new Promise(r=>setTimeout(r,0));if(seq!==animSeq)return;frames.push({t,...irAnimationFrame(gray,vectors,t)});}
- let i=0;const draw=()=>{if(Date.now()-Date.parse(m.observation_at)>3600000){stopAnim();ctx.clearRect(0,0,260,180);msg.textContent='衛星已過期';return;}const f=frames[i++%frames.length];ctx.putImageData(new ImageData(f.out,260,180),0,0);msg.textContent=m.observation_at+'｜+'+f.t+'分 '+(f.t?'估測':'實況')+'｜覆蓋 '+(f.coverage*100).toFixed(1)+'%｜權重0%';};draw();animTimer=setInterval(draw,1200);
- }catch(e){if(seq===animSeq)msg.textContent=e.message;}
-};
+
+
+ const frames=[];for(const t of [0,15,30,60]){
+  await new Promise(r=>setTimeout(r,0));if(seq!==animSeq)return;
+  const f=irAnimationFrame(gray,vectors,t,260,180),src=document.createElement('canvas');src.width=260;src.height=180;src.getContext('2d').putImageData(new ImageData(f.out,260,180),0,0);
+  const dst=document.createElement('canvas');dst.width=260;dst.height=180;const dc=dst.getContext('2d');const top=map.options.crs.project(L.latLng(29,114)).y,bottom=map.options.crs.project(L.latLng(20,114)).y;
+  for(let y=0;y<180;y++){const lat=map.options.crs.unproject(L.point(0,top-(top-bottom)*(y+.5)/180)).lat;const sy=Math.max(0,Math.min(179,Math.round((28.99-lat)/8.98*179)));dc.drawImage(src,0,sy,260,1,0,y,260,1);}
+  frames.push({t,coverage:f.coverage,url:dst.toDataURL()});
+ }
+ if(seq!==animSeq)return;
+ animFrames=frames;animMeta=m;axis.disabled=play.disabled=live.disabled=false;draw(0);if(animMeta)animExpiry=setInterval(()=>{if(animMeta&&Date.now()-Date.parse(animMeta.observation_at)>3600000)draw(animIndex);},1000);
+ }catch(e){if(seq===animSeq){close();msg.textContent=e.message;}}
+ };
+ return el;
+};animControl.addTo(map);
 
 // Satellite fusion gate: source publication time is not observation time.
 function satelliteGate(meta,now,event){
