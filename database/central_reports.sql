@@ -1,0 +1,3 @@
+CREATE TABLE IF NOT EXISTS central_reports (report_key TEXT PRIMARY KEY, submitted_at TEXT NOT NULL, observed_at TEXT NOT NULL, latitude REAL NOT NULL, longitude REAL NOT NULL, period TEXT NOT NULL CHECK(period IN ('sunrise','sunset')), grade INTEGER NOT NULL CHECK(grade BETWEEN 0 AND 5), payload TEXT NOT NULL, review_status TEXT NOT NULL DEFAULT 'pending' CHECK(review_status IN ('pending','verified','rejected')));
+CREATE INDEX IF NOT EXISTS idx_central_reports_submitted ON central_reports(submitted_at);
+CREATE INDEX IF NOT EXISTS idx_central_reports_observed ON central_reports(observed_at,period);
