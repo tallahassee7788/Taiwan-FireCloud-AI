@@ -1,0 +1,39 @@
+name: D1 V1.6.4 weather regression
+on:
+  workflow_dispatch:
+  push:
+    branches: [main]
+    paths:
+      - '.github/workflows/reports_weather_verify.yml'
+      - 'backend/reports/worker.mjs'
+permissions:
+  contents: read
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v5
+      - run: node --check backend/reports/worker.mjs && node --check frontend/app.js
+      - run: |
+          node --input-type=module <<'JS'
+          import assert from 'node:assert/strict';
+          import fs from 'node:fs';
+          const source=fs.readFileSync('backend/reports/worker.mjs','utf8');
+          const {rematch}=await import('data:text/javascript;base64,'+Buffer.from(source+'\nexport {rematch};').toString('base64'));
+          const sample={report_key:'test',latitude:24,longitude:121,observed_at:'2020-01-01T00:30:00.000Z',payload:'{}'};
+          let cache=null,calls=0,budget=0,saved=null;
+          const env={DB:{prepare(sql){let args=[];return {bind(...a){args=a;return this},async first(){return sql.includes('central_reports')?sample:cache},async all(){return {results:[]}},async run(){if(sql.includes('history-budget'))throw Error('unexpected');if(sql.includes('INSERT INTO app_config'))return {meta:{changes:++budget<=10?1:0}};if(sql.includes('INSERT OR IGNORE'))cache={payload:args[1]};if(sql.includes('UPDATE central_reports'))saved=JSON.parse(args[0]);return {meta:{changes:1}}}}}}};
+          globalThis.fetch=async url=>{calls++;const fields=new URL(url).searchParams.get('hourly').split(',');return new Response(JSON.stringify({latitude:24,longitude:121,hourly:{time:['2020-01-01T00:00'],...Object.fromEntries(fields.map(f=>[f,[20]]))}}))};
+          const reply=(body,status=200)=>({body,status});
+          const invoke=revision=>rematch(env,reply,{key:'test',revision},['2019','2021']);
+          assert.equal((await invoke(1)).status,409);
+          assert.equal((await invoke(0)).body.status,'matched');
+          assert.equal(saved.forecast_training_eligible,false);
+          assert.equal(saved.cwa.status,'unavailable');
+          assert.equal((await invoke(0)).status,200);
+          assert.equal(calls,1);
+          cache=null;budget=10;
+          assert.equal((await invoke(0)).status,429);
+          assert.equal(calls,1);
+          console.log('Archive mock, cache reuse, stale revision, quota and leakage flag passed');
+          JS
