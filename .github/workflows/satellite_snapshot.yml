@@ -1,6 +1,9 @@
 name: CWA satellite snapshot
 on:
   workflow_dispatch:
+  push:
+    branches: [main]
+    paths: ['.github/workflows/satellite_snapshot.yml']
   schedule:
     - cron: '7,37 * * * *'
 permissions:
@@ -19,7 +22,7 @@ jobs:
           CWA_API_KEY: ${{ secrets.CWA_API_KEY }}
         run: |
           python - <<'PY'
-          import os, urllib.request, urllib.parse, urllib.error, pathlib, json, datetime, time
+          import os, urllib.request, urllib.parse, urllib.error, pathlib, json, datetime, time, hashlib, email.utils
           key=os.environ.get('CWA_API_KEY','').strip()
           dataset='O-B0030-002'
           urls=[
@@ -39,6 +42,7 @@ jobs:
                   with urllib.request.urlopen(req,timeout=40) as response:
                       body=response.read(10000001)
                       mime=response.headers.get('Content-Type','')
+                      modified=response.headers.get('Last-Modified')
                   if len(body)>10000000 or not body.startswith(bytes.fromhex('ffd8ff')) or not body.rstrip().endswith(bytes.fromhex('ffd9')):
                       print('Source',attempt,'returned non-JPEG data; content type:',mime,'bytes:',len(body))
                       continue
@@ -55,8 +59,18 @@ jobs:
           p.mkdir(parents=True,exist_ok=True)
           f=p/(dataset+'.jpg')
           if not f.exists() or f.read_bytes()!=data:
+              meta=p/(dataset+'.json')
+              if f.exists() and meta.exists():
+                  old=json.loads(meta.read_text())
+                  if old.get('sha256')==hashlib.sha256(f.read_bytes()).hexdigest():
+                      (p/(dataset+'-previous.jpg')).write_bytes(f.read_bytes())
+                      (p/(dataset+'-previous.json')).write_text(json.dumps(old))
               f.write_bytes(data)
-              (p/(dataset+'.json')).write_text(json.dumps({'downloaded_at':datetime.datetime.now(datetime.timezone.utc).isoformat(),'dataset':dataset}))
+              try:
+                  source_time=email.utils.parsedate_to_datetime(modified).isoformat() if modified else None
+              except (ValueError,TypeError,OverflowError):
+                  source_time=None
+              meta.write_text(json.dumps({'downloaded_at':datetime.datetime.now(datetime.timezone.utc).isoformat(),'dataset':dataset,'sha256':hashlib.sha256(data).hexdigest(),'source_last_modified':source_time,'observation_at':None,'geolocation_verified':False,'cloud_classification_verified':False}))
           else:
               print('CWA image unchanged; preserving existing snapshot timestamp')
           PY
