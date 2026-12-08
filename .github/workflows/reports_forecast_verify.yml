@@ -46,6 +46,11 @@ jobs:
           async function q(sql){const r=await fetch('https://api.cloudflare.com/client/v4/accounts/'+ACCOUNT+'/d1/database/'+DB+'/query',{method:'POST',headers:{Authorization:'Bearer '+TOKEN,'Content-Type':'application/json'},body:JSON.stringify({sql}),signal:AbortSignal.timeout(30000)});if(!r.ok)throw Error('D1 HTTP '+r.status);const j=await r.json();if(!j.success)throw Error('D1 query failed');return j.result[0].results;}
           const tables=await q("SELECT name FROM sqlite_master WHERE name IN ('forecast_archive_manifest','forecast_archive_chunks')");
           console.log('Archive tables:',tables.length);
+          if(tables.length!==2)throw Error('Archive schema missing');
+          const cache=await q('SELECT payload FROM shared_forecast_cache WHERE slot=0');
+          console.log('Active cache manifest:',JSON.stringify(cache.map(r=>JSON.parse(r.payload))));
+          const state=await q("SELECT value FROM app_config WHERE key='forecast-cache-attempt'");
+          console.log('Cooldown next eligible:',state.length?new Date(Number(state[0].value)+21600000).toISOString():'none');
           if(tables.length===2){
             const summary=await q('SELECT COUNT(*) AS snapshots,MIN(fetched) AS earliest_ms,MAX(fetched) AS latest_ms,COALESCE(SUM(bytes),0) AS bytes FROM forecast_archive_manifest');
             console.log('Archive summary:',JSON.stringify(summary));
