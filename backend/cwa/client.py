@@ -1,6 +1,7 @@
 """Minimal CWA Open Data API client. Keeps raw payloads for schema auditing."""
 from __future__ import annotations
 import os
+import re
 import requests
 from typing import Any
 
@@ -45,6 +46,8 @@ def normalize_file_payload(payload, dataset_id):
         raise ValueError("Invalid file envelope")
     identities = [root[k] for k in ("dataid", "dataId", "dataID") if k in root]
     print("CWA_FILE_IDENTITY", dataset_id, "fields:", [k for k in ("dataid", "dataId", "dataID") if k in root], "matches:", [v == dataset_id for v in identities])
+    safe_ids = [v if isinstance(v, str) and re.fullmatch(r"[A-Za-z0-9_-]{1,40}", v) else "<redacted>" for v in identities]
+    print("CWA_FILE_ACTUAL_ID", dataset_id, safe_ids)
     if not identities or any(v != dataset_id for v in identities):
         raise ValueError("File dataset identity mismatch")
     dataset = root.get("dataset", {})
