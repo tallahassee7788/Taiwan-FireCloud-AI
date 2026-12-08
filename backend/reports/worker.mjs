@@ -45,13 +45,20 @@ async function admin(req,env,reply,url){
  if(!/^\d{4}-(0[1-9]|1[0-2])$/.test(month))return reply({error:'Invalid month'},400);
  const start=new Date(month+'-01T00:00:00+08:00'),end=new Date(Date.UTC(Number(month.slice(0,4)),Number(month.slice(5)),1)-28800000);
  const range=[start.toISOString(),end.toISOString()];
- if(action==='review'){
+ if(action==='review'||action==='gps'){
  const reader=req.body?.getReader();if(!reader)return reply({error:'Empty body'},400);
  let size=0,parts=[];while(true){const {done,value}=await reader.read();if(done)break;size+=value.length;if(size>4096){await reader.cancel();return reply({error:'Too large'},413);}parts.push(value);}
  const buf=new Uint8Array(size);let offset=0;for(const p of parts){buf.set(p,offset);offset+=p.length;}
  let x;try{x=JSON.parse(new TextDecoder().decode(buf));}catch{return reply({error:'Invalid JSON'},400);}
+ if(action==='gps'){
+ if(typeof x?.key!=='string'||x.key.length>200||!Number.isFinite(x.latitude)||!Number.isFinite(x.longitude)||x.latitude<21.1||x.latitude>27.1||x.longitude<117.4||x.longitude>123||!Number.isFinite(x.old_latitude)||!Number.isFinite(x.old_longitude)||!Number.isInteger(x.revision)||x.revision<0||x.revision>=20||!['pending','verified','rejected'].includes(x.previous)||typeof x.reason!=='string'||!x.reason.trim()||x.reason.length>300)return reply({error:'Invalid correction'},400);
+ const lat=Math.round(x.latitude*100000)/100000,lon=Math.round(x.longitude*100000)/100000;
+ if(lat===x.old_latitude&&lon===x.old_longitude)return reply({error:'No change'},400);
+ const result=await env.DB.prepare("UPDATE central_reports SET latitude=?,longitude=?,review_status='pending',payload=json_set(json_remove(payload,'$.weather_features'),'$.weather_source','invalidated by GPS correction','$.gps_original',json(COALESCE(json_extract(payload,'$.gps_original'),json_array(latitude,longitude))),'$.gps_history',json_insert(COALESCE(json_extract(payload,'$.gps_history'),'[]'),'$[#]',json_object('at',?,'reason',?,'from',json_array(latitude,longitude),'to',json_array(?,?),'previous_review',review_status,'previous_weather',json_extract(payload,'$.weather_features'),'previous_source',json_extract(payload,'$.weather_source')))) WHERE report_key=? AND latitude=? AND longitude=? AND review_status=? AND observed_at>=? AND observed_at<? AND COALESCE(json_array_length(payload,'$.gps_history'),0)=? AND COALESCE(json_array_length(payload,'$.gps_history'),0)<20 AND NOT EXISTS (SELECT 1 FROM central_reports other WHERE other.report_key<>central_reports.report_key AND other.observed_at=central_reports.observed_at AND other.period=central_reports.period AND other.latitude=? AND other.longitude=?)").bind(lat,lon,new Date().toISOString(),x.reason.trim(),lat,lon,x.key,x.old_latitude,x.old_longitude,x.previous,...range,x.revision,lat,lon).run();
+ return result.meta.changes===1?reply({status:'updated',review_status:'pending'}):reply({error:'Conflict or correction limit'},409);
+ }
  if(typeof x?.key!=='string'||x.key.length>200||!['pending','verified','rejected'].includes(x.status)||!['pending','verified','rejected'].includes(x.previous))return reply({error:'Invalid review'},400);
- const result=await env.DB.prepare('UPDATE central_reports SET review_status=? WHERE report_key=? AND review_status=? AND observed_at>=? AND observed_at<?').bind(x.status,x.key,x.previous,...range).run();
+ const result=await env.DB.prepare('UPDATE central_reports SET review_status=? WHERE report_key=? AND review_status=? AND observed_at>=? AND observed_at<? AND COALESCE(json_array_length(payload,\'$.gps_history\'),0)=?').bind(x.status,x.key,x.previous,...range,Number.isInteger(x.revision)?x.revision:0).run();
  return result.meta.changes===1?reply({status:'updated'}):reply({error:'Record changed or missing'},409);
  }
  if(!['list','export'].includes(action))return reply({error:'Invalid action'},400);
