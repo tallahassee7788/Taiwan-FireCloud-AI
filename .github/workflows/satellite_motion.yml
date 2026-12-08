@@ -1,4 +1,4 @@
-name: V4.9.3.11 satellite motion validation
+name: V4.9.3.12 satellite motion validation
 on:
   workflow_dispatch:
   schedule:
@@ -6,7 +6,7 @@ on:
     - cron: '8,38 8-9,21-22 * * *'
   push:
     branches: [main]
-    paths: ['backend/weather/satellite_motion.py', 'backend/weather/satellite_collect.py', 'backend/weather/satellite_quality.py', 'backend/weather/satellite_prospective.py', '.github/workflows/satellite_motion.yml']
+    paths: ['backend/weather/satellite_solar.py', 'backend/weather/satellite_motion.py', 'backend/weather/satellite_collect.py', 'backend/weather/satellite_quality.py', 'backend/weather/satellite_prospective.py', '.github/workflows/satellite_motion.yml']
 permissions:
   contents: write
 concurrency:
@@ -123,8 +123,28 @@ jobs:
           print('DAILY_BUDGET_REGRESSION passed')
           print('PROSPECTIVE_REGRESSION passed')
           PY
+      - name: Solar seasonal regression
+        if: github.event_name != 'schedule'
+        run: |
+          python - <<'PY'
+          import sys,datetime as d
+          sys.path.insert(0,'backend/weather')
+          from satellite_solar import *
+          for day in [d.date(2026,3,20),d.date(2026,6,21),d.date(2026,9,23),d.date(2026,12,21),d.date(2028,2,29)]:
+              p=plan(day)
+              for s in p['sites'].values():
+                  assert s['civil_dawn']<s['sunrise']<s['solar_noon']<s['sunset']<s['civil_dusk']
+              assert eligible(d.datetime.fromisoformat(p['windows'][0]['start']))
+              assert not eligible(d.datetime.combine(day,d.time(12),TZ))
+          a=solar(d.date(2026,6,21),24.15,120.67)
+          b=solar(d.date(2026,12,21),24.15,120.67)
+          assert a['sunrise'][11:16]<b['sunrise'][11:16]
+          assert a['sunset'][11:16]>b['sunset'][11:16]
+          print('SOLAR_REGRESSION passed')
+          PY
       - name: Collect real frames
         env:
+          SATELLITE_SCHEDULED: ${{ github.event_name == 'schedule' }}
           CWA_API_KEY: ${{ secrets.CWA_API_KEY }}
         run: python backend/weather/satellite_collect.py
       - name: Quality report regression
