@@ -1,4 +1,4 @@
-name: V4.9.3.3 satellite motion validation
+name: V4.9.3.3.1 satellite motion validation
 on:
   workflow_dispatch:
   schedule:
@@ -47,6 +47,27 @@ jobs:
           except ValueError: pass
           else: raise AssertionError('overlong interval accepted')
           print('Timestamp and interval gates passed')
+          PY
+      - name: Diagnose exact archived real pair
+        if: github.event_name != 'schedule'
+        run: |
+          git fetch --depth=1 origin d57d73f7f6c0589acc9bf565d30fc4e91baf616e
+          python - <<'PY'
+          import sys, json, hashlib, subprocess
+          sys.path.insert(0,'backend/weather')
+          from satellite_motion import *
+          frames=[]; metas=[]
+          for name in ('previous','current'):
+              prefix='d57d73f7f6c0589acc9bf565d30fc4e91baf616e:frontend/satellite/motion/'+name
+              m=json.loads(subprocess.check_output(['git','show',prefix+'.json']))
+              a=cv2.imdecode(np.frombuffer(subprocess.check_output(['git','show',prefix+'.png']),np.uint8),0)
+              assert hashlib.sha256(a.tobytes()).hexdigest()==m['frame_sha256']
+              frames.append(a);metas.append(m)
+          seconds=(dt.datetime.fromisoformat(metas[1]['observation_at'])-dt.datetime.fromisoformat(metas[0]['observation_at'])).total_seconds()
+          assert seconds==1800
+          for enhance in (False,True):
+              d={};v=motion(*frames,seconds,d,enhance)
+              print('REAL_PAIR_DIAGNOSTICS',json.dumps(d))
           PY
       - name: Collect real frames
         env:
