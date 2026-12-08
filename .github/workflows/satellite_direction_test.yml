@@ -1,0 +1,37 @@
+name: V4.9.3.4 satellite direction tests
+on:
+  workflow_dispatch:
+  push:
+    branches: [main]
+    paths: ['frontend/app.js', '.github/workflows/satellite_direction_test.yml']
+permissions:
+  contents: read
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v5
+      - run: node --check frontend/app.js
+      - run: |
+          node <<'JS'
+          const fs=require('fs'),assert=require('assert'),vm=require('vm');
+          const c=fs.readFileSync('frontend/app.js','utf8');
+          const s=c.slice(c.indexOf('function irDestination'),c.indexOf('const irPanel='));
+          const ctx={};vm.createContext(ctx);vm.runInContext(s,ctx);
+          const {irDestination,irSolarAz,irSample,irSector,irVector}=ctx;
+          const gray=new Uint8Array(292500).fill(100);
+          assert.equal(irSample(gray,24,120).mean,100);
+          assert.equal(irSample(gray,10,120),null);
+          assert(irSolarAz(24,'2026-12-08','sunrise')>90);
+          assert(irSolarAz(24,'2026-12-08','sunset')<270);
+          assert(irDestination(24,120,90,100)[1]>120);
+          assert(irSector(gray,[],24,120,270,0).every(x=>x.mean===100));
+          assert(irSector(gray,[],24,120,270,15).every(x=>x.mean===null));
+          const vectors=[];
+          for(let lat=20;lat<=29;lat+=.2)for(let lon=114;lon<=127;lon+=.2)vectors.push({lat,lon,speed_kmh:20,direction_deg:90,quality:.8});
+          assert(irVector(vectors[0]));
+          assert(!irVector({...vectors[0],quality:.2}));
+          assert(irSector(gray,vectors,24,120,270,60).every(x=>x.mean===100));
+          console.log('Direction sampling and missing-data regression passed');
+          JS
