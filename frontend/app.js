@@ -1,6 +1,6 @@
 // V1.4 experimental non-commercial weather forecast preview.
 const statusEl=document.getElementById('status'), period=document.getElementById('period'), date=document.getElementById('validAt'), button=document.getElementById('load');
-document.querySelector('.tag').textContent='V4.9.3.14 / D1 V1.8.5 · EXPERIMENTAL';
+document.querySelector('.tag').textContent='V4.9.3.14.1 / D1 V1.8.5 · EXPERIMENTAL';
 document.querySelector('.hero p:not(.eyebrow)').textContent='真實數值天氣預報｜晨昏火燒雲預測指數';
 date.parentElement.hidden=false;
 function forecastBounds(now=Date.now()){const day=Math.floor((now+8*3600000)/86400000)*86400000-8*3600000;return {min:day-86400000,max:day+3*86400000-60000};}
@@ -237,7 +237,7 @@ function lightDemAt(dem,lat,lon){
  if(!dem)return null;
  const x=Math.round((lon-dem.west)/dem.step),y=Math.round((dem.north-lat)/dem.step);
  if(x<0||y<0||x>=dem.width||y>=dem.height)return null;
- const v=dem.elevation[y*dem.width+x];return Number.isFinite(v)&&v>=-100&&v<=9000?v:null;
+ const v=dem.elevation[y*dem.width+x];return Number.isFinite(v)&&v>=-12000&&v<=9000?Math.max(0,v):null;
 }
 function lightTerrain(dem,lat,lon,alt,height){
  if(alt.alt<0&&(6371000+height)*Math.cos(alt.alt*Math.PI/180)<6371000)return {state:'earth_shadow',count:0};
@@ -262,23 +262,23 @@ function lightLowAt(lat,lon,ms){
  }
  return w?sum/w:null;
 }
-const lightPanel=document.createElement('details');lightPanel.innerHTML='<summary>V4.9.3.14 太陽光路與地形（實驗）</summary><button type="button">更新獨立分析圖層</button><div role="status">不影響正式預測；展開後更新。</div>';solarPanel.after(lightPanel);
+const lightPanel=document.createElement('details');lightPanel.innerHTML='<summary>V4.9.3.14.1 太陽光路與地形（實驗）</summary><button type="button">更新獨立分析圖層</button><div role="status">不影響正式預測；展開後更新。</div>';solarPanel.after(lightPanel);
 const lightLayer=L.layerGroup();let lightDem=null,lightBusy=false;
 async function refreshLight(){
  if(lightBusy||!lightPanel.open)return;lightBusy=true;
  const out=lightPanel.querySelector('[role=status]');
  try{
-  if(!lightDem){try{const r=await fetch('./terrain/dem.json',{signal:AbortSignal.timeout(5000)});if(r.ok){const j=await r.json();if(j.source&&Number.isFinite(j.west)&&Number.isFinite(j.north)&&j.step>0&&j.step<=.02&&Number.isInteger(j.width)&&Number.isInteger(j.height)&&j.width>0&&j.height>0&&j.width*j.height<=1000000&&Array.isArray(j.elevation)&&j.elevation.length===j.width*j.height)lightDem=j;}}catch{}}
+  if(!lightDem){try{const r=await fetch('./terrain/dem.json',{signal:AbortSignal.timeout(5000)});if(r.ok){const j=await r.json();if(j.encoding==='gzip-int16le-base64'&&Number.isInteger(j.width)&&Number.isInteger(j.height)&&j.width*j.height<=1000000&&j.payload.length<3000000){const bytes=Uint8Array.from(atob(j.payload),x=>x.charCodeAt(0));const raw=await new Response(new Blob([bytes]).stream().pipeThrough(new DecompressionStream('gzip'))).arrayBuffer();if(raw.byteLength!==j.width*j.height*2)throw Error('DEM size');const hash=Array.from(new Uint8Array(await crypto.subtle.digest('SHA-256',raw)),x=>x.toString(16).padStart(2,'0')).join('');if(hash!==j.sha256)throw Error('DEM hash');const view=new DataView(raw);j.elevation=Array.from({length:j.width*j.height},(_,i)=>view.getInt16(i*2,true));}if(j.source&&Number.isFinite(j.west)&&Number.isFinite(j.north)&&j.step>0&&j.step<=.02&&Number.isInteger(j.width)&&Number.isInteger(j.height)&&j.width>0&&j.height>0&&j.width*j.height<=1000000&&Array.isArray(j.elevation)&&j.elevation.length===j.width*j.height)lightDem=j;}}catch{}}
   lightLayer.clearLayers();if(!map.hasLayer(lightLayer))lightLayer.addTo(map);
   const ms=Date.parse(date.value+'+08:00');if(!Number.isFinite(ms))throw Error('請選擇有效時間');
-  out.textContent='選定時間的太陽位置｜約3公里顯示網格，非氣象原生解析度｜DEM '+(lightDem?lightDem.source:'未提供，地形未知')+'｜雲層高度為假設，不是實測';
+  out.textContent='選定時間的太陽位置｜約3公里顯示網格，非氣象原生解析度｜DEM '+(lightDem?lightDem.source:'未提供，地形未知')+'｜地面遮蔽圖：紅=地形遮蔽、深藍=地球陰影、黃=取樣未遮蔽、灰=未知｜雲層高度為假設，不是實測';
   // Canvas-free bounded grid, independent of official score.
   for(let y=21.9;y<=26.4;y+=.027)for(let x=118.2;x<=122.1;x+=.03){
    const p=solarPositionNow(y,x,new Date(ms));
    if(Math.abs(p.alt)>18)continue;
    // Only show grid close to existing Taiwan sampling locations.
    if(!points.slice(0,localCount).some(([a,b])=>Math.hypot(y-a,x-b)<.18))continue;
-   L.circleMarker([y,x],{radius:1.5,stroke:false,fillColor:p.alt>=-4&&p.alt<=6?'#f59e0b':'#64748b',fillOpacity:.5,interactive:false}).addTo(lightLayer);
+   const ground=lightDemAt(lightDem,y,x);const t=ground===null?{state:'unknown'}:lightTerrain(lightDem,y,x,p,ground+2);const color=t.state==='earth_shadow'?'#334155':t.state==='blocked'?'#dc2626':t.state==='sampled_clear'?'#eab308':'#94a3b8';L.circleMarker([y,x],{radius:2,stroke:false,fillColor:color,fillOpacity:.65,interactive:false}).addTo(lightLayer);
   }
   if(!lightPanel.open){map.removeLayer(lightLayer);return;}
   if(!selected)return;
