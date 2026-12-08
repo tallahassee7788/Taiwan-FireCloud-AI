@@ -1,6 +1,6 @@
 // V1.4 experimental non-commercial weather forecast preview.
 const statusEl=document.getElementById('status'), period=document.getElementById('period'), date=document.getElementById('validAt'), button=document.getElementById('load');
-document.querySelector('.tag').textContent='V4.8.2 / D1 V1.8.2 · EXPERIMENTAL';
+document.querySelector('.tag').textContent='V4.8.2 / D1 V1.8.3 · EXPERIMENTAL';
 document.querySelector('.hero p:not(.eyebrow)').textContent='真實數值天氣預報｜晨昏火燒雲預測指數';
 date.parentElement.hidden=false;
 date.parentElement.firstChild.textContent='有效時間（台灣時間，前後24小時）';
@@ -224,7 +224,7 @@ const cooldownLabel=document.createElement('span');statusEl.after(cooldownLabel)
 // V1.8.2 read-only resource dashboard; no provider requests.
 const quotaPanel=document.createElement('details');
 quotaPanel.style.cssText='margin:12px 0;padding:12px;border:1px solid #64748b;border-radius:8px';
-quotaPanel.innerHTML='<summary>V1.8.2 免費額度及容量管理</summary><p>全站共用預報估算預算與 D1 容量快照，非供應商帳單或即時額度。</p><button type="button" data-refresh>更新資源狀態</button><p data-quota-message role="status"></p><div data-quota-body></div>';
+quotaPanel.innerHTML='<summary>V1.8.3 免費額度及容量管理</summary><p>全站共用預報估算預算與 D1 容量快照，非供應商帳單或即時額度。</p><button type="button" data-refresh>更新資源狀態</button><p data-quota-message role="status"></p><div data-quota-body></div>';
 note.before(quotaPanel);
 const quotaBody=quotaPanel.querySelector('[data-quota-body]'),quotaMessage=quotaPanel.querySelector('[data-quota-message]');
 const quotaTime=v=>v!=null&&Number.isFinite(typeof v==='number'?v:Date.parse(v))?new Date(v).toLocaleString('zh-TW',{timeZone:'Asia/Taipei',hour12:false}):'無資料';
@@ -245,6 +245,11 @@ function renderQuota(j,s){
  const t=Date.parse(s?.next_eligible_at);
  const entries=[['API 冷卻時間',!s?'尚未同步':Number.isFinite(t)?quotaTime(t)+(t>Date.now()?'（冷卻中）':'（已結束／等待排程）'):'無已知冷卻時間'],['下次更新估算單位',fmt(j.estimated_next_refresh_units,false)],['預算統計日（UTC）',j.utc_day||'無資料'],['歷史封存數量',fmt(j.archive?.snapshots,false)],['最早封存時間',quotaTime(j.archive?.earliest)],['最新封存時間',quotaTime(j.archive?.latest)],['容量快照時間',quotaTime(j.updated_at)],['冷卻快照時間',quotaTime(s?.updated_at)],['管理狀態',({checked:'已檢查',reserved:'已預留更新預算',storage_guard:'容量保護：暫停更新',daily_budget_guard:'每日預算保護：暫停更新'})[j.reason]||'未知']];
  for(const [k,v] of entries){const row=document.createElement('div');row.style.cssText='display:flex;flex-wrap:wrap;justify-content:space-between;gap:6px;padding:5px 0;border-bottom:1px solid #64748b44';const a=document.createElement('span'),b=document.createElement('span');a.textContent=k;b.textContent=v;row.append(a,b);quotaBody.append(row);}
+ const plan=j.retention;
+ const preview=document.createElement('details');preview.style.cssText='margin-top:12px;padding:8px;border:1px solid #64748b;border-radius:6px';
+ const heading=document.createElement('summary');heading.textContent='V1.8.3 歷史資料清理預覽（唯讀）';preview.append(heading);
+ const lines=plan?[['清理模式','僅預覽，禁止刪除'],['容量警戒',({normal:'正常',warning:'預警',critical:'接近上限',unknown:'未知'})[plan.pressure]||'未知'],['安全檢查',plan.blocked?'已阻擋／'+(plan.reason||'資料異常'):'通過'],['保護實況樣本',fmt(plan.reports_protected,false)],['保護預報封存',fmt(plan.archive_protected,false)],['可審核封存數量',fmt(plan.archive_candidates,false)],['候選資料大小（非實際釋放容量）',fmt(plan.archive_candidate_bytes,true)],['最早候選時間',quotaTime(plan.oldest_candidate)],['超過30天 CWA 實況（不列入刪除）',fmt(plan.cwa_older_rows,false)]]:[['狀態','等待後端清理預覽同步']];
+ for(const [k,v] of lines){const p=document.createElement('p');p.textContent=k+'：'+v;preview.append(p);}quotaBody.append(preview);
  const age=Date.now()-Date.parse(j.updated_at);quotaMessage.textContent=Number.isFinite(age)&&age>=-600000&&age<=3*3600000?'已載入正式資源快照（容量為檢查當時數值）':'資源快照可能過期，請勿視為目前用量';
 }
 let quotaBusy=false;
