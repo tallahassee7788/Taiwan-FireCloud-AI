@@ -1,0 +1,50 @@
+name: D1 V1.5.2 report verification
+on:
+  workflow_dispatch:
+  push:
+    branches: [main]
+    paths:
+      - '.github/workflows/reports_verify.yml'
+permissions:
+  contents: read
+jobs:
+  verify:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Exact test cleanup and verification
+        env:
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+          CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
+          CLOUDFLARE_D1_DATABASE_ID: ${{ secrets.CLOUDFLARE_D1_DATABASE_ID }}
+        run: |
+          python - <<'PY'
+          import os,json,urllib.request,urllib.error
+          url='https://api.cloudflare.com/client/v4/accounts/'+os.environ['CLOUDFLARE_ACCOUNT_ID']+'/d1/database/'+os.environ['CLOUDFLARE_D1_DATABASE_ID']+'/query'
+          def q(sql,params=[]):
+              req=urllib.request.Request(url,data=json.dumps(dict(sql=sql,params=params)).encode(),headers={'Authorization':'Bearer '+os.environ['CLOUDFLARE_API_TOKEN'],'Content-Type':'application/json'})
+              with urllib.request.urlopen(req,timeout=30) as r: j=json.load(r)
+              assert j['success'] and all(x['success'] for x in j['result'])
+              return j['result'][0]
+          key=json.dumps(['2026-12-07T22:30:00.000Z',24.1477,120.6736,'sunrise'],separators=(',',':'))
+          where="report_key=? AND grade=3 AND review_status='pending' AND json_extract(payload,'$.note')=?"
+          params=[key,'V1.5.1 API TEST - 測試資料，禁止納入AI訓練']
+          before=q('SELECT COUNT(*) AS n FROM central_reports WHERE '+where,params)['results'][0]['n']
+          assert before<=1
+          deleted=q('DELETE FROM central_reports WHERE '+where,params)['meta']['changes']
+          assert q('SELECT COUNT(*) AS n FROM central_reports WHERE '+where,params)['results'][0]['n']==0
+          print('Exact test cleanup verified; matched:',before,'deleted:',deleted)
+          print('Remaining rows with test key:',q('SELECT COUNT(*) AS n FROM central_reports WHERE report_key=?',[key])['results'][0]['n'])
+          print('Central report total:',q('SELECT COUNT(*) AS n FROM central_reports')['results'][0]['n'])
+          endpoint='https://taiwan-firecloud-reports.asusm6nb.workers.dev/reports'
+          origin='https://taiwan-firecloud-ai.asusm6nb.workers.dev'
+          for method,expected in [('GET',405),('POST',401),('OPTIONS',200)]:
+              req=urllib.request.Request(endpoint,data=b'{}' if method=='POST' else None,method=method,headers={'Origin':origin,'Content-Type':'application/json','Access-Control-Request-Method':'POST','Access-Control-Request-Headers':'authorization,content-type'})
+              try: response=urllib.request.urlopen(req,timeout=30)
+              except urllib.error.HTTPError as e: response=e
+              assert response.code==expected,(method,response.code)
+              assert response.headers.get('Access-Control-Allow-Origin')==origin
+              print('Public API verified:',method,response.code)
+          with urllib.request.urlopen(origin+'/app.js',timeout=30) as r: js=r.read().decode()
+          assert endpoint in js and 'central_synced_at' in js
+          print('Production frontend sync code verified')
+          PY
