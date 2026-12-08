@@ -26,19 +26,28 @@ def evaluate_advection(a,b,vectors,seconds):
     """Compare frozen prior motion against persistence on identical supported pixels."""
     if a.shape!=(450,650) or b.shape!=a.shape or not 300<=seconds<=4500: return None
     y,x=np.indices(a.shape,dtype=np.float32)
-    best=np.full(a.shape,np.inf,dtype=np.float32)
-    dx=np.zeros_like(x);dy=np.zeros_like(y)
+    lat=28.99-y*.02;lon=114.01+x*.02
+    distances=np.full((3,*a.shape),np.inf,dtype=np.float32)
+    east=np.zeros_like(distances);north=np.zeros_like(distances);quality=np.zeros_like(distances)
     for v in vectors[:1000]:
-        lat,lon,speed,angle,q=[v[k] for k in ("lat","lon","speed_kmh","direction_deg","quality")]
-        if not all(map(math.isfinite,(lat,lon,speed,angle,q))) or not (20<=lat<=29 and 114<=lon<=127 and 1<=speed<=200 and 0<=angle<360 and .6<=q<=1): continue
-        cx=(lon-114.01)/.02;cy=(28.99-lat)/.02
-        d=2.224*np.hypot(y-cy,(x-cx)*math.cos(math.radians(lat)))
-        use=(d<=45)&(d<best)
-        best[use]=d[use]
-        dx[use]=speed*seconds/3600*math.sin(math.radians(angle))/(2.224*math.cos(math.radians(lat)))
-        dy[use]=-speed*seconds/3600*math.cos(math.radians(angle))/2.224
-    sx=x-dx;sy=y-dy
-    mask=(best<=45)&(sx>=0)&(sx<649)&(sy>=0)&(sy<449)
+        vl,vo,speed,angle,q=[v[k] for k in ("lat","lon","speed_kmh","direction_deg","quality")]
+        if not all(map(math.isfinite,(vl,vo,speed,angle,q))) or not (20<=vl<=29 and 114<=vo<=127 and 1<=speed<=200 and 0<=angle<360 and .6<=q<=1):continue
+        d=111.2*np.hypot(vl-lat,(vo-lon)*np.cos(np.radians(lat)))
+        e=speed*math.sin(math.radians(angle));n=speed*math.cos(math.radians(angle))
+        for k in range(3):
+            use=d<distances[k]
+            d,distances[k]=np.where(use,distances[k],d),np.where(use,d,distances[k])
+            e,east[k]=np.where(use,east[k],e),np.where(use,e,east[k])
+            n,north[k]=np.where(use,north[k],n),np.where(use,n,north[k])
+            q,quality[k]=np.where(use,quality[k],q),np.where(use,q,quality[k])
+    w=np.where(distances<=45,quality/(5+distances),0)
+    total=w.sum(axis=0);den=np.maximum(total,1e-12)
+    e=(w*east).sum(axis=0)/den;n=(w*north).sum(axis=0)/den
+    p=np.radians(lat);l=np.radians(lon);angle=np.arctan2(-e,-n);d=np.hypot(e,n)*seconds/3600/6371
+    dest=np.arcsin(np.sin(p)*np.cos(d)+np.cos(p)*np.sin(d)*np.cos(angle))
+    destlon=l+np.arctan2(np.sin(angle)*np.sin(d)*np.cos(p),np.cos(d)-np.sin(p)*np.sin(dest))
+    sx=(np.degrees(destlon)-114.01)/.02;sy=(28.99-np.degrees(dest))/.02
+    mask=(total>0)&(sx>=0)&(sx<649)&(sy>=0)&(sy<449)
     n=int(mask.sum())
     if n<100:return None
     predicted=cv2.remap(a.astype(np.float32),sx,sy,cv2.INTER_LINEAR)
@@ -59,7 +68,7 @@ def audit_prior(old,m,frame):
         if metrics is None:return
         path=P/"validation.json"
         rows=json.loads(path.read_text()).get("samples",[]) if path.exists() else []
-        row=dict(origin=old["observation_at"],target=m["observation_at"],seconds=seconds,time_quality="embedded_confirmed" if old.get("verified") and m.get("verified") and j.get("verified") else "metadata_bracketed",**metrics)
+        row=dict(model="weighted3_v1",origin=old["observation_at"],target=m["observation_at"],seconds=seconds,time_quality="embedded_confirmed" if old.get("verified") and m.get("verified") and j.get("verified") else "metadata_bracketed",**metrics)
         rows=[r for r in rows if (r["origin"],r["target"])!=(row["origin"],row["target"])]
         rows=(rows+[row])[-100:]
         path.write_text(json.dumps(dict(experimental=True,forecast_weight=0,samples=rows)))
