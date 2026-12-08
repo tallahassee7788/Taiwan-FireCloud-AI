@@ -60,5 +60,34 @@ try{
   if(check[0]?.payload!==chunks[i])throw Error('D1 chunk readback mismatch');
  }
  await query('INSERT INTO shared_forecast_cache(slot,payload,updated_at) VALUES(0,?,?) ON CONFLICT(slot) DO UPDATE SET payload=excluded.payload,updated_at=excluded.updated_at',[JSON.stringify({bank,chunks:chunks.length,fetched:snapshot.fetched}),iso]);
- fs.writeFileSync(dir+'/forecast.json',payload);console.log('Forecast cached and verified:',out.length,'points');
+ fs.writeFileSync(dir+'/forecast.json',payload);
+ // Archive only genuine forecasts, never CWA observations or synthetic probes.
+ try {
+  await query('CREATE TABLE IF NOT EXISTS forecast_archive_manifest (fetched INTEGER PRIMARY KEY, chunks INTEGER NOT NULL, bytes INTEGER NOT NULL, point_count INTEGER NOT NULL, sha256 TEXT NOT NULL)');
+  await query('CREATE TABLE IF NOT EXISTS forecast_archive_chunks (fetched INTEGER NOT NULL, part INTEGER NOT NULL, payload TEXT NOT NULL, PRIMARY KEY(fetched,part))');
+  const {createHash}=await import('node:crypto');
+  const bytes=Buffer.byteLength(payload),hash=createHash('sha256').update(payload).digest('hex');
+  const info=await fetch('https://api.cloudflare.com/client/v4/accounts/'+account+'/d1/database/'+db,{headers:{Authorization:'Bearer '+token},signal:AbortSignal.timeout(30000)});
+  if(!info.ok)throw Error('Archive storage check HTTP '+info.status);
+  const size=(await info.json()).result?.file_size;
+  const usage=await query('SELECT COALESCE(SUM(bytes),0) AS n FROM forecast_archive_manifest');
+  if(!Number.isFinite(size)||size+bytes*2>350000000||usage[0].n+bytes>100000000){
+   console.log('Archive storage guard: skipped');
+  }else{
+   const existing=await query('SELECT sha256 FROM forecast_archive_manifest WHERE fetched=?',[snapshot.fetched]);
+   if(existing.length&&existing[0].sha256!==hash)throw Error('Archive timestamp collision');
+   if(!existing.length){
+    try{
+     for(let i=0;i<chunks.length;i++){
+      await query('INSERT INTO forecast_archive_chunks(fetched,part,payload) VALUES(?,?,?) ON CONFLICT(fetched,part) DO UPDATE SET payload=excluded.payload',[snapshot.fetched,i,chunks[i]]);
+      const check=await query('SELECT payload FROM forecast_archive_chunks WHERE fetched=? AND part=?',[snapshot.fetched,i]);
+      if(check[0]?.payload!==chunks[i])throw Error('Archive readback mismatch');
+     }
+     await query('INSERT INTO forecast_archive_manifest(fetched,chunks,bytes,point_count,sha256) VALUES(?,?,?,?,?)',[snapshot.fetched,chunks.length,bytes,out.length,hash]);
+    }catch(e){await query('DELETE FROM forecast_archive_chunks WHERE fetched=?',[snapshot.fetched]);throw e;}
+   }
+   console.log('Historical forecast archive verified:',snapshot.fetched,chunks.length,'chunks',bytes,'bytes');
+  }
+ }catch(e){console.log('Historical forecast archive failed:',e.message);process.exitCode=2;}
+console.log('Forecast cached and verified:',out.length,'points');
 }catch(e){console.log('Forecast refresh failed; retaining previous published snapshot:',e.message);process.exitCode=2;}
