@@ -45,16 +45,17 @@ async function admin(req,env,reply,url){
  if(!/^\d{4}-(0[1-9]|1[0-2])$/.test(month))return reply({error:'Invalid month'},400);
  const start=new Date(month+'-01T00:00:00+08:00'),end=new Date(Date.UTC(Number(month.slice(0,4)),Number(month.slice(5)),1)-28800000);
  const range=[start.toISOString(),end.toISOString()];
- if(action==='review'||action==='gps'){
+ if(action==='review'||action==='gps'||action==='weather'){
  const reader=req.body?.getReader();if(!reader)return reply({error:'Empty body'},400);
  let size=0,parts=[];while(true){const {done,value}=await reader.read();if(done)break;size+=value.length;if(size>4096){await reader.cancel();return reply({error:'Too large'},413);}parts.push(value);}
  const buf=new Uint8Array(size);let offset=0;for(const p of parts){buf.set(p,offset);offset+=p.length;}
  let x;try{x=JSON.parse(new TextDecoder().decode(buf));}catch{return reply({error:'Invalid JSON'},400);}
+ if(action==='weather')return await rematch(env,reply,x,range);
  if(action==='gps'){
  if(typeof x?.key!=='string'||x.key.length>200||!Number.isFinite(x.latitude)||!Number.isFinite(x.longitude)||x.latitude<21.1||x.latitude>27.1||x.longitude<117.4||x.longitude>123||!Number.isFinite(x.old_latitude)||!Number.isFinite(x.old_longitude)||!Number.isInteger(x.revision)||x.revision<0||x.revision>=20||!['pending','verified','rejected'].includes(x.previous)||typeof x.reason!=='string'||!x.reason.trim()||x.reason.length>300)return reply({error:'Invalid correction'},400);
  const lat=Math.round(x.latitude*100000)/100000,lon=Math.round(x.longitude*100000)/100000;
  if(lat===x.old_latitude&&lon===x.old_longitude)return reply({error:'No change'},400);
- const result=await env.DB.prepare("UPDATE central_reports SET latitude=?,longitude=?,review_status='pending',payload=json_set(json_remove(payload,'$.weather_features'),'$.weather_source','invalidated by GPS correction','$.gps_original',json(COALESCE(json_extract(payload,'$.gps_original'),json_array(latitude,longitude))),'$.gps_history',json_insert(COALESCE(json_extract(payload,'$.gps_history'),'[]'),'$[#]',json_object('at',?,'reason',?,'from',json_array(latitude,longitude),'to',json_array(?,?),'previous_review',review_status,'previous_weather',json_extract(payload,'$.weather_features'),'previous_source',json_extract(payload,'$.weather_source')))) WHERE report_key=? AND latitude=? AND longitude=? AND review_status=? AND observed_at>=? AND observed_at<? AND COALESCE(json_array_length(payload,'$.gps_history'),0)=? AND COALESCE(json_array_length(payload,'$.gps_history'),0)<20 AND NOT EXISTS (SELECT 1 FROM central_reports other WHERE other.report_key<>central_reports.report_key AND other.observed_at=central_reports.observed_at AND other.period=central_reports.period AND other.latitude=? AND other.longitude=?)").bind(lat,lon,new Date().toISOString(),x.reason.trim(),lat,lon,x.key,x.old_latitude,x.old_longitude,x.previous,...range,x.revision,lat,lon).run();
+ const result=await env.DB.prepare("UPDATE central_reports SET latitude=?,longitude=?,review_status='pending',payload=json_set(json_remove(payload,'$.weather_features','$.historical_match'),'$.weather_source','invalidated by GPS correction','$.gps_original',json(COALESCE(json_extract(payload,'$.gps_original'),json_array(latitude,longitude))),'$.gps_history',json_insert(COALESCE(json_extract(payload,'$.gps_history'),'[]'),'$[#]',json_object('at',?,'reason',?,'from',json_array(latitude,longitude),'to',json_array(?,?),'previous_review',review_status,'previous_weather',json_extract(payload,'$.weather_features'),'previous_source',json_extract(payload,'$.weather_source')))) WHERE report_key=? AND latitude=? AND longitude=? AND review_status=? AND observed_at>=? AND observed_at<? AND COALESCE(json_array_length(payload,'$.gps_history'),0)=? AND COALESCE(json_array_length(payload,'$.gps_history'),0)<20 AND NOT EXISTS (SELECT 1 FROM central_reports other WHERE other.report_key<>central_reports.report_key AND other.observed_at=central_reports.observed_at AND other.period=central_reports.period AND other.latitude=? AND other.longitude=?)").bind(lat,lon,new Date().toISOString(),x.reason.trim(),lat,lon,x.key,x.old_latitude,x.old_longitude,x.previous,...range,x.revision,lat,lon).run();
  return result.meta.changes===1?reply({status:'updated',review_status:'pending'}):reply({error:'Conflict or correction limit'},409);
  }
  if(typeof x?.key!=='string'||x.key.length>200||!['pending','verified','rejected'].includes(x.status)||!['pending','verified','rejected'].includes(x.previous))return reply({error:'Invalid review'},400);
@@ -67,4 +68,38 @@ async function admin(req,env,reply,url){
  const rows=await env.DB.prepare('SELECT report_key,observed_at,latitude,longitude,period,grade,payload,review_status FROM central_reports WHERE observed_at>=? AND observed_at<? AND report_key>? '+(action==='export'?"AND review_status='verified' ":"")+'ORDER BY report_key LIMIT ?').bind(...range,cursor,limit+1).all();
  const page=rows.results.slice(0,limit);return reply({rows:page,next:rows.results.length>limit?page.at(-1).report_key:null,training_ready:false});
  }catch{return reply({error:'Database unavailable'},503);}
+}
+
+async function rematch(env,reply,x,range){
+ if(typeof x?.key!=='string'||x.key.length>200||!Number.isInteger(x.revision))return reply({error:'Invalid sample'},400);
+ const db=env.DB;
+ const r=await db.prepare("SELECT * FROM central_reports WHERE report_key=? AND observed_at>=? AND observed_at<?").bind(x.key,...range).first();
+ if(!r|| (JSON.parse(r.payload).gps_history?.length||0)!==x.revision)return reply({error:'Stale sample'},409);
+ const ms=Date.parse(r.observed_at),hour=new Date(Math.floor(ms/3600000)*3600000).toISOString().slice(0,13)+':00',day=hour.slice(0,10);
+ if(!Number.isFinite(ms)||Date.now()-ms<6*86400000)return reply({error:'Archive may not yet be available; retry after six days'},409);
+ const fields=['temperature_2m','relative_humidity_2m','precipitation','cloud_cover','cloud_cover_low','cloud_cover_mid','cloud_cover_high','wind_speed_10m','wind_direction_10m','surface_pressure'];
+ const key='history-v1:'+JSON.stringify([r.latitude,r.longitude,hour]);
+ await db.prepare("CREATE TABLE IF NOT EXISTS report_weather_cache (key TEXT PRIMARY KEY, payload TEXT NOT NULL, fetched_at TEXT NOT NULL)").run();
+ let cached=await db.prepare("SELECT payload FROM report_weather_cache WHERE key=?").bind(key).first(), match;
+ if(cached)match=JSON.parse(cached.payload);
+ else{
+ const today=new Date().toISOString().slice(0,10);
+ const budget=await db.prepare("INSERT INTO app_config(key,value,updated_at) VALUES(?, '1', ?) ON CONFLICT(key) DO UPDATE SET value=CAST(value AS INTEGER)+1,updated_at=excluded.updated_at WHERE CAST(value AS INTEGER)<10").bind('history-budget:'+today,new Date().toISOString()).run();
+ if(budget.meta.changes!==1)return reply({error:'Daily archive request limit'},429);
+ const q=new URLSearchParams({latitude:r.latitude,longitude:r.longitude,start_date:day,end_date:day,hourly:fields.join(','),timezone:'GMT',wind_speed_unit:'ms'});
+ const res=await fetch('https://archive-api.open-meteo.com/v1/archive?'+q,{signal:AbortSignal.timeout(15000)});
+ if(!res.ok)return reply({error:'Archive HTTP '+res.status},503);
+ const j=await res.json(),i=j.hourly?.time?.indexOf(hour);
+ if(!Number.isInteger(i)||i<0||!fields.every(f=>Number.isFinite(j.hourly?.[f]?.[i])))return reply({error:'Incomplete archive data'},503);
+ const values=Object.fromEntries(fields.map(f=>[f,j.hourly[f][i]]));
+ if(['cloud_cover','cloud_cover_low','cloud_cover_mid','cloud_cover_high','relative_humidity_2m'].some(f=>values[f]<0||values[f]>100)||values.precipitation<0||values.wind_speed_10m<0)return reply({error:'Invalid archive values'},503);
+ match={source:'Open-Meteo historical archive',kind:'reanalysis',hour,requested_latitude:r.latitude,requested_longitude:r.longitude,grid_latitude:j.latitude,grid_longitude:j.longitude,values,fetched_at:new Date().toISOString(),forecast_training_eligible:false};
+ await db.prepare("INSERT OR IGNORE INTO report_weather_cache SELECT ?,?,? WHERE (SELECT COUNT(*) FROM report_weather_cache)<20000").bind(key,JSON.stringify(match),match.fetched_at).run();
+ }
+ const stations=await db.prepare("SELECT location_id,latitude,longitude,observed_at,payload_json FROM weather_snapshots WHERE provider='CWA' AND dataset_id='O-A0001-001' AND fetched_at>=? AND fetched_at<=? AND observed_at>=? AND observed_at<=? AND latitude BETWEEN ? AND ? AND longitude BETWEEN ? AND ? ORDER BY fetched_at LIMIT 1000").bind(new Date(ms-3600000).toISOString(),new Date(ms+7200000).toISOString(),new Date(ms-3600000).toISOString(),new Date(ms+3600000).toISOString(),r.latitude-.25,r.latitude+.25,r.longitude-.25,r.longitude+.25).all();
+ const candidates=stations.results.map(s=>({...s,distance_km:111*Math.hypot(s.latitude-r.latitude,(s.longitude-r.longitude)*Math.cos(r.latitude*Math.PI/180)),offset_minutes:Math.abs(Date.parse(s.observed_at)-ms)/60000})).filter(s=>s.distance_km<=25&&s.offset_minutes<=60).sort((a,b)=>a.distance_km-b.distance_km||a.offset_minutes-b.offset_minutes);
+ const s=candidates[0];let cwa={status:'unavailable'};
+ if(s){const p=JSON.parse(s.payload_json);cwa={status:'comparison_only',station:s.location_id,distance_km:s.distance_km,offset_minutes:s.offset_minutes,observed_at:s.observed_at,temperature_c:p.temperature_c,humidity_pct:p.humidity_pct,temperature_difference:Number.isFinite(p.temperature_c)?match.values.temperature_2m-p.temperature_c:null,humidity_difference:Number.isFinite(p.humidity_pct)?match.values.relative_humidity_2m-p.humidity_pct:null};}
+ const result=await db.prepare("UPDATE central_reports SET payload=json_set(payload,'$.historical_match',json(?)) WHERE report_key=? AND latitude=? AND longitude=? AND COALESCE(json_array_length(payload,'$.gps_history'),0)=?").bind(JSON.stringify({...match,cwa}),r.report_key,r.latitude,r.longitude,x.revision).run();
+ return result.meta.changes===1?reply({status:'matched',historical_match:match,cwa,training_ready:false}):reply({error:'Sample changed'},409);
 }
