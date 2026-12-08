@@ -1,6 +1,6 @@
 // V1.4 experimental non-commercial weather forecast preview.
 const statusEl=document.getElementById('status'), period=document.getElementById('period'), date=document.getElementById('validAt'), button=document.getElementById('load');
-document.querySelector('.tag').textContent='V4.8.2 / D1 V1.8.3 · EXPERIMENTAL';
+document.querySelector('.tag').textContent='V4.8.2 / D1 V1.8.4 · EXPERIMENTAL';
 document.querySelector('.hero p:not(.eyebrow)').textContent='真實數值天氣預報｜晨昏火燒雲預測指數';
 date.parentElement.hidden=false;
 date.parentElement.firstChild.textContent='有效時間（台灣時間，前後24小時）';
@@ -224,7 +224,7 @@ const cooldownLabel=document.createElement('span');statusEl.after(cooldownLabel)
 // V1.8.2 read-only resource dashboard; no provider requests.
 const quotaPanel=document.createElement('details');
 quotaPanel.style.cssText='margin:12px 0;padding:12px;border:1px solid #64748b;border-radius:8px';
-quotaPanel.innerHTML='<summary>V1.8.3 免費額度及容量管理</summary><p>全站共用預報估算預算與 D1 容量快照，非供應商帳單或即時額度。</p><button type="button" data-refresh>更新資源狀態</button><p data-quota-message role="status"></p><div data-quota-body></div>';
+quotaPanel.innerHTML='<summary>V1.8.4 免費額度及容量管理</summary><p>全站共用預報估算預算與 D1 容量快照，非供應商帳單或即時額度。</p><button type="button" data-refresh>更新資源狀態</button><p data-quota-message role="status"></p><div data-quota-body></div>';
 note.before(quotaPanel);
 const quotaBody=quotaPanel.querySelector('[data-quota-body]'),quotaMessage=quotaPanel.querySelector('[data-quota-message]');
 const quotaTime=v=>v!=null&&Number.isFinite(typeof v==='number'?v:Date.parse(v))?new Date(v).toLocaleString('zh-TW',{timeZone:'Asia/Taipei',hour12:false}):'無資料';
@@ -245,6 +245,16 @@ function renderQuota(j,s){
  const t=Date.parse(s?.next_eligible_at);
  const entries=[['API 冷卻時間',!s?'尚未同步':Number.isFinite(t)?quotaTime(t)+(t>Date.now()?'（冷卻中）':'（已結束／等待排程）'):'無已知冷卻時間'],['下次更新估算單位',fmt(j.estimated_next_refresh_units,false)],['預算統計日（UTC）',j.utc_day||'無資料'],['歷史封存數量',fmt(j.archive?.snapshots,false)],['最早封存時間',quotaTime(j.archive?.earliest)],['最新封存時間',quotaTime(j.archive?.latest)],['容量快照時間',quotaTime(j.updated_at)],['冷卻快照時間',quotaTime(s?.updated_at)],['管理狀態',({checked:'已檢查',reserved:'已預留更新預算',storage_guard:'容量保護：暫停更新',daily_budget_guard:'每日預算保護：暫停更新'})[j.reason]||'未知']];
  for(const [k,v] of entries){const row=document.createElement('div');row.style.cssText='display:flex;flex-wrap:wrap;justify-content:space-between;gap:6px;padding:5px 0;border-bottom:1px solid #64748b44';const a=document.createElement('span'),b=document.createElement('span');a.textContent=k;b.textContent=v;row.append(a,b);quotaBody.append(row);}
+ const trend=document.createElement('details');trend.style.cssText='margin-top:12px;padding:8px;border:1px solid #64748b;border-radius:6px';trend.open=true;
+ const trendTitle=document.createElement('summary');trendTitle.textContent='V1.8.4 容量預警及剩餘天數';trend.append(trendTitle);
+ for(const [key,label] of [['database','D1 資料庫'],['archive','歷史預報封存']]){
+  const m=j.capacity?.[key];const section=document.createElement('div');section.style.cssText='margin:10px 0';
+  const title=document.createElement('b');title.textContent=label;section.append(title);
+  const growth=m?.growth_bytes_per_day,days=m?.remaining_days;
+  const entries=[['剩餘安全容量',fmt(m?.remaining_bytes,true)],['每日淨成長量',Number.isFinite(growth)?(growth/1000000).toFixed(3)+' MB／日':'累積資料中'],['預估剩餘天數',Number.isFinite(days)?days.toFixed(1)+' 天':Number.isFinite(growth)&&growth<=0?'未呈正成長，無法估算':'累積資料中'],['統計樣本',fmt(m?.sample_count,false)],['實測跨度',Number.isFinite(m?.span_days)?m.span_days.toFixed(2)+' 天':'無資料'],['容量警告',({normal:'正常',warning:'預警（75%以上或剩餘7天內）',critical:'高警戒（90%以上）',limit:'已達安全上限',unknown:'未知'})[m?.warning]||'等待同步']];
+  for(const [k,v] of entries){const p=document.createElement('div');p.textContent=k+'：'+v;if(k==='容量警告'&&['warning','critical','limit'].includes(m?.warning))p.style.color='#f59e0b';section.append(p);}trend.append(section);
+ }
+ const explanation=document.createElement('p');explanation.textContent='最近14天實測淨成長推估，非官方額度或保證；D1 安全門檻350 MB，封存100 MB，預報另預留24 MB。';trend.append(explanation);quotaBody.append(trend);
  const plan=j.retention;
  const preview=document.createElement('details');preview.style.cssText='margin-top:12px;padding:8px;border:1px solid #64748b;border-radius:6px';
  const heading=document.createElement('summary');heading.textContent='V1.8.3 歷史資料清理預覽（唯讀）';preview.append(heading);
