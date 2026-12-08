@@ -50,6 +50,13 @@ def main():
         payload = json.loads(path.read_text(encoding="utf-8"))
         if payload.get("result",{}).get("resource_id") != "O-A0001-001":
             continue
+        # Record original upstream timestamps before normalization; never log credentials.
+        raw_times = {}
+        for station in payload.get("records", {}).get("Station", []):
+            raw = str(station.get("ObsTime", {}).get("DateTime", ""))
+            raw_times[raw] = raw_times.get(raw, 0) + 1
+        print("CWA_UPSTREAM capture UTC:", fetched, "validation UTC:", now.isoformat(),
+              "raw observation timestamp counts:", json.dumps(raw_times, ensure_ascii=False))
         for dataset, loc, valid, fetched, lat, lon, data in normalize(payload, fetched):
             t = datetime.fromisoformat(valid)
             if not loc or not now-timedelta(hours=24) <= t <= now+timedelta(minutes=10):
