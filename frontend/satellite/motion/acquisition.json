@@ -1,0 +1,1 @@
+{"samples": [{"observation_at": "2026-12-08T15:10:00+08:00", "first_seen_at": "2026-12-08T07:27:06.459609+00:00", "delay_seconds": 1026.459609, "time_quality": "metadata_bracketed"}], "latest_delay_seconds": 1026.459609, "median_first_seen_seconds": 1026.459609, "last_checked_at": "2026-12-08T07:27:06.459609+00:00"}
