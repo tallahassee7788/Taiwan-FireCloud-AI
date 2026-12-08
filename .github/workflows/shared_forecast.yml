@@ -8,6 +8,8 @@ on:
     paths:
       - '.github/workflows/shared_forecast.yml'
       - 'backend/weather/shared_cache.mjs'
+      - 'backend/weather/capacity.mjs'
+      - 'backend/weather/retention.mjs'
 permissions:
   contents: write
 concurrency:
@@ -22,6 +24,25 @@ jobs:
       - uses: actions/setup-node@v4
         with:
           node-version: '22'
+      - name: Resource management regression
+        run: |
+          node --check frontend/app.js
+          node --check backend/weather/shared_cache.mjs
+          node --input-type=module <<'JS'
+          import assert from 'node:assert/strict';
+          import {estimateCapacity} from './backend/weather/capacity.mjs';
+          import {planRetention} from './backend/weather/retention.mjs';
+          const now=Date.now(),day=86400000;
+          const c=estimateCapacity([{sampled:now-day,database_bytes:100,archive_bytes:0},{sampled:now,database_bytes:200,archive_bytes:0}],now);
+          assert.equal(c.database.growth_bytes_per_day,100);
+          assert.equal(c.archive.remaining_days,null);
+          assert.equal(estimateCapacity([],now).database.remaining_bytes,null);
+          const m={fetched:now-40*day,bytes:100,sha256:'a'.repeat(64)};
+          const p=planRetention([m],[{observed_at:new Date(m.fetched+7200000).toISOString(),payload:'{}'}],now,100,100);
+          assert.equal(p.archive_candidates,0);assert.equal(p.deletion_enabled,false);
+          assert.equal(planRetention([m],[{observed_at:'invalid',payload:'{}'}],now,100,100).blocked,true);
+          console.log('Capacity and retention regression passed');
+          JS
       - name: Refresh shared cache
         id: refresh
         continue-on-error: true
