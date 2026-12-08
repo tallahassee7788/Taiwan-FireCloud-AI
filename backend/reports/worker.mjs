@@ -1,7 +1,9 @@
 // Deploy as a separate Cloudflare Worker; bind DB and REPORT_TOKEN.
 export default {async fetch(req,env){
  const reply=(data,status=200)=>new Response(JSON.stringify(data),{status,headers:{'Content-Type':'application/json','Cache-Control':'no-store','Access-Control-Allow-Origin':'https://taiwan-firecloud-ai.asusm6nb.workers.dev','Access-Control-Allow-Headers':'Authorization, Content-Type','Access-Control-Allow-Methods':'POST, OPTIONS','Vary':'Origin'}});
- if(new URL(req.url).pathname!='/reports')return reply({error:'Not found'},404);
+ const url=new URL(req.url);
+ if(url.pathname==='/admin/reports')return admin(req,env,reply,url);
+ if(url.pathname!='/reports')return reply({error:'Not found'},404);
  if(req.method==='OPTIONS')return reply({});
  if(req.method!=='POST')return reply({error:'Method not allowed'},405);
  if(!env.DB||!env.REPORT_TOKEN||env.REPORT_TOKEN.length<32)return reply({error:'Not configured'},503);
@@ -27,3 +29,35 @@ export default {async fetch(req,env){
  return old?reply({status:'duplicate'}):reply({error:'Storage or daily limit reached'},429);
  }catch{return reply({error:'Database unavailable'},503);}
 }};
+
+async function admin(req,env,reply,url){
+ if(req.method==='OPTIONS')return reply({});
+ if(req.method!=='POST')return reply({error:'Method not allowed'},405);
+ if(!env.DB||!env.ADMIN_TOKEN||env.ADMIN_TOKEN.length<32||env.ADMIN_TOKEN===env.REPORT_TOKEN)return reply({error:'Admin not configured'},503);
+ const digest=async s=>new Uint8Array(await crypto.subtle.digest('SHA-256',new TextEncoder().encode(s)));
+ const a=await digest(req.headers.get('Authorization')||''),b=await digest('Bearer '+env.ADMIN_TOKEN);let diff=0;for(let i=0;i<a.length;i++)diff|=a[i]^b[i];if(diff)return reply({error:'Unauthorized'},401);
+ try{
+ const action=url.searchParams.get('action'),month=url.searchParams.get('month')||'';
+ if(action==='stats'){
+ const rows=await env.DB.prepare("SELECT substr(datetime(observed_at,'+8 hours'),1,7) AS month,period,review_status,COUNT(*) AS count,AVG(grade) AS mean_grade FROM central_reports GROUP BY 1,2,3 ORDER BY 1 DESC,2,3").all();
+ return reply({rows:rows.results});
+ }
+ if(!/^\d{4}-(0[1-9]|1[0-2])$/.test(month))return reply({error:'Invalid month'},400);
+ const start=new Date(month+'-01T00:00:00+08:00'),end=new Date(Date.UTC(Number(month.slice(0,4)),Number(month.slice(5)),1)-28800000);
+ const range=[start.toISOString(),end.toISOString()];
+ if(action==='review'){
+ const reader=req.body?.getReader();if(!reader)return reply({error:'Empty body'},400);
+ let size=0,parts=[];while(true){const {done,value}=await reader.read();if(done)break;size+=value.length;if(size>4096){await reader.cancel();return reply({error:'Too large'},413);}parts.push(value);}
+ const buf=new Uint8Array(size);let offset=0;for(const p of parts){buf.set(p,offset);offset+=p.length;}
+ let x;try{x=JSON.parse(new TextDecoder().decode(buf));}catch{return reply({error:'Invalid JSON'},400);}
+ if(typeof x?.key!=='string'||x.key.length>200||!['pending','verified','rejected'].includes(x.status)||!['pending','verified','rejected'].includes(x.previous))return reply({error:'Invalid review'},400);
+ const result=await env.DB.prepare('UPDATE central_reports SET review_status=? WHERE report_key=? AND review_status=? AND observed_at>=? AND observed_at<?').bind(x.status,x.key,x.previous,...range).run();
+ return result.meta.changes===1?reply({status:'updated'}):reply({error:'Record changed or missing'},409);
+ }
+ if(!['list','export'].includes(action))return reply({error:'Invalid action'},400);
+ const cursor=url.searchParams.get('cursor')||'';if(cursor.length>200)return reply({error:'Invalid cursor'},400);
+ const limit=action==='export'?200:50;
+ const rows=await env.DB.prepare('SELECT report_key,observed_at,latitude,longitude,period,grade,payload,review_status FROM central_reports WHERE observed_at>=? AND observed_at<? AND report_key>? '+(action==='export'?"AND review_status='verified' ":"")+'ORDER BY report_key LIMIT ?').bind(...range,cursor,limit+1).all();
+ const page=rows.results.slice(0,limit);return reply({rows:page,next:rows.results.length>limit?page.at(-1).report_key:null,training_ready:false});
+ }catch{return reply({error:'Database unavailable'},503);}
+}
