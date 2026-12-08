@@ -1,6 +1,6 @@
 // V1.4 experimental non-commercial weather forecast preview.
 const statusEl=document.getElementById('status'), period=document.getElementById('period'), date=document.getElementById('validAt'), button=document.getElementById('load');
-document.querySelector('.tag').textContent='V4.9 / D1 V1.8.5 · EXPERIMENTAL';
+document.querySelector('.tag').textContent='V4.9.3 / D1 V1.8.5 · EXPERIMENTAL';
 document.querySelector('.hero p:not(.eyebrow)').textContent='真實數值天氣預報｜晨昏火燒雲預測指數';
 date.parentElement.hidden=false;
 date.parentElement.firstChild.textContent='有效時間（台灣時間，前後24小時）';
@@ -145,6 +145,30 @@ const bars=values.map((v,i)=>'<div style="margin:8px 0">'+[50,100,150,300][i]+' 
  analysis.innerHTML=heading+'<p>日出：'+fmt(d.sunrise[idx])+'<br>日落：'+fmt(d.sunset[idx])+'<br>太陽方位：'+az.toFixed(1)+'°（正北 0°）<br>遠方雲遮蔽代理值：'+(block===null?'無資料':Math.round(block*100)+'%')+'</p>'+extra+bars+'<p>分析簡述：'+(block===null?'遠方雲資料不足。':block>.65?'太陽方向低中雲偏多，可能阻礙照明。':block>.35?'太陽方向有部分雲層，可能影響照明。':'太陽方向雲遮蔽代理值偏低。')+' 日出日落採最近氣象取樣點，時間為台灣 UTC+8；遮蔽為近似分析。</p>';
  L.popup({maxWidth:320,minWidth:210,maxHeight:Math.max(100,Math.min(320,map.getSize().y-100)),autoPan:true}).setLatLng(ll).setContent('<div style="font-size:12px;line-height:1.55;color:#253142;overflow-wrap:anywhere"><b style="font-size:14px;color:#b92323">火燒雲預測指數：'+index+' / 100｜'+grade+'</b><br>日出：'+fmt(d.sunrise[idx])+'<br>日落：'+fmt(d.sunset[idx])+'<br>太陽方位：'+az.toFixed(1)+'°<br><b>'+(period.value==='sunset'?'日落':'日出')+'完整度指數：</b>'+(sunClear===null?'無資料':sunClear+' / 100')+'<hr style="border:0;border-top:1px solid #ddd;margin:7px 0"><b>天氣概況：</b>'+weather+'｜'+val('temperature_2m','°C')+'<br>風速：'+val('wind_speed_10m',' km/h')+'｜降雨機率：'+val('precipitation_probability','%')+'<br>低／中／高雲：'+p.v.slice(0,3).join(' / ')+'%<br>能見度：'+(p.v[3]/1000).toFixed(1)+' km｜濕度：'+p.v[5]+'%<br>降水：'+p.v[4]+' mm<hr style="border:0;border-top:1px solid #ddd;margin:7px 0"><b>攝影建議：</b>'+advice+'<br><span style="color:#666;font-size:11px">完整遮蔽分析見地圖下方</span></div>').openOn(map);
 }
+
+// Satellite fusion gate: source publication time is not observation time.
+function satelliteGate(meta,now,event){
+ const t=Date.parse(meta?.observation_at),age=now-t,lead=event-now;
+ if(!Number.isFinite(t)||age<0||age>3600000)return {weight:0,reason:'觀測時間未確認或過期'};
+ if(meta.geolocation_verified!==true)return {weight:0,reason:'地理定位未驗證'};
+ if(meta.cloud_classification_verified!==true)return {weight:0,reason:'雲層分類未驗證'};
+ if(lead<0||lead>=10800000)return {weight:0,reason:'超出短時預報範圍'};
+ return {weight:0,reason:'等待可信地理雲層特徵及驗證模型'};
+}
+const satFusion=document.createElement('details');satFusion.style.cssText='margin:12px 0;padding:10px;border:1px solid #64748b;border-radius:8px';
+satFusion.innerHTML='<summary>V4.9.3 衛星融合品質檢查（實驗）</summary><p>衛星修正權重：0%｜未驗證影像不影響預報。</p><button type="button">檢查衛星快照</button><p role="status"></p>';
+analysis.after(satFusion);
+satFusion.querySelector('button').onclick=async()=>{
+ const btn=satFusion.querySelector('button'),msg=satFusion.querySelector('[role=status]');btn.disabled=true;
+ try{
+  const read=async suffix=>{const r=await fetch('./satellite/O-B0030-002'+suffix+'.json',{cache:'no-store',signal:AbortSignal.timeout(8000)});if(!r.ok)throw Error('HTTP '+r.status);return r.json();};
+  const m=await read(''),p=await read('-previous').catch(()=>null);
+  const fmt=x=>Number.isFinite(Date.parse(x))?new Date(x).toLocaleString('zh-TW',{timeZone:'Asia/Taipei'}):'未確認';
+  const g=satelliteGate(m,Date.now(),Date.now());
+  msg.textContent='來源更新：'+fmt(m.source_last_modified)+'｜下載：'+fmt(m.downloaded_at)+'｜觀測：'+fmt(m.observation_at)+'｜前一影像：'+(p?fmt(p.source_last_modified):'尚未累積')+'｜地理定位：'+(m.geolocation_verified===true?'已驗證':'未驗證')+'｜太陽方向衛星遮蔽：未取得可信特徵｜雲層移動：未取得可信觀測時間及定位｜權重 '+g.weight+'%：'+g.reason;
+ }catch(e){msg.textContent='衛星品質資料未同步：'+e.message+'｜權重 0%';}finally{btn.disabled=false;}
+};
+
 const aiPanel=document.createElement('details');aiPanel.style.cssText='margin:16px 0;padding:14px;border:1px solid #64748b;border-radius:8px';aiPanel.innerHTML='<summary>AI 實況回報與訓練資料（本機）</summary><p>獨立蒐集正負樣本，AI 權重 0%。不影響預報。</p><form><label>實況照片（本機處理）<input name="photo" type="file" accept="image/jpeg,image/png"></label><img data-preview hidden style="max-width:100%;max-height:200px"><p data-exif></p><fieldset style="border:0;padding:0;margin:8px 0"><legend>觀測日期時間（台灣 UTC+8，24小時制）</legend><div style="display:grid;grid-template-columns:minmax(0,2fr) minmax(0,1fr) minmax(0,1fr);gap:8px"><label>日期<input name="obsDate" type="date" required></label><label>小時<select name="obsHour" required></select></label><label>分鐘<select name="obsMinute" required></select></label></div><input name="observed" type="hidden"></fieldset><label>時段<select name="period"><option value="sunrise">晨間</option><option value="sunset">黃昏</option></select></label><label>緯度<input name="lat" type="number" step="any" min="21.1" max="27.1" required></label><label>經度<input name="lon" type="number" step="any" min="117.4" max="123" required></label><button type="button" data-action="location">帶入地圖選取位置</button><label>實況強度<select name="grade" required><option value="">請選擇</option><option value="0">0 完全沒有</option><option value="1">1 微弱</option><option value="2">2 局部</option><option value="3">3 明顯</option><option value="4">4 大範圍</option><option value="5">5 極強</option></select></label><label>備註<input name="note" maxlength="500"></label><button type="submit">儲存實況樣本</button></form><p data-count></p><button type="button" data-action="export">匯出 JSON 訓練資料</button><button type="button" data-action="retry">重新配對待處理樣本（每次一筆）</button><p role="status"></p>';analysis.after(aiPanel);
 const aiForm=aiPanel.querySelector('form'), aiMsg=aiPanel.querySelector('[role=status]'), aiKey='firecloud-observations-v1';let aiRows=[];try{const v=JSON.parse(localStorage.getItem(aiKey)||'[]');if(Array.isArray(v))aiRows=v;}catch{aiMsg.textContent='無法讀取舊樣本';}
 function aiCount(){aiPanel.querySelector('[data-count]').textContent='本機樣本：'+aiRows.length+' 筆｜已配對氣象：'+aiRows.filter(x=>x.weather_features).length+' 筆｜人工已驗證：'+aiRows.filter(x=>x.verified===true).length+' 筆';if(aiPanel.querySelector('[data-dataset]'))datasetRefresh();if(aiPanel.querySelector('[data-training-count]'))updateTrainingCount();}aiCount();const obsDate=aiForm.elements.obsDate,obsHour=aiForm.elements.obsHour,obsMinute=aiForm.elements.obsMinute;for(const [el,n] of [[obsHour,24],[obsMinute,60]]){for(let i=0;i<n;i++){const v=String(i).padStart(2,'0');el.add(new Option(v,v));}}function syncObserved(){aiForm.elements.observed.value=obsDate.value+'T'+obsHour.value+':'+obsMinute.value;}function setObserved(ms){const t=new Date(ms+28800000).toISOString();obsDate.value=t.slice(0,10);obsHour.value=t.slice(11,13);obsMinute.value=t.slice(14,16);syncObserved();}for(const el of [obsDate,obsHour,obsMinute])el.addEventListener('change',syncObserved);setObserved(Date.now());aiForm.elements.period.value=period.value;
