@@ -17,7 +17,7 @@ async function query(sql,params=[]){
 await query('CREATE TABLE IF NOT EXISTS forecast_archive_manifest (fetched INTEGER PRIMARY KEY, chunks INTEGER NOT NULL, bytes INTEGER NOT NULL, point_count INTEGER NOT NULL, sha256 TEXT NOT NULL)');
 await query('CREATE TABLE IF NOT EXISTS forecast_archive_chunks (fetched INTEGER NOT NULL, part INTEGER NOT NULL, payload TEXT NOT NULL, PRIMARY KEY(fetched,part))');
 const now=Date.now(),iso=new Date(now).toISOString();
-const rows=await query("SELECT location_id,latitude,longitude,observed_at,payload_json FROM weather_snapshots WHERE provider='CWA' AND dataset_id='O-A0001-001' AND fetched_at>=? ORDER BY fetched_at DESC LIMIT 2400",[new Date(now-6*3600000).toISOString().replace('.000Z','+00:00').replace(/\.\d{3}Z$/,'+00:00')]);
+const rows=await query("SELECT location_id,latitude,longitude,observed_at,payload_json FROM weather_snapshots WHERE provider='CWA' AND dataset_id='O-A0001-001' AND julianday(observed_at)>=julianday(?) ORDER BY julianday(observed_at) DESC LIMIT 2400",[new Date(now-6*3600000).toISOString().replace('.000Z','+00:00').replace(/\.\d{3}Z$/,'+00:00')]);
 const stations=new Map();for(const r of rows){if(!stations.has(r.location_id)&&Number.isFinite(r.latitude)&&Number.isFinite(r.longitude)&&now-Date.parse(r.observed_at)<=6*3600000&&Date.parse(r.observed_at)<=now+600000){const p=JSON.parse(r.payload_json);stations.set(r.location_id,{id:r.location_id,lat:r.latitude,lon:r.longitude,observed_at:r.observed_at,name:p.name,temperature_c:p.temperature_c,humidity_pct:p.humidity_pct,wind_speed_mps:p.wind_speed_mps});}}
 fs.writeFileSync(dir+'/cwa.json',JSON.stringify({generated_at:iso,stations:[...stations.values()]}));
 await query('CREATE TABLE IF NOT EXISTS shared_forecast_cache (slot INTEGER PRIMARY KEY, payload TEXT NOT NULL, updated_at TEXT NOT NULL)');
@@ -64,13 +64,16 @@ const comparisonPoints=points.slice(0,localCountForComparison());
 function localCountForComparison(){return new Function(app.slice(start,end)+';return localCount;')();}
 const comparisonFields=['cloud_cover_low','cloud_cover_mid','cloud_cover_high','relative_humidity_2m','temperature_2m','precipitation'];
 const comparisonCost=2*comparisonPoints.length*2;
+// Pace weighted requests below the free per-minute limit, even across model boundaries.
+let nextRequest=0;
+async function pacedForecast(q,cost){const wait=Math.max(0,nextRequest-Date.now());if(wait)await new Promise(r=>setTimeout(r,wait));nextRequest=Date.now()+Math.ceil(cost*60000/450);return fetch('https://api.open-meteo.com/v1/forecast?'+q,{signal:AbortSignal.timeout(25000)});}
 const estimatedCost=Math.ceil(points.length*Math.max(1,(fields.length+2)/10)*Math.max(1,6/14));
 const quotaRows=await query('SELECT value FROM app_config WHERE key=?',[quotaKey]);
 const used=Number(quotaRows[0]?.value||0);
 const info=await fetch('https://api.cloudflare.com/client/v4/accounts/'+account+'/d1/database/'+db,{headers:{Authorization:'Bearer '+token},signal:AbortSignal.timeout(30000)});
 if(!info.ok)throw Error('Storage check HTTP '+info.status);
-const dbBytes=(await info.json()).result?.file_size;
-const archive= (await query('SELECT COUNT(*) AS snapshots,COALESCE(SUM(bytes),0) AS bytes,MIN(fetched) AS earliest,MAX(fetched) AS latest FROM forecast_archive_manifest'))[0];
+let dbBytes=(await info.json()).result?.file_size;
+let archive= (await query('SELECT COUNT(*) AS snapshots,COALESCE(SUM(bytes),0) AS bytes,MIN(fetched) AS earliest,MAX(fetched) AS latest FROM forecast_archive_manifest'))[0];
 let retention;try{retention=await retentionPreview(query,now,dbBytes,archive.bytes);}catch(e){retention={mode:'preview_only',deletion_enabled:false,blocked:true,reason:'preview_failed'};console.log('Retention preview unavailable:',e.message);}
 let capacity;try{capacity=await capacitySnapshot(query,now,dbBytes,archive.bytes);}catch(e){capacity={error:'measurement_unavailable'};console.log('Capacity measurement unavailable:',e.message);}
 function publishQuota(estimatedUsed,reason){fs.writeFileSync(dir+'/quota-status.json',JSON.stringify({updated_at:new Date().toISOString(),utc_day:quotaDay,estimated_openmeteo_units:estimatedUsed,estimated_daily_budget:quotaLimit,estimated_next_refresh_units:estimatedCost,database_bytes:Number.isFinite(dbBytes)?dbBytes:null,database_guard_bytes:350000000,archive,archive_guard_bytes:100000000,retention,capacity,reason}));}
@@ -87,7 +90,7 @@ try{
  const out=[];
  for(let i=0;i<points.length;i+=20){
   const p=points.slice(i,i+20),q=new URLSearchParams({latitude:p.map(x=>x[0]).join(','),longitude:p.map(x=>x[1]).join(','),hourly:fields.join(','),daily:'sunrise,sunset',timezone:'Asia/Taipei',forecast_days:'4',past_days:'2'});
-  const r=await fetch('https://api.open-meteo.com/v1/forecast?'+q,{signal:AbortSignal.timeout(25000)});
+  const r=await pacedForecast(q,p.length*1.2);
   if(r.status===429){const h=r.headers.get('Retry-After'),delay=h&&/^\d+$/.test(h)?Number(h)*1000:Date.parse(h||'')-now;const extra=Math.max(0,Math.min(86400000,Number.isFinite(delay)?delay-6*3600000:0));await query("UPDATE app_config SET value=? WHERE key=?", [String(now+extra),'forecast-cache-attempt']);publishCooldown(now+extra);throw Error('Open-Meteo HTTP 429');}
   if(!r.ok)throw Error('Open-Meteo HTTP '+r.status);
   const j=await r.json(),a=Array.isArray(j)?j:[j];if(a.length!==p.length||a.some(x=>!Array.isArray(x.hourly?.time)||!x.hourly.time.length||!fields.every(f=>Array.isArray(x.hourly[f])&&x.hourly[f].length===x.hourly.time.length)||!Array.isArray(x.daily?.sunrise)||!Array.isArray(x.daily?.sunset)))throw Error('Forecast schema mismatch');out.push(...a);
@@ -131,6 +134,9 @@ try{
      await query('INSERT INTO forecast_archive_manifest(fetched,chunks,bytes,point_count,sha256) VALUES(?,?,?,?,?)',[snapshot.fetched,chunks.length,bytes,out.length,hash]);
     }catch(e){await query('DELETE FROM forecast_archive_chunks WHERE fetched=?',[snapshot.fetched]);throw e;}
    }
+   archive=(await query('SELECT COUNT(*) AS snapshots,COALESCE(SUM(bytes),0) AS bytes,MIN(fetched) AS earliest,MAX(fetched) AS latest FROM forecast_archive_manifest'))[0];
+   const latestInfo=await fetch('https://api.cloudflare.com/client/v4/accounts/'+account+'/d1/database/'+db,{headers:{Authorization:'Bearer '+token},signal:AbortSignal.timeout(30000)});if(latestInfo.ok)dbBytes=(await latestInfo.json()).result?.file_size;
+   publishQuota(used+estimatedCost,'archive_verified');
    console.log('Historical forecast archive verified:',snapshot.fetched,chunks.length,'chunks',bytes,'bytes');
   }
  }catch(e){console.log('Historical forecast archive failed:',e.message);process.exitCode=2;}
@@ -139,13 +145,13 @@ console.log('Forecast cached and verified:',out.length,'points');
  if(used+estimatedCost+comparisonCost<=quotaLimit){
   await query("UPDATE app_config SET value=? WHERE key=?",[String(used+estimatedCost+comparisonCost),quotaKey]);
   publishQuota(used+estimatedCost+comparisonCost,'comparison_reserved');
-  const models={};
+  let models={};try{const previous=JSON.parse(fs.readFileSync(dir+'/comparison.json','utf8'));if(JSON.stringify(previous.points)===JSON.stringify(comparisonPoints))for(const [k,v] of Object.entries(previous.models||{}))if(['gfs_seamless','ecmwf_ifs025'].includes(k)&&Number.isFinite(v.fetched)&&now-v.fetched<86400000&&v.records?.length===comparisonPoints.length)models[k]=v;}catch{}
   for(const model of ['gfs_seamless','ecmwf_ifs025']){
    try{
     const records=[];
     for(let i=0;i<comparisonPoints.length;i+=20){
      const p=comparisonPoints.slice(i,i+20),q=new URLSearchParams({latitude:p.map(x=>x[0]).join(','),longitude:p.map(x=>x[1]).join(','),hourly:comparisonFields.join(','),models:model,timezone:'Asia/Taipei',forecast_days:'4'});
-     const r=await fetch('https://api.open-meteo.com/v1/forecast?'+q,{signal:AbortSignal.timeout(25000)});
+     const r=await pacedForecast(q,p.length*2);
      if(r.status===429)throw Error('rate_limit');
      if(!r.ok)throw Error('HTTP '+r.status);
      const j=await r.json(),a=Array.isArray(j)?j:[j];
