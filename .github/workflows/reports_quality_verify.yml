@@ -1,0 +1,46 @@
+name: D1 V1.6.5 quality regression
+on:
+  workflow_dispatch:
+  push:
+    branches: [main]
+    paths:
+      - '.github/workflows/reports_quality_verify.yml'
+      - 'backend/reports/worker.mjs'
+      - 'frontend/app.js'
+permissions:
+  contents: read
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v5
+      - run: node --check backend/reports/worker.mjs && node --check frontend/app.js
+      - run: |
+          node --input-type=module <<'JS'
+          import assert from 'node:assert/strict';
+          import fs from 'node:fs';
+          const source=fs.readFileSync('backend/reports/worker.mjs','utf8');
+          const {quality,rematch,admin}=await import('data:text/javascript;base64,'+Buffer.from(source+'\nexport {quality,rematch,admin};').toString('base64'));
+          const r={latitude:24,longitude:121,grade:3,period:'sunrise',review_status:'verified',observed_at:'2020-01-01T00:30:00Z',payload:'{}'};
+          assert.equal(quality(r).eligible,false);
+          assert(quality(r).reasons.includes('trusted_forecast_join_missing'));
+          assert(quality({...r,longitude:117.93}).reasons.includes('gps_needs_confirmation'));
+          assert(quality({...r,review_status:'pending'}).reasons.includes('review_required'));
+          assert(quality({...r,payload:'null'}).reasons.includes('invalid_payload'));
+          const values=Object.fromEntries(['temperature_2m','relative_humidity_2m','precipitation','cloud_cover','cloud_cover_low','cloud_cover_mid','cloud_cover_high','wind_speed_10m','wind_direction_10m','surface_pressure'].map(k=>[k,20]));
+          const h={kind:'reanalysis',requested_latitude:24,requested_longitude:121,hour:'2020-01-01T00:00',values};
+          const matched={...r,payload:JSON.stringify({historical_match:h,forecast_training_eligible:true})};
+          assert.equal(quality(matched).historical_complete,true);
+          assert.equal(quality(matched).eligible,false);
+          assert.equal(quality({...matched,longitude:120}).historical_complete,false);
+          const recent={...r,observed_at:new Date().toISOString()};
+          const env={ADMIN_TOKEN:'a'.repeat(32),REPORT_TOKEN:'b'.repeat(32),DB:{prepare(){return {bind(){return this},async first(){return recent},async all(){return {results:[{month:'2020-01',period:'sunrise',total:7}]}}}}}};
+          const reply=(body,status=200)=>({body,status});
+          const wait=await rematch(env,reply,{key:'x',revision:0},['2000','2099']);
+          assert.equal(wait.status,409);assert.equal(Date.parse(wait.body.retry_at)-Date.parse(recent.observed_at),6*86400000);
+          const call=(action,token)=>{const url=new URL('https://example.com/admin/reports?action='+action);return admin(new Request(url,{method:'POST',headers:{Authorization:'Bearer '+token}}),env,reply,url)};
+          assert.equal((await call('training_export','wrong')).status,401);
+          assert.deepEqual((await call('training_export',env.ADMIN_TOKEN)).body.rows,[]);
+          assert.equal((await call('quality_stats',env.ADMIN_TOKEN)).body.rows[0].ineligible,7);
+          console.log('Quality, GPS, historical mismatch, leakage, retry date, admin auth and export tests passed');
+          JS
