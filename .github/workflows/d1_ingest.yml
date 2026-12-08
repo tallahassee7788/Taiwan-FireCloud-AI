@@ -9,6 +9,8 @@ on:
       - '.github/workflows/d1_ingest.yml'
       - 'backend/weather/d1_ingest.py'
       - 'backend/weather/cwa_pipeline.py'
+      - 'backend/cwa/**'
+      - 'tests/test_cwa_pipeline.py'
 permissions:
   contents: write
 concurrency:
