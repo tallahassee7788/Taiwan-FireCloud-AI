@@ -44,9 +44,34 @@ jobs:
         run: |
           git config user.name 'github-actions[bot]'
           git config user.email '41898282+github-actions[bot]@users.noreply.github.com'
-          git add frontend/weather/cwa.json
-          if [ -f frontend/weather/cwa-health.json ]; then git add frontend/weather/cwa-health.json; fi
-          if git diff --cached --quiet; then exit 0; fi
-          git commit -m 'Publish verified CWA observations'
-          git pull --rebase origin main
-          git push origin HEAD:main
+          # Preserve the verified pair before syncing with concurrent publishers.
+          snapshot=$(mktemp -d)
+          cp frontend/weather/cwa.json frontend/weather/cwa-health.json "$snapshot/"
+          for attempt in 1 2 3; do
+            git fetch origin main
+            git reset --hard origin/main
+            # Never overwrite a newer health check or publish expired observations.
+            python - "$snapshot" <<'PY'
+          import json, sys, pathlib, shutil
+          from datetime import datetime, timezone
+          src = pathlib.Path(sys.argv[1])
+          dst = pathlib.Path("frontend/weather")
+          health = json.loads((src / "cwa-health.json").read_text())
+          current = json.loads((dst / "cwa-health.json").read_text())
+          if datetime.fromisoformat(current["checked_at"]) >= datetime.fromisoformat(health["checked_at"]):
+              sys.exit(0)
+          stations = json.loads((src / "cwa.json").read_text())["stations"]
+          if health["status"] == "healthy":
+              assert len(stations) == health["fresh_stations"] > 0
+              now = datetime.now(timezone.utc)
+              assert all(-10 <= (now-datetime.fromisoformat(s["observed_at"])).total_seconds()/60 <= 180 and s["humidity_pct"] is not None for s in stations)
+              shutil.copyfile(src / "cwa.json", dst / "cwa.json")
+          shutil.copyfile(src / "cwa-health.json", dst / "cwa-health.json")
+          PY
+            git add frontend/weather/cwa.json frontend/weather/cwa-health.json
+            if git diff --cached --quiet; then exit 0; fi
+            git commit -m 'Publish verified CWA observations'
+            if git push origin HEAD:main; then exit 0; fi
+            sleep 2
+          done
+          exit 1
