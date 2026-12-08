@@ -708,7 +708,24 @@ async function refreshQuota(){
 quotaPanel.querySelector('[data-refresh]').onclick=refreshQuota;
 quotaPanel.addEventListener('toggle',()=>{if(quotaPanel.open)refreshQuota();});
 setInterval(()=>{if(quotaPanel.open)refreshQuota();},60000);
-async function load(){if(busy)return;busy=true;button.disabled=true;statusEl.textContent='讀取全站共用預報快取…';await loadFusionStations();try{const r=await fetch('./weather/forecast.json',{cache:'no-cache',signal:AbortSignal.timeout(25000)});if(!r.ok)throw Error('共用預報尚未發布');const j=await r.json();if(JSON.stringify(j.points)!==JSON.stringify(points)||!Array.isArray(j.data)||j.data.length!==points.length||!Number.isFinite(j.fetched)||Date.now()-j.fetched>=86400000||j.fetched>Date.now()+600000||!j.data.every(d=>d?.hourly&&d?.daily))throw Error('共用預報過期或格式不符');data=j.data;fetched=j.fetched;stationLayer.clearLayers();try{localStorage.setItem(forecastKey,JSON.stringify({data,fetched}));}catch{}render();statusEl.textContent+='｜全站共用快取'+(Date.now()-fetched>21600000?'（超過6小時，等待更新）':'');}catch(e){if(data&&Date.now()-fetched<86400000){stationLayer.clearLayers();render();statusEl.textContent+='｜使用本機舊快取';}else{data=null;latest=[];heat([]);rays.clearLayers();layer.clearLayers();map.closePopup();if(selected)inspect(selected);statusEl.textContent='預報暫不可用：'+e.message;await showStationFallback();}}finally{busy=false;button.disabled=false;refreshCooldownLabel();}}
+function validSharedForecast(j,now){
+ return !!(j&&JSON.stringify(j.points)===JSON.stringify(points)&&Array.isArray(j.data)&&j.data.length===points.length&&Number.isFinite(j.fetched)&&now-j.fetched<86400000&&j.fetched<=now+600000&&j.data.every(d=>Array.isArray(d?.hourly?.time)&&d.hourly.time.length&&fields.every(f=>Array.isArray(d.hourly[f])&&d.hourly[f].length===d.hourly.time.length)&&Array.isArray(d.daily?.sunrise)&&Array.isArray(d.daily?.sunset)));
+}
+async function load(){if(busy)return;busy=true;button.disabled=true;statusEl.textContent='讀取全站共用預報快取…';
+ try{
+ await loadFusionStations();
+ let j=null,source='',errors=[];
+ for(const name of ['forecast.json','forecast-previous.json']){
+  const controller=new AbortController(),timer=setTimeout(()=>controller.abort(),25000);
+  try{const r=await fetch('./weather/'+name,{cache:'no-store',signal:controller.signal});if(!r.ok)throw Error('HTTP '+r.status);const candidate=await r.json();if(!validSharedForecast(candidate,Date.now()))throw Error('過期或格式不符');j=candidate;source=name;break;}catch(e){errors.push(name+': '+e.message);}finally{clearTimeout(timer);}
+ }
+ if(!j)throw Error(errors.join('；'));
+ data=j.data;fetched=j.fetched;stationLayer.clearLayers();try{localStorage.setItem(forecastKey,JSON.stringify({data,fetched}));}catch{}
+ render();statusEl.textContent+='｜'+(source==='forecast.json'?'全站共用快取':'全站上一份有效預報')+(Date.now()-fetched>21600000?'（超過6小時，等待更新）':'');
+ }catch(e){if(data&&validSharedForecast({points,data,fetched},Date.now())){stationLayer.clearLayers();render();statusEl.textContent+='｜使用本機舊快取（非全站共用）';}else{data=null;latest=[];heat([]);rays.clearLayers();layer.clearLayers();map.closePopup();if(selected)inspect(selected);statusEl.textContent='預報暫不可用：'+e.message;await showStationFallback();}}
+ finally{busy=false;button.disabled=false;refreshCooldownLabel();}
+}
+setInterval(()=>{if(!document.hidden&&(!data||Date.now()-fetched>21600000))load();},300000);
 
 for(const el of [color,opacity,smooth,shade])el.addEventListener('change',()=>{saveSettings();updateLegend();render();});date.addEventListener('change',render);period.addEventListener('change',render);button.addEventListener('click',load);load();
 }
