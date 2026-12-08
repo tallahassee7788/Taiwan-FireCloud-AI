@@ -1,7 +1,16 @@
 import unittest
+from datetime import datetime, timezone
+from backend.weather.d1_ingest import fresh_humidity
 from backend.weather.cwa_pipeline import number, timestamp, normalize, sql_value
 
 class PipelineTests(unittest.TestCase):
+    def test_freshness_boundary(self):
+        now = datetime(2026, 12, 8, 12, tzinfo=timezone.utc)
+        def row(t, humidity):
+            return ("CWA", "O-A0003-001", t, "", "A", 23, 120, humidity)
+        self.assertTrue(fresh_humidity([row("2026-12-08T09:00:00+00:00", '{"humidity_pct":80}')], now))
+        self.assertFalse(fresh_humidity([row("2026-12-08T08:59:59+00:00", '{"humidity_pct":80}')], now))
+        self.assertFalse(fresh_humidity([row("2026-12-08T09:00:00+00:00", '{"humidity_pct":null}')], now))
     def test_missing(self):
         self.assertIsNone(number("-99", -100, 100))
         self.assertIsNone(number("NaN", 0, 100))

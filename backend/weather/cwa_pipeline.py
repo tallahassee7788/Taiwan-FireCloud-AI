@@ -25,7 +25,7 @@ def normalize(payload, fetched):
     dataset = payload["result"]["resource_id"]
     records = payload["records"]
     rows = []
-    if dataset == "O-A0001-001":
+    if dataset in ("O-A0001-001", "O-A0003-001"):
         for s in records["Station"]:
             g, w = s["GeoInfo"], s["WeatherElement"]
             c = next((c for c in g["Coordinates"] if c["CoordinateName"] == "WGS84"), {})

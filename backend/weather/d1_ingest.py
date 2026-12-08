@@ -6,6 +6,14 @@ from datetime import datetime, timezone, timedelta
 from pathlib import Path
 import requests
 from backend.weather.cwa_pipeline import normalize
+from backend.cwa.client import CWAClient
+
+STATION_DATASETS = ("O-A0001-001", "O-A0003-001")
+
+def fresh_humidity(rows, now):
+    return any(-10 <= (now-datetime.fromisoformat(row[2])).total_seconds()/60 <= 180
+               and json.loads(row[7]).get("humidity_pct") is not None for row in rows)
+
 
 def main():
     token, account, database = (os.getenv(k, "") for k in ("CLOUDFLARE_API_TOKEN", "CLOUDFLARE_ACCOUNT_ID", "CLOUDFLARE_D1_DATABASE_ID"))
@@ -48,7 +56,7 @@ def main():
             raise SystemExit("Invalid capture filename")
         fetched = datetime.strptime(match[1], "%Y%m%dT%H%M%SZ").replace(tzinfo=timezone.utc).isoformat(timespec="seconds")
         payload = json.loads(path.read_text(encoding="utf-8"))
-        if payload.get("result",{}).get("resource_id") != "O-A0001-001":
+        if payload.get("result",{}).get("resource_id") not in STATION_DATASETS:
             continue
         # Record original upstream timestamps before normalization; never log credentials.
         raw_times = {}
@@ -62,11 +70,29 @@ def main():
             if not loc or not now-timedelta(hours=24) <= t <= now+timedelta(minutes=10):
                 continue
             rows[(dataset,loc,valid)] = ("CWA",dataset,valid,fetched,loc,lat,lon,json.dumps(data,ensure_ascii=False,allow_nan=False))
+    if not fresh_humidity(rows.values(), now):
+        # One bounded fallback request; retain original timestamps and dataset provenance.
+        try:
+            payload = CWAClient(timeout=40).fetch(STATION_DATASETS[1])
+            captured = datetime.now(timezone.utc)
+            if payload.get("result", {}).get("resource_id") != STATION_DATASETS[1]:
+                raise ValueError("Unexpected fallback dataset")
+            backup = {}
+            for dataset, loc, valid, fetched, lat, lon, data in normalize(payload, captured.isoformat(timespec="seconds")):
+                t = datetime.fromisoformat(valid)
+                if loc and captured-timedelta(hours=24) <= t <= captured+timedelta(minutes=10):
+                    backup[(dataset,loc,valid)] = ("CWA",dataset,valid,fetched,loc,lat,lon,json.dumps(data,ensure_ascii=False,allow_nan=False))
+            print("CWA_FALLBACK", STATION_DATASETS[1], "rows:", len(backup), "fresh humidity:", fresh_humidity(backup.values(), captured))
+            if fresh_humidity(backup.values(), captured):
+                rows.update(backup)
+            now = captured
+        except (requests.RequestException, ValueError, RuntimeError, KeyError, TypeError) as exc:
+            print("CWA_FALLBACK unavailable:", type(exc).__name__)
     if not 1 <= len(rows) <= 1200:
         raise SystemExit("Station count outside safety limit (1–1200)")
     query("CREATE INDEX IF NOT EXISTS idx_cwa_observation ON weather_snapshots(provider,dataset_id,location_id,observed_at)")
     day = now.replace(hour=0,minute=0,second=0,microsecond=0).isoformat(timespec="seconds")
-    used = query("SELECT COUNT(*) AS n FROM weather_snapshots WHERE fetched_at>=? AND provider='CWA' AND dataset_id='O-A0001-001'",(day,))["results"][0]["n"]
+    used = query("SELECT COUNT(*) AS n FROM weather_snapshots WHERE fetched_at>=? AND provider='CWA' AND dataset_id IN ('O-A0001-001','O-A0003-001')",(day,))["results"][0]["n"]
     if used + len(rows) > 14400:
         print("Daily station row guard: import skipped")
         return
@@ -96,14 +122,14 @@ def main():
           "age minutes min/max:", round(min(ages),1), round(max(ages),1))
     latest = {}
     for row in values:
-        _, _, observed, _, loc, lat, lon, payload = row
+        _, dataset, observed, _, loc, lat, lon, payload = row
         if not now-timedelta(hours=3) <= datetime.fromisoformat(observed) <= now+timedelta(minutes=10):
             continue
         p = json.loads(payload)
         if p.get("humidity_pct") is None:
             continue
         if loc not in latest or observed > latest[loc]["observed_at"]:
-            latest[loc] = dict(id=loc, lat=lat, lon=lon, observed_at=observed, name=p.get("name"), humidity_pct=p["humidity_pct"], temperature_c=p.get("temperature_c"), wind_speed_mps=p.get("wind_speed_mps"))
+            latest[loc] = dict(id=loc, dataset_id=dataset, lat=lat, lon=lon, observed_at=observed, name=p.get("name"), humidity_pct=p["humidity_pct"], temperature_c=p.get("temperature_c"), wind_speed_mps=p.get("wind_speed_mps"))
     if not latest:
         raise SystemExit("No fresh valid humidity stations; existing publication preserved")
     out = Path("frontend/weather/cwa.json")

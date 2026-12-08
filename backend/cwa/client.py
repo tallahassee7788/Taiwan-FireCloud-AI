@@ -18,12 +18,15 @@ class CWAClient:
         response = requests.get(
             url,
             params={"Authorization": self.api_key, "format": "JSON"},
+            headers={"Cache-Control": "no-cache, no-store, max-age=0", "Pragma": "no-cache"},
             timeout=self.timeout,
         )
-        response.raise_for_status()
+        print("CWA_HTTP", dataset_id, response.status_code, {k: response.headers.get(k) for k in ("Date", "Age", "Cache-Control", "Expires", "Last-Modified", "Via", "X-Cache", "CF-Cache-Status")})
+        if not response.ok:
+            raise RuntimeError(f"CWA HTTP {response.status_code} for {dataset_id}")
         payload = response.json()
         if not isinstance(payload, dict):
             raise ValueError(f"Unexpected CWA response for {dataset_id}")
         if payload.get("success") is False:
-            raise RuntimeError(f"CWA API reported failure for {dataset_id}: {payload}")
+            raise RuntimeError(f"CWA API reported failure for {dataset_id}")
         return payload
