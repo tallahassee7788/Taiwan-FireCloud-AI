@@ -53,7 +53,9 @@ def run():
         if p.get("time_quality") in ("embedded_confirmed","metadata_bracketed") and m.get("time_quality") in ("embedded_confirmed","metadata_bracketed") and p["sha256"]!=m["sha256"] and p.get("frame_sha256")!=m.get("frame_sha256") and 300<=seconds<=4500:
             a=cv2.imread(str(P/"previous.png"),0);b=cv2.imread(str(P/"current.png"),0)
             if a is None or b is None or hashlib.sha256(a.tobytes()).hexdigest()!=p.get("frame_sha256") or hashlib.sha256(b.tobytes()).hexdigest()!=m.get("frame_sha256"): raise ValueError("frame integrity")
-            result.update(verified=bool(p["verified"] and m["verified"]),experimental=True,time_quality="metadata_bracketed" if not (p["verified"] and m["verified"]) else "embedded_confirmed",vectors=motion(a,b,seconds),interval_seconds=seconds,reason="experimental IR texture motion; not forecast eligible")
+            diagnostics={}
+            vectors=motion(a,b,seconds,diagnostics,True,"tensor")
+            result.update(algorithm="structure_tensor_v1",diagnostics=diagnostics,verified=bool(p["verified"] and m["verified"]),experimental=True,time_quality="metadata_bracketed" if not (p["verified"] and m["verified"]) else "embedded_confirmed",vectors=vectors,interval_seconds=seconds,reason="experimental IR texture motion; not forecast eligible")
     (P/"vectors.json").write_text(json.dumps(result))
     print("Official Datetime:",t.isoformat(),"time quality:",quality,"vectors:",len(result["vectors"]))
 if __name__=="__main__":
