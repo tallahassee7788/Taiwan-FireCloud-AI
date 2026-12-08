@@ -1,6 +1,6 @@
 // V1.4 experimental non-commercial weather forecast preview.
 const statusEl=document.getElementById('status'), period=document.getElementById('period'), date=document.getElementById('validAt'), button=document.getElementById('load');
-document.querySelector('.tag').textContent='V4.8.2 / D1 · EXPERIMENTAL';
+document.querySelector('.tag').textContent='V4.8.2 / D1 V1.8.2 · EXPERIMENTAL';
 document.querySelector('.hero p:not(.eyebrow)').textContent='真實數值天氣預報｜晨昏火燒雲預測指數';
 date.parentElement.hidden=false;
 date.parentElement.firstChild.textContent='有效時間（台灣時間，前後24小時）';
@@ -220,6 +220,41 @@ async function refreshCooldownLabel(){
  try{const r=await fetch('./weather/forecast-status.json',{cache:'no-store',signal:AbortSignal.timeout(8000)});if(!r.ok)throw Error('status unavailable');const j=await r.json(),t=Date.parse(j.next_eligible_at);cooldownLabel.textContent='｜'+(Number.isFinite(t)&&t>Date.now()?'API 冷卻至：'+new Date(t).toLocaleString('zh-TW',{timeZone:'Asia/Taipei',hour12:false}):'API 冷卻已結束／等待排程');}catch{cooldownLabel.textContent='｜API 冷卻時間尚未同步';}
 }
 const cooldownLabel=document.createElement('span');statusEl.after(cooldownLabel);cooldownLabel.style.cssText='font-size:inherit;color:inherit';refreshCooldownLabel();setInterval(refreshCooldownLabel,60000);
+
+// V1.8.2 read-only resource dashboard; no provider requests.
+const quotaPanel=document.createElement('details');
+quotaPanel.style.cssText='margin:12px 0;padding:12px;border:1px solid #64748b;border-radius:8px';
+quotaPanel.innerHTML='<summary>V1.8.2 免費額度及容量管理</summary><p>全站共用預報估算預算與 D1 容量快照，非供應商帳單或即時額度。</p><button type="button" data-refresh>更新資源狀態</button><p data-quota-message role="status"></p><div data-quota-body></div>';
+note.before(quotaPanel);
+const quotaBody=quotaPanel.querySelector('[data-quota-body]'),quotaMessage=quotaPanel.querySelector('[data-quota-message]');
+const quotaTime=v=>v!=null&&Number.isFinite(typeof v==='number'?v:Date.parse(v))?new Date(v).toLocaleString('zh-TW',{timeZone:'Asia/Taipei',hour12:false}):'無資料';
+const quotaNumber=v=>Number.isFinite(v)&&v>=0;
+function quotaMetrics(j){
+ return [['Open-Meteo 每日估算用量',j.estimated_openmeteo_units,j.estimated_daily_budget,false],['D1 資料庫容量',j.database_bytes,j.database_guard_bytes,true],['歷史預報封存容量',j.archive?.bytes,j.archive_guard_bytes,true]].map(([label,value,limit,bytes])=>({label,value,limit,bytes,ratio:quotaNumber(value)&&quotaNumber(limit)&&limit>0?value/limit:null}));
+}
+function renderQuota(j,s){
+ quotaBody.replaceChildren();
+ const fmt=(v,b)=>quotaNumber(v)?(b?(v/1000000).toFixed(2)+' MB':v.toLocaleString('zh-TW')):'無資料';
+ for(const m of quotaMetrics(j)){
+  const row=document.createElement('div');row.style.cssText='margin:12px 0';
+  const label=document.createElement('div');label.textContent=m.label+'：'+fmt(m.value,m.bytes)+' / '+fmt(m.limit,m.bytes)+(m.ratio===null?'':'（'+(m.ratio*100).toFixed(1)+'%）');
+  row.append(label);
+  if(m.ratio!==null){const bar=document.createElement('progress');bar.max=1;bar.value=Math.min(1,m.ratio);bar.style.cssText='width:100%;accent-color:'+(m.ratio>=.9?'#ef4444':m.ratio>=.75?'#f59e0b':'#22c55e');bar.setAttribute('aria-label',m.label);row.append(bar);}
+  quotaBody.append(row);
+ }
+ const t=Date.parse(s?.next_eligible_at);
+ const entries=[['API 冷卻時間',!s?'尚未同步':Number.isFinite(t)?quotaTime(t)+(t>Date.now()?'（冷卻中）':'（已結束／等待排程）'):'無已知冷卻時間'],['下次更新估算單位',fmt(j.estimated_next_refresh_units,false)],['預算統計日（UTC）',j.utc_day||'無資料'],['歷史封存數量',fmt(j.archive?.snapshots,false)],['最早封存時間',quotaTime(j.archive?.earliest)],['最新封存時間',quotaTime(j.archive?.latest)],['容量快照時間',quotaTime(j.updated_at)],['冷卻快照時間',quotaTime(s?.updated_at)],['管理狀態',({checked:'已檢查',reserved:'已預留更新預算',storage_guard:'容量保護：暫停更新',daily_budget_guard:'每日預算保護：暫停更新'})[j.reason]||'未知']];
+ for(const [k,v] of entries){const row=document.createElement('div');row.style.cssText='display:flex;flex-wrap:wrap;justify-content:space-between;gap:6px;padding:5px 0;border-bottom:1px solid #64748b44';const a=document.createElement('span'),b=document.createElement('span');a.textContent=k;b.textContent=v;row.append(a,b);quotaBody.append(row);}
+ const age=Date.now()-Date.parse(j.updated_at);quotaMessage.textContent=Number.isFinite(age)&&age>=-600000&&age<=3*3600000?'已載入正式資源快照（容量為檢查當時數值）':'資源快照可能過期，請勿視為目前用量';
+}
+let quotaBusy=false;
+async function refreshQuota(){
+ if(quotaBusy)return;quotaBusy=true;const btn=quotaPanel.querySelector('[data-refresh]');btn.disabled=true;quotaMessage.textContent='讀取資源狀態…';
+ try{const read=async path=>{const r=await fetch(path,{cache:'no-store',signal:AbortSignal.timeout(10000)});if(!r.ok)throw Error('HTTP '+r.status);return r.json();};const [j,s]=await Promise.all([read('./weather/quota-status.json'),read('./weather/forecast-status.json').catch(()=>null)]);if(!j||typeof j!=='object'||!j.archive)throw Error('格式不符');renderQuota(j,s);}catch(e){quotaBody.replaceChildren();quotaMessage.textContent='資源狀態尚未同步：'+e.message;}finally{quotaBusy=false;btn.disabled=false;}
+}
+quotaPanel.querySelector('[data-refresh]').onclick=refreshQuota;
+quotaPanel.addEventListener('toggle',()=>{if(quotaPanel.open)refreshQuota();});
+setInterval(()=>{if(quotaPanel.open)refreshQuota();},60000);
 async function load(){if(busy)return;busy=true;button.disabled=true;statusEl.textContent='讀取全站共用預報快取…';try{const r=await fetch('./weather/forecast.json',{cache:'no-cache',signal:AbortSignal.timeout(25000)});if(!r.ok)throw Error('共用預報尚未發布');const j=await r.json();if(JSON.stringify(j.points)!==JSON.stringify(points)||!Array.isArray(j.data)||j.data.length!==points.length||!Number.isFinite(j.fetched)||Date.now()-j.fetched>=86400000||j.fetched>Date.now()+600000||!j.data.every(d=>d?.hourly&&d?.daily))throw Error('共用預報過期或格式不符');data=j.data;fetched=j.fetched;stationLayer.clearLayers();try{localStorage.setItem(forecastKey,JSON.stringify({data,fetched}));}catch{}render();statusEl.textContent+='｜全站共用快取'+(Date.now()-fetched>21600000?'（超過6小時，等待更新）':'');}catch(e){if(data&&Date.now()-fetched<86400000){render();statusEl.textContent+='｜使用本機舊快取';}else{data=null;latest=[];heat([]);rays.clearLayers();layer.clearLayers();map.closePopup();if(selected)inspect(selected);statusEl.textContent='預報暫不可用：'+e.message;await showStationFallback();}}finally{busy=false;button.disabled=false;refreshCooldownLabel();}}
 
 for(const el of [color,opacity,smooth,shade])el.addEventListener('change',()=>{saveSettings();updateLegend();render();});date.addEventListener('change',render);period.addEventListener('change',render);button.addEventListener('click',load);load();
