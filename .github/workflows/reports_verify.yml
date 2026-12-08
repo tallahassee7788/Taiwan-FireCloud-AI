@@ -38,13 +38,13 @@ jobs:
           endpoint='https://taiwan-firecloud-reports.asusm6nb.workers.dev/reports'
           origin='https://taiwan-firecloud-ai.asusm6nb.workers.dev'
           for method,expected in [('GET',405),('POST',401),('OPTIONS',200)]:
-              req=urllib.request.Request(endpoint,data=b'{}' if method=='POST' else None,method=method,headers={'Origin':origin,'Content-Type':'application/json','Access-Control-Request-Method':'POST','Access-Control-Request-Headers':'authorization,content-type'})
+              req=urllib.request.Request(endpoint,data=b'{}' if method=='POST' else None,method=method,headers={'User-Agent':'Mozilla/5.0 FireCloud-Verification/1.0','Origin':origin,'Content-Type':'application/json','Access-Control-Request-Method':'POST','Access-Control-Request-Headers':'authorization,content-type'})
               try: response=urllib.request.urlopen(req,timeout=30)
               except urllib.error.HTTPError as e: response=e
               assert response.code==expected,(method,response.code)
               assert response.headers.get('Access-Control-Allow-Origin')==origin
               print('Public API verified:',method,response.code)
-          with urllib.request.urlopen(origin+'/app.js',timeout=30) as r: js=r.read().decode()
+          with urllib.request.urlopen(urllib.request.Request(origin+'/app.js',headers={'User-Agent':'Mozilla/5.0 FireCloud-Verification/1.0'}),timeout=30) as r: js=r.read().decode()
           assert endpoint in js and 'central_synced_at' in js
           print('Production frontend sync code verified')
           PY
