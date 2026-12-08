@@ -3,12 +3,15 @@ import csv, urllib.request, io, json, gzip, base64, struct, hashlib
 from pathlib import Path
 url="https://oceanwatch.pifsc.noaa.gov/erddap/griddap/ETOPO_2022_v1_60s.csv?altitude%5B(18):1:(30)%5D%5B(114):1:(127)%5D"
 def main():
-    with urllib.request.urlopen(url,timeout=120) as r:
-        raw=r.read(25000001)
-    assert len(raw)<25000001
-    rows=list(csv.reader(io.StringIO(raw.decode())))
-    assert rows[0][:2]==["latitude","longitude"],rows[0]
-    cells={(float(y),float(x)):float(z) for y,x,z in rows[2:]}
+    cells={}
+    for south in range(18,30):
+        u=url.replace('(18):1:(30)',f'({south}):1:({south+1})')
+        with urllib.request.urlopen(u,timeout=30) as r:
+            raw=r.read(3000001)
+        assert len(raw)<3000001
+        rows=list(csv.reader(io.StringIO(raw.decode())))
+        assert rows[0][:2]==['latitude','longitude'],rows[0]
+        cells.update({(float(y),float(x)):float(z) for y,x,z in rows[2:]})
     ys=sorted({y for y,x in cells},reverse=True);xs=sorted({x for y,x in cells})
     assert len(ys)>700 and len(xs)>760 and len(cells)==len(ys)*len(xs)
     assert abs(ys[0]-ys[-1]- (len(ys)-1)/60)<.001
