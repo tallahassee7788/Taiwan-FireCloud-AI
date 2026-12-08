@@ -1,0 +1,40 @@
+import fs from 'node:fs';
+const dir='frontend/weather';fs.mkdirSync(dir,{recursive:true});
+const app=fs.readFileSync('frontend/app.js','utf8');
+const start=app.indexOf('const points=[];'),end=app.indexOf('function azimuth',start);
+if(start<0||end<0)throw Error('Grid definition missing');
+const points=new Function(app.slice(start,end)+';return points;')();
+const fields=['cloud_cover_low','cloud_cover_mid','cloud_cover_high','visibility','precipitation','relative_humidity_2m','weather_code','temperature_2m','wind_speed_10m','precipitation_probability'];
+const {CLOUDFLARE_API_TOKEN:token,CLOUDFLARE_ACCOUNT_ID:account,CLOUDFLARE_D1_DATABASE_ID:db}=process.env;
+if(!token||!account||!db)throw Error('D1 configuration missing');
+async function query(sql,params=[]){
+ const r=await fetch('https://api.cloudflare.com/client/v4/accounts/'+account+'/d1/database/'+db+'/query',{method:'POST',headers:{Authorization:'Bearer '+token,'Content-Type':'application/json'},body:JSON.stringify({sql,params}),signal:AbortSignal.timeout(30000)});
+ if(!r.ok)throw Error('D1 HTTP '+r.status);
+ const j=await r.json();if(!j.success||!j.result?.every(x=>x.success))throw Error('D1 query failed');return j.result[0].results;
+}
+const now=Date.now(),iso=new Date(now).toISOString();
+const rows=await query("SELECT location_id,latitude,longitude,observed_at,payload_json FROM weather_snapshots WHERE provider='CWA' AND dataset_id='O-A0001-001' AND fetched_at>=? ORDER BY fetched_at DESC LIMIT 2400",[new Date(now-6*3600000).toISOString().replace('.000Z','+00:00').replace(/\.\d{3}Z$/,'+00:00')]);
+const stations=new Map();for(const r of rows){if(!stations.has(r.location_id)&&Number.isFinite(r.latitude)&&Number.isFinite(r.longitude)&&now-Date.parse(r.observed_at)<=6*3600000&&Date.parse(r.observed_at)<=now+600000){const p=JSON.parse(r.payload_json);stations.set(r.location_id,{id:r.location_id,lat:r.latitude,lon:r.longitude,observed_at:r.observed_at,name:p.name,temperature_c:p.temperature_c,humidity_pct:p.humidity_pct,wind_speed_mps:p.wind_speed_mps});}}
+fs.writeFileSync(dir+'/cwa.json',JSON.stringify({generated_at:iso,stations:[...stations.values()]}));
+await query('CREATE TABLE IF NOT EXISTS shared_forecast_cache (slot INTEGER PRIMARY KEY, payload TEXT NOT NULL, updated_at TEXT NOT NULL)');
+const state=await query('SELECT value FROM app_config WHERE key=?',['forecast-cache-attempt']);
+const last=Number(state[0]?.value)||0;
+if(now-last<6*3600000){console.log('Forecast cooldown active');process.exit(0);}
+await query("INSERT INTO app_config(key,value,updated_at) VALUES(?,?,?) ON CONFLICT(key) DO UPDATE SET value=excluded.value,updated_at=excluded.updated_at",['forecast-cache-attempt',String(now),iso]);
+try{
+ const out=[];
+ for(let i=0;i<points.length;i+=20){
+  const p=points.slice(i,i+20),q=new URLSearchParams({latitude:p.map(x=>x[0]).join(','),longitude:p.map(x=>x[1]).join(','),hourly:fields.join(','),daily:'sunrise,sunset',timezone:'Asia/Taipei',forecast_days:'3'});
+  const r=await fetch('https://api.open-meteo.com/v1/forecast?'+q,{signal:AbortSignal.timeout(25000)});
+  if(r.status===429){const h=r.headers.get('Retry-After'),delay=h&&/^\d+$/.test(h)?Number(h)*1000:Date.parse(h||'')-now;const extra=Math.max(0,Math.min(86400000,Number.isFinite(delay)?delay-6*3600000:0));await query("UPDATE app_config SET value=? WHERE key=?", [String(now+extra),'forecast-cache-attempt']);throw Error('Open-Meteo HTTP 429');}
+  if(!r.ok)throw Error('Open-Meteo HTTP '+r.status);
+  const j=await r.json(),a=Array.isArray(j)?j:[j];if(a.length!==p.length||a.some(x=>!Array.isArray(x.hourly?.time)||!x.hourly.time.length||!fields.every(f=>Array.isArray(x.hourly[f])&&x.hourly[f].length===x.hourly.time.length)||!Array.isArray(x.daily?.sunrise)||!Array.isArray(x.daily?.sunset)))throw Error('Forecast schema mismatch');out.push(...a);
+ }
+ const snapshot={points,data:out,fetched:Date.now()};
+ const payload=JSON.stringify(snapshot);
+ if(Buffer.byteLength(payload)>1900000)throw Error('Snapshot exceeds D1 row safety limit');
+ await query('INSERT INTO shared_forecast_cache(slot,payload,updated_at) VALUES(1,?,?) ON CONFLICT(slot) DO UPDATE SET payload=excluded.payload,updated_at=excluded.updated_at',[payload,iso]);
+ const check=await query('SELECT length(payload) AS n FROM shared_forecast_cache WHERE slot=1');
+ if(check[0]?.n!==payload.length)throw Error('D1 cache readback mismatch');
+ fs.writeFileSync(dir+'/forecast.json',payload);console.log('Forecast cached and verified:',out.length,'points');
+}catch(e){console.log('Forecast refresh failed; retaining previous published snapshot:',e.message);process.exitCode=2;}
