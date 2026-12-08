@@ -1,15 +1,20 @@
 name: V4.9.3.1 satellite motion validation
 on:
   workflow_dispatch:
+  schedule:
+    - cron: '23,53 * * * *'
   push:
     branches: [main]
-    paths: ['backend/weather/satellite_motion.py', '.github/workflows/satellite_motion.yml']
+    paths: ['backend/weather/satellite_motion.py', 'backend/weather/satellite_collect.py', '.github/workflows/satellite_motion.yml']
 permissions:
-  contents: read
+  contents: write
+concurrency:
+  group: satellite-motion
+  cancel-in-progress: false
 jobs:
   validate:
     runs-on: ubuntu-latest
-    timeout-minutes: 5
+    timeout-minutes: 8
     steps:
       - uses: actions/checkout@v5
       - run: pip install numpy opencv-python-headless
@@ -35,3 +40,20 @@ jobs:
           if t is None: print('Observation time unverified; motion withheld')
           print('Real two-frame motion not yet validated')
           PY
+      - name: Collect real frames
+        env:
+          CWA_API_KEY: ${{ secrets.CWA_API_KEY }}
+        run: python backend/weather/satellite_collect.py
+      - name: Publish bounded motion snapshots
+        if: always()
+        run: |
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          if [ -d frontend/satellite/motion ]; then
+            git add frontend/satellite/motion
+            if ! git diff --cached --quiet; then
+              git commit -m "Refresh experimental satellite motion"
+              git pull --rebase origin main
+              git push origin HEAD:main
+            fi
+          fi
