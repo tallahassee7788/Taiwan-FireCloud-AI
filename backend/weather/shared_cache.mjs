@@ -43,6 +43,10 @@ publishCooldown(last);
 const quotaDay=new Date(now).toISOString().slice(0,10);
 const quotaKey='openmeteo-estimated:'+quotaDay;
 const quotaLimit=8000;
+const comparisonPoints=points.slice(0,localCountForComparison());
+function localCountForComparison(){return new Function(app.slice(start,end)+';return localCount;')();}
+const comparisonFields=['cloud_cover_low','cloud_cover_mid','cloud_cover_high','relative_humidity_2m','temperature_2m','precipitation'];
+const comparisonCost=2*comparisonPoints.length*2;
 const estimatedCost=Math.ceil(points.length*Math.max(1,(fields.length+2)/10)*Math.max(1,6/14));
 const quotaRows=await query('SELECT value FROM app_config WHERE key=?',[quotaKey]);
 const used=Number(quotaRows[0]?.value||0);
@@ -114,4 +118,28 @@ try{
   }
  }catch(e){console.log('Historical forecast archive failed:',e.message);process.exitCode=2;}
 console.log('Forecast cached and verified:',out.length,'points');
+ // Optional independent models, within the same reserved daily budget. Never alter official snapshot.
+ if(used+estimatedCost+comparisonCost<=quotaLimit){
+  await query("UPDATE app_config SET value=? WHERE key=?",[String(used+estimatedCost+comparisonCost),quotaKey]);
+  publishQuota(used+estimatedCost+comparisonCost,'comparison_reserved');
+  const models={};
+  for(const model of ['gfs_seamless','ecmwf_ifs025']){
+   try{
+    const records=[];
+    for(let i=0;i<comparisonPoints.length;i+=20){
+     const p=comparisonPoints.slice(i,i+20),q=new URLSearchParams({latitude:p.map(x=>x[0]).join(','),longitude:p.map(x=>x[1]).join(','),hourly:comparisonFields.join(','),models:model,timezone:'Asia/Taipei',forecast_days:'4'});
+     const r=await fetch('https://api.open-meteo.com/v1/forecast?'+q,{signal:AbortSignal.timeout(25000)});
+     if(r.status===429)throw Error('rate_limit');
+     if(!r.ok)throw Error('HTTP '+r.status);
+     const j=await r.json(),a=Array.isArray(j)?j:[j];
+     if(a.length!==p.length||a.some(x=>!Array.isArray(x.hourly?.time)||!comparisonFields.every(f=>Array.isArray(x.hourly[f])&&x.hourly[f].length===x.hourly.time.length)))throw Error('schema');
+     records.push(...a);
+    }
+    models[model]={fetched:Date.now(),records};
+   }catch(e){console.log('Comparison unavailable',model,e.message);if(e.message==='rate_limit'){await query("UPDATE app_config SET value=? WHERE key=?",[String(Date.now()+21600000),'forecast-cache-attempt']);publishCooldown(Date.now()+21600000);break;}}
+  }
+  const comparison=JSON.stringify({version:'V4.9.4',points:comparisonPoints,models,experimental:true});
+  if(Buffer.byteLength(comparison)<=3000000)fs.writeFileSync(dir+'/comparison.json',comparison);
+ }
+
 }catch(e){console.log('Forecast refresh failed; retaining previous published snapshot:',e.message);process.exitCode=2;}
