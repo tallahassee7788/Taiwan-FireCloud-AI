@@ -18,6 +18,8 @@ jobs:
     timeout-minutes: 8
     steps:
       - uses: actions/checkout@v5
+        with:
+          ref: main
       - run: pip install numpy opencv-python-headless
       - name: Test motion and timestamp gates
         if: github.event_name != 'schedule'
@@ -157,7 +159,12 @@ jobs:
             git add frontend/satellite/motion
             if ! git diff --cached --quiet; then
               git commit -m "Refresh experimental satellite motion"
-              git pull --rebase origin main
+              git fetch origin main
+              if ! git diff --quiet HEAD^ origin/main -- frontend/satellite/motion; then
+                echo 'Concurrent satellite state changed; refusing stale overwrite'
+                exit 1
+              fi
+              git rebase origin/main
               git push origin HEAD:main
             fi
           fi
