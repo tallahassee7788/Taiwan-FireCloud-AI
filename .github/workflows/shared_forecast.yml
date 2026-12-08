@@ -2,7 +2,7 @@ name: D1 V1.3 shared forecast cache
 on:
   workflow_dispatch:
   schedule:
-    - cron: '43 */2 * * *'
+    - cron: '47 */2 * * *'
   push:
     branches: [main]
     paths:

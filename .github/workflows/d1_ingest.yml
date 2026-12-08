@@ -2,7 +2,7 @@ name: D1 V1.2 CWA station ingestion
 on:
   workflow_dispatch:
   schedule:
-    - cron: '17 */2 * * *'
+    - cron: '19 */2 * * *'
   push:
     branches: [main]
     paths:
