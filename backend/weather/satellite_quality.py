@@ -31,7 +31,7 @@ def report(rows):
         baseline=mean(v[-30:-10]) if n>=30 else None
         degraded=recent<0 or baseline-recent>.15 if ready else None
         groups.append(dict(daily_win_rate=daily_rate,confidence_method="day_block_hoeffding",lead_minutes=lead,tolerance_minutes=5,count=n,days=days,mean_skill=mean(v),win_rate=rate,confidence_lower=lower,calibration_ready=ready,degraded=degraded,recent_skill=recent,baseline_skill=baseline,trend=v))
-    return dict(version="V4.9.3.9",experimental=True,forecast_weight=0,minimum_samples=30,minimum_days=7,groups=groups)
+    return dict(version="V4.9.3.11",experimental=True,forecast_weight=0,minimum_samples=30,minimum_days=7,groups=groups)
 def publish():
     p=Path("frontend/satellite/motion")
     rows=json.loads((p/"validation.json").read_text()).get("samples",[]) if (p/"validation.json").exists() else []
@@ -41,6 +41,9 @@ def publish():
         rows=[r for g in state["groups"].values() for r in g]
     r=report(rows)
     r["prospective_only"]=archive.exists()
+    r["resources"]=dict(daily_payload_limit=1500000,scheduled_runs_per_day=20,scheduled_runs_per_30_days=600,account_usage=None,budget=state.get("budget") if archive.exists() else None)
+    acquisition=p/"acquisition.json"
+    r["acquisition"]=json.loads(acquisition.read_text()) if acquisition.exists() else None
     (p/"quality.json").write_text(json.dumps(r,allow_nan=False))
     print("SATELLITE_QUALITY",json.dumps([{k:v for k,v in g.items() if k!="trend"} for g in r["groups"]]))
 if __name__=="__main__":publish()
