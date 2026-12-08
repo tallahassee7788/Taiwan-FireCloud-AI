@@ -5,6 +5,7 @@ on:
     branches: [main]
     paths:
       - '.github/workflows/reports_forecast_verify.yml'
+      - 'backend/reports/worker.mjs'
 permissions:
   contents: read
 jobs:
@@ -28,10 +29,13 @@ jobs:
           assert.equal(quality(r).eligible,false);
           assert.equal(selectForecast({...r,latitude:25},s,m),null);
           const late={...m,fetched:Date.parse('2020-01-01T00:05:00Z')};assert.equal(selectForecast(r,{...s,fetched:late.fetched},late),null);
+          s.data[0].hourly.time=['2020-99-01T08:00'];assert.equal(selectForecast(r,s,m),null);
+          s.data[0].hourly.time=['2020-01-01T08:00'];
           s.data[0].hourly.visibility=[null];assert.equal(selectForecast(r,s,m),null);
           console.log('Forecast temporal, spatial, feature and review gates passed');
           JS
       - name: Read-only D1 archive audit
+        if: always()
         env:
           TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
           ACCOUNT: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
