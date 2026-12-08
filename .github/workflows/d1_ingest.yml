@@ -1,6 +1,12 @@
-name: CWA D1 ingestion test
+name: D1 V1.2 CWA station ingestion
 on:
   workflow_dispatch:
+  schedule:
+    - cron: '17 */2 * * *'
+  push:
+    branches: [main]
+    paths:
+      - '.github/workflows/d1_ingest.yml'
 permissions:
   contents: read
 concurrency:
@@ -11,8 +17,8 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 10
     steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-python@v5
+      - uses: actions/checkout@v5
+      - uses: actions/setup-python@v6
         with:
           python-version: '3.11'
       - run: pip install requests
@@ -20,9 +26,8 @@ jobs:
       - name: Fetch weather
         env:
           CWA_API_KEY: ${{ secrets.CWA_API_KEY }}
-          CWA_DATASET_IDS: O-A0001-001,F-C0032-001
+          CWA_DATASET_IDS: O-A0001-001
         run: python -m backend.cwa.fetch
-      - run: python -m backend.weather.cwa_pipeline
       - name: Test D1 and import
         env:
           CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
