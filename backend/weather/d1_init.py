@@ -10,8 +10,17 @@ def main():
     token = os.getenv("CLOUDFLARE_API_TOKEN", "")
     account = os.getenv("CLOUDFLARE_ACCOUNT_ID", "")
     database = os.getenv("CLOUDFLARE_D1_DATABASE_ID", "")
-    if not token or not re.fullmatch(r"[0-9a-fA-F]{32}", account) or not re.fullmatch(r"[0-9a-fA-F]{8}(?:-[0-9a-fA-F]{4}){3}-[0-9a-fA-F]{12}", database):
-        raise SystemExit("Missing or invalid D1 configuration")
+    missing = [name for name, value in (
+        ("CLOUDFLARE_API_TOKEN", token),
+        ("CLOUDFLARE_ACCOUNT_ID", account),
+        ("CLOUDFLARE_D1_DATABASE_ID", database),
+    ) if not value.strip()]
+    if missing:
+        raise SystemExit("Missing GitHub Actions secrets: " + ", ".join(missing))
+    if not re.fullmatch(r"[0-9a-fA-F]{32}", account):
+        raise SystemExit("Invalid CLOUDFLARE_ACCOUNT_ID format")
+    if not re.fullmatch(r"[0-9a-fA-F]{8}(?:-[0-9a-fA-F]{4}){3}-[0-9a-fA-F]{12}", database):
+        raise SystemExit("Invalid CLOUDFLARE_D1_DATABASE_ID format")
     url = f"https://api.cloudflare.com/client/v4/accounts/{account}/d1/database/{database}/query"
     session = requests.Session()
     session.headers["Authorization"] = "Bearer " + token
