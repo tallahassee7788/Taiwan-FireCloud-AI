@@ -1,1 +1,1 @@
-{"verified": false, "vectors": [], "reason": "ValueError"}
+{"observation_at": "2026-12-09T07:30:00+08:00", "verified": false, "vectors": [], "reason": "waiting for eligible distinct frame pair", "interval_seconds": 58800.0, "previous_observation_at": "2026-12-08T15:10:00+08:00"}
