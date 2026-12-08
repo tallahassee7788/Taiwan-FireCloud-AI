@@ -300,11 +300,18 @@ function lightLowAt(lat,lon,ms){
 }
 const lightPanel=document.createElement('details');lightPanel.innerHTML='<summary>V4.9.3.14.1 太陽光路與地形（實驗）</summary><button type="button">更新獨立分析圖層</button><div role="status">不影響正式預測；展開後更新。</div>';solarPanel.after(lightPanel);
 const lightLayer=L.layerGroup();let lightDem=null,lightBusy=false;
+let demLoading=null;
+async function ensureLightDem(){
+ if(lightDem)return lightDem;
+ if(!demLoading)demLoading=(async()=>{  if(!lightDem){try{const r=await fetch('./terrain/dem.json',{signal:AbortSignal.timeout(5000)});if(r.ok){const j=await r.json();if(j.encoding==='gzip-int16le-base64'&&Number.isInteger(j.width)&&Number.isInteger(j.height)&&j.width*j.height<=1000000&&j.payload.length<3000000){const bytes=Uint8Array.from(atob(j.payload),x=>x.charCodeAt(0));const raw=await new Response(new Blob([bytes]).stream().pipeThrough(new DecompressionStream('gzip'))).arrayBuffer();if(raw.byteLength!==j.width*j.height*2)throw Error('DEM size');const hash=Array.from(new Uint8Array(await crypto.subtle.digest('SHA-256',raw)),x=>x.toString(16).padStart(2,'0')).join('');if(hash!==j.sha256)throw Error('DEM hash');const view=new DataView(raw);j.elevation=Array.from({length:j.width*j.height},(_,i)=>view.getInt16(i*2,true));}if(j.source&&Number.isFinite(j.west)&&Number.isFinite(j.north)&&j.step>0&&j.step<=.02&&Number.isInteger(j.width)&&Number.isInteger(j.height)&&j.width>0&&j.height>0&&j.width*j.height<=1000000&&Array.isArray(j.elevation)&&j.elevation.length===j.width*j.height)lightDem=j;}}catch{}}
+ return lightDem;})().finally(()=>{demLoading=null;});
+ return demLoading;
+}
 async function refreshLight(){
  if(lightBusy||!lightPanel.open)return;lightBusy=true;
  const out=lightPanel.querySelector('[role=status]');
  try{
-  if(!lightDem){try{const r=await fetch('./terrain/dem.json',{signal:AbortSignal.timeout(5000)});if(r.ok){const j=await r.json();if(j.encoding==='gzip-int16le-base64'&&Number.isInteger(j.width)&&Number.isInteger(j.height)&&j.width*j.height<=1000000&&j.payload.length<3000000){const bytes=Uint8Array.from(atob(j.payload),x=>x.charCodeAt(0));const raw=await new Response(new Blob([bytes]).stream().pipeThrough(new DecompressionStream('gzip'))).arrayBuffer();if(raw.byteLength!==j.width*j.height*2)throw Error('DEM size');const hash=Array.from(new Uint8Array(await crypto.subtle.digest('SHA-256',raw)),x=>x.toString(16).padStart(2,'0')).join('');if(hash!==j.sha256)throw Error('DEM hash');const view=new DataView(raw);j.elevation=Array.from({length:j.width*j.height},(_,i)=>view.getInt16(i*2,true));}if(j.source&&Number.isFinite(j.west)&&Number.isFinite(j.north)&&j.step>0&&j.step<=.02&&Number.isInteger(j.width)&&Number.isInteger(j.height)&&j.width>0&&j.height>0&&j.width*j.height<=1000000&&Array.isArray(j.elevation)&&j.elevation.length===j.width*j.height)lightDem=j;}}catch{}}
+  await ensureLightDem();
   lightLayer.clearLayers();if(!map.hasLayer(lightLayer))lightLayer.addTo(map);
   const ms=Date.parse(date.value+'+08:00');if(!Number.isFinite(ms))throw Error('請選擇有效時間');
   out.textContent='選定時間的太陽位置｜約3公里顯示網格，非氣象原生解析度｜DEM '+(lightDem?lightDem.source:'未提供，地形未知')+'｜地面遮蔽圖：紅=地形遮蔽、深藍=地球陰影、黃=取樣未遮蔽、灰=未知｜雲層高度為假設，不是實測';
@@ -358,7 +365,7 @@ function shadowTerrain(v,ground,rows,weights,states){
  if(!v)return null;const out=v.slice();
  const valid=weights.map(w=>({w:w.weight,z:rows.find(r=>r.name===w.name)?.elevation}));
  if(ground!==null&&valid.every(x=>Number.isFinite(x.z)))out[4]=Math.max(-80,Math.min(60,out[4]-.0065*(ground-valid.reduce((a,b)=>a+b.w*b.z,0))));
- return {v:out,litCloud:states.every(s=>s==='blocked'||s==='earth_shadow'||s==='sampled_clear')?(out[1]*(states[0]==='sampled_clear'?1:0)+out[2]*(states[1]==='sampled_clear'?1:0)):null};
+ return {v:out,litCloud:states.length===2&&states.every(s=>s==='blocked'||s==='earth_shadow'||s==='sampled_clear')?(out[1]*(states[0]==='sampled_clear'?1:0)+out[2]*(states[1]==='sampled_clear'?1:0)):null};
 }
 function shadowTexture(sectors,quality,lead){
  const g=quality?.groups?.find(x=>x.lead_minutes===lead);
@@ -371,7 +378,7 @@ async function refreshMulti(){
  if(!multiPanel.open)return;if(multiBusy){multiPending=true;return;}multiBusy=true;const out=multiPanel.querySelector('[role=status]');
  const get=async n=>{try{const r=await fetch(n,{signal:AbortSignal.timeout(8000)});return r.ok?await r.json():null;}catch{return null;}};
  try{
- const [j,q,b]=await Promise.all([get('./weather/comparison.json'),get('./satellite/motion/quality.json'),get('./weather/quota-status.json')]);
+ const [j,q,b]=await Promise.all([get('./weather/comparison.json'),get('./satellite/motion/quality.json'),get('./weather/quota-status.json'),ensureLightDem()]);
  const now=Date.now(),ms=Date.parse(date.value+'+08:00'),loc=selected||{lat:24.15,lng:120.67},rows=[];
  const keys=['cloud_cover_low','cloud_cover_mid','cloud_cover_high','relative_humidity_2m','temperature_2m','precipitation'];
  if(j&&Array.isArray(j.points))for(const name of ['gfs_seamless','ecmwf_ifs025']){
@@ -390,21 +397,23 @@ async function refreshMulti(){
  const ground=lightDemAt(lightDem,loc.lat,loc.lng);
  for(const r of rows)if(ground!==null&&Number.isFinite(r.elevation))add(r.name+' 假設溫度海拔修正 '+(-.0065*(ground-r.elevation)).toFixed(2)+'°C（不介入雲量）');
  const rh=shadowHumidity(rows,fusionStations,loc,ms,now);
- const sun=solarPositionNow(loc.lat,loc.lng,new Date(ms)),states=[3000,8000].map(h=>lightTerrain(lightDem,loc.lat,loc.lng,sun,h).state);
+ const sun=solarPositionNow(loc.lat,loc.lng,new Date(ms)),states=[3000,8000].map(h=>ground===null?'unknown':lightTerrain(lightDem,loc.lat,loc.lng,sun,h).state);
  const corrected=shadowTerrain(result.v,ground,rows,result.weights,states);
  if(corrected){corrected.v[3]=Math.max(0,Math.min(100,corrected.v[3]+rh.weight*rh.bias));add('實驗修正後低/中/高雲、濕度、氣溫、降水：'+corrected.v.map(x=>x.toFixed(1)).join(' / '));add('假設中高雲幾何受光量合計（非機率）：'+(corrected.litCloud??'未知'));}
- add('CWA 時間對齊測站 '+rh.count+'｜濕度偏差修正 '+(rh.weight*rh.bias).toFixed(2)+'百分點');
+ add('CWA '+(ms<now||ms-now>=10800000?'超出即時修正時效｜':!fusionStations.length?'無測站資料｜':'')+'時間對齊測站 '+rh.count+'｜濕度偏差修正 '+(rh.weight*rh.bias).toFixed(2)+'百分點');
  try{
  const [m,j,png]=await Promise.all([get('./satellite/motion/current.json'),get('./satellite/motion/vectors.json'),fetch('./satellite/motion/current.png',{signal:AbortSignal.timeout(8000)}).then(r=>{if(!r.ok)throw Error();return r.blob();})]);
  const obs=Date.parse(m?.observation_at),lead=(ms-obs)/60000;
- if(now-obs<0||now-obs>3600000||ms<now||![15,30,60].some(x=>Math.abs(x-lead)<=5)||m.observation_at!==j?.observation_at||j.algorithm!=='structure_tensor_v1'||!['metadata_bracketed','embedded_confirmed'].includes(m.time_quality))throw Error();
+ if(!Number.isFinite(obs)||now-obs<0||now-obs>3600000)throw Error('衛星觀測缺失或過期');
+ if(ms<now||![15,30,60].some(x=>Math.abs(x-lead)<=5))throw Error('選定時間不在衛星15/30/60分鐘預測範圍');
+ if(m.observation_at!==j?.observation_at||j.algorithm!=='structure_tensor_v1'||!['metadata_bracketed','embedded_confirmed'].includes(m.time_quality))throw Error();
  const bm=await createImageBitmap(png),cv=document.createElement('canvas');cv.width=650;cv.height=450;if(bm.width!==650||bm.height!==450){bm.close();throw Error();}
  const cx=cv.getContext('2d');cx.drawImage(bm,0,0);bm.close();const rgba=cx.getImageData(0,0,650,450).data,gray=Uint8Array.from({length:292500},(_,i)=>rgba[i*4]);
  const hash=Array.from(new Uint8Array(await crypto.subtle.digest('SHA-256',gray)),x=>x.toString(16).padStart(2,'0')).join('');if(hash!==m.frame_sha256)throw Error();
  const nominal=[15,30,60].find(x=>Math.abs(x-lead)<=5),tex=shadowTexture(irSector(gray,j.vectors.filter(irVector),loc.lat,loc.lng,sun.az,lead),q,nominal);
  add('衛星實驗特徵：灰階 '+(tex.mean?.toFixed(1)??'不足')+'｜方向覆蓋 '+Math.round(tex.coverage*100)+'%｜數值權重0%，非雲量');
- }catch{add('衛星短期特徵不可用，降級為數值模式');}
- add('DEM '+(ground===null?'請先開啟地形面板':'高程 '+ground+'m')+'｜衛星正式權重 0%；驗證樣本 '+(q?.groups||[]).map(g=>g.lead_minutes+'分:'+g.count).join(' / '));
+ }catch(e){add('衛星短期特徵不可用，降級為數值模式：'+(e.message||'完整性檢查未通過'));}
+ add('DEM '+(ground===null?'地形資料不可用或超出範圍':'高程 '+ground+'m')+'｜衛星正式權重 0%；驗證樣本 '+(q?.groups||[]).map(g=>g.lead_minutes+'分:'+g.count).join(' / '));
  add('API 估計用量 '+(b?.estimated_openmeteo_units??'未知')+' / '+(b?.estimated_daily_budget??8000)+'；帳號實際用量未知');
  }catch(e){out.textContent='比較資料不可用：'+e.message;}finally{multiBusy=false;if(multiPending){multiPending=false;refreshMulti();}}
 }
