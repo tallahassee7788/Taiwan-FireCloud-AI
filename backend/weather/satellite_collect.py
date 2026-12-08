@@ -39,12 +39,18 @@ def run():
         ok,buf=cv2.imencode(".png",frame)
         if not ok: raise ValueError("encode")
         (P/"current.png").write_bytes(buf.tobytes());current.write_text(json.dumps(m))
-    else: m=old
-    result=dict(observation_at=m["observation_at"],verified=False,vectors=[],reason="waiting for independently timestamped pair")
+    else:
+        if dt.datetime.fromisoformat(old["observation_at"])==t:
+            saved=cv2.imread(str(P/"current.png"),0)
+            if saved is None or hashlib.sha256(saved.tobytes()).hexdigest()!=m["frame_sha256"]: raise ValueError("legacy frame integrity")
+            current.write_text(json.dumps(m))
+        else: m=old
+    result=dict(observation_at=m["observation_at"],verified=False,vectors=[],reason="waiting for eligible distinct frame pair")
     if previous.exists():
         p=json.loads(previous.read_text())
         seconds=(dt.datetime.fromisoformat(m["observation_at"])-dt.datetime.fromisoformat(p["observation_at"])).total_seconds()
-        if p.get("time_quality") in ("embedded_confirmed","metadata_bracketed") and m.get("time_quality") in ("embedded_confirmed","metadata_bracketed") and p["sha256"]!=m["sha256"] and p.get("frame_sha256")!=m.get("frame_sha256") and 300<=seconds<=3600:
+        result.update(interval_seconds=seconds,previous_observation_at=p["observation_at"])
+        if p.get("time_quality") in ("embedded_confirmed","metadata_bracketed") and m.get("time_quality") in ("embedded_confirmed","metadata_bracketed") and p["sha256"]!=m["sha256"] and p.get("frame_sha256")!=m.get("frame_sha256") and 300<=seconds<=4500:
             a=cv2.imread(str(P/"previous.png"),0);b=cv2.imread(str(P/"current.png"),0)
             if a is None or b is None or hashlib.sha256(a.tobytes()).hexdigest()!=p.get("frame_sha256") or hashlib.sha256(b.tobytes()).hexdigest()!=m.get("frame_sha256"): raise ValueError("frame integrity")
             result.update(verified=bool(p["verified"] and m["verified"]),experimental=True,time_quality="metadata_bracketed" if not (p["verified"] and m["verified"]) else "embedded_confirmed",vectors=motion(a,b,seconds),interval_seconds=seconds,reason="experimental IR texture motion; not forecast eligible")
