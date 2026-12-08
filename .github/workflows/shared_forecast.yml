@@ -1,0 +1,44 @@
+name: D1 V1.3 shared forecast cache
+on:
+  workflow_dispatch:
+  schedule:
+    - cron: '43 */2 * * *'
+  push:
+    branches: [main]
+    paths:
+      - '.github/workflows/shared_forecast.yml'
+      - 'backend/weather/shared_cache.mjs'
+permissions:
+  contents: write
+concurrency:
+  group: firecloud-shared-forecast
+  cancel-in-progress: false
+jobs:
+  refresh:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v5
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - name: Refresh shared cache
+        id: refresh
+        continue-on-error: true
+        env:
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+          CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
+          CLOUDFLARE_D1_DATABASE_ID: ${{ secrets.CLOUDFLARE_D1_DATABASE_ID }}
+        run: node backend/weather/shared_cache.mjs
+      - name: Publish available snapshots
+        run: |
+          git config user.name 'github-actions[bot]'
+          git config user.email '41898282+github-actions[bot]@users.noreply.github.com'
+          if [ -d frontend/weather ]; then git add frontend/weather; fi
+          if git diff --cached --quiet; then exit 0; fi
+          git commit -m 'Refresh shared weather snapshots'
+          git pull --rebase origin main
+          git push origin HEAD:main
+      - name: Report refresh failure
+        if: steps.refresh.outcome == 'failure'
+        run: exit 1
