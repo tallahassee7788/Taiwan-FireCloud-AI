@@ -12,6 +12,8 @@ async function query(sql,params=[]){
  if(!r.ok)throw Error('D1 HTTP '+r.status);
  const j=await r.json();if(!j.success||!j.result?.every(x=>x.success))throw Error('D1 query failed');return j.result[0].results;
 }
+await query('CREATE TABLE IF NOT EXISTS forecast_archive_manifest (fetched INTEGER PRIMARY KEY, chunks INTEGER NOT NULL, bytes INTEGER NOT NULL, point_count INTEGER NOT NULL, sha256 TEXT NOT NULL)');
+await query('CREATE TABLE IF NOT EXISTS forecast_archive_chunks (fetched INTEGER NOT NULL, part INTEGER NOT NULL, payload TEXT NOT NULL, PRIMARY KEY(fetched,part))');
 const now=Date.now(),iso=new Date(now).toISOString();
 const rows=await query("SELECT location_id,latitude,longitude,observed_at,payload_json FROM weather_snapshots WHERE provider='CWA' AND dataset_id='O-A0001-001' AND fetched_at>=? ORDER BY fetched_at DESC LIMIT 2400",[new Date(now-6*3600000).toISOString().replace('.000Z','+00:00').replace(/\.\d{3}Z$/,'+00:00')]);
 const stations=new Map();for(const r of rows){if(!stations.has(r.location_id)&&Number.isFinite(r.latitude)&&Number.isFinite(r.longitude)&&now-Date.parse(r.observed_at)<=6*3600000&&Date.parse(r.observed_at)<=now+600000){const p=JSON.parse(r.payload_json);stations.set(r.location_id,{id:r.location_id,lat:r.latitude,lon:r.longitude,observed_at:r.observed_at,name:p.name,temperature_c:p.temperature_c,humidity_pct:p.humidity_pct,wind_speed_mps:p.wind_speed_mps});}}
@@ -63,8 +65,6 @@ try{
  fs.writeFileSync(dir+'/forecast.json',payload);
  // Archive only genuine forecasts, never CWA observations or synthetic probes.
  try {
-  await query('CREATE TABLE IF NOT EXISTS forecast_archive_manifest (fetched INTEGER PRIMARY KEY, chunks INTEGER NOT NULL, bytes INTEGER NOT NULL, point_count INTEGER NOT NULL, sha256 TEXT NOT NULL)');
-  await query('CREATE TABLE IF NOT EXISTS forecast_archive_chunks (fetched INTEGER NOT NULL, part INTEGER NOT NULL, payload TEXT NOT NULL, PRIMARY KEY(fetched,part))');
   const {createHash}=await import('node:crypto');
   const bytes=Buffer.byteLength(payload),hash=createHash('sha256').update(payload).digest('hex');
   const info=await fetch('https://api.cloudflare.com/client/v4/accounts/'+account+'/d1/database/'+db,{headers:{Authorization:'Bearer '+token},signal:AbortSignal.timeout(30000)});
