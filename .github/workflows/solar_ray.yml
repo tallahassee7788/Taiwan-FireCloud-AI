@@ -28,7 +28,7 @@ jobs:
           assert.equal(ctx.lightDemAt(dem,24,120),null);
           assert.equal(ctx.lightDemAt(dem,24,120.01),100);
           assert.equal(ctx.lightTerrain(null,24,120,{az:90,alt:0},3000).state,'unknown');
-          assert.equal(ctx.lightTerrain(dem,24,120,{az:90,alt:-10},3000).state,'blocked');
+          assert.equal(ctx.lightTerrain(dem,24,120,{az:90,alt:-10},3000).state,'earth_shadow');
           assert.equal(ctx.lightTerrain(dem,24,120,{az:90,alt:0},3000).state,'unknown');
           console.log('SOLAR_RAY_REGRESSION passed');
           JS
