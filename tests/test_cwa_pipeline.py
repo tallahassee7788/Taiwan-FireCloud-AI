@@ -1,9 +1,16 @@
 import unittest
+from backend.cwa.client import normalize_file_payload
 from datetime import datetime, timezone
 from backend.weather.d1_ingest import fresh_humidity
 from backend.weather.cwa_pipeline import number, timestamp, normalize, sql_value
 
 class PipelineTests(unittest.TestCase):
+    def test_file_envelope(self):
+        stations = [{"StationId": "A"}]
+        payload = {"cwaopendata": {"dataid": "O-A0001-001", "dataset": {"Station": stations}}}
+        self.assertEqual(normalize_file_payload(payload, "O-A0001-001")["records"]["Station"], stations)
+        with self.assertRaises(ValueError):
+            normalize_file_payload(payload, "O-A0003-001")
     def test_freshness_boundary(self):
         now = datetime(2026, 12, 8, 12, tzinfo=timezone.utc)
         def row(t, humidity):

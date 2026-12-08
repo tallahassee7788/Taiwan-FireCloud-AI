@@ -71,23 +71,37 @@ def main():
                 continue
             rows[(dataset,loc,valid)] = ("CWA",dataset,valid,fetched,loc,lat,lon,json.dumps(data,ensure_ascii=False,allow_nan=False))
     if not fresh_humidity(rows.values(), now):
-        # One bounded fallback request; retain original timestamps and dataset provenance.
-        try:
-            payload = CWAClient(timeout=40).fetch(STATION_DATASETS[1])
-            captured = datetime.now(timezone.utc)
-            if payload.get("result", {}).get("resource_id") != STATION_DATASETS[1]:
-                raise ValueError("Unexpected fallback dataset")
-            backup = {}
-            for dataset, loc, valid, fetched, lat, lon, data in normalize(payload, captured.isoformat(timespec="seconds")):
-                t = datetime.fromisoformat(valid)
-                if loc and captured-timedelta(hours=24) <= t <= captured+timedelta(minutes=10):
-                    backup[(dataset,loc,valid)] = ("CWA",dataset,valid,fetched,loc,lat,lon,json.dumps(data,ensure_ascii=False,allow_nan=False))
-            print("CWA_FALLBACK", STATION_DATASETS[1], "rows:", len(backup), "fresh humidity:", fresh_humidity(backup.values(), captured))
-            if fresh_humidity(backup.values(), captured):
-                rows.update(backup)
-            now = captured
-        except (requests.RequestException, ValueError, RuntimeError, KeyError, TypeError) as exc:
-            print("CWA_FALLBACK unavailable:", type(exc).__name__)
+        # Bounded cross-check of official REST and file delivery paths.
+        candidates = []
+        for dataset_id, file_api in ((STATION_DATASETS[1], False), (STATION_DATASETS[0], True), (STATION_DATASETS[1], True)):
+            source = "file" if file_api else "rest"
+            try:
+                payload = CWAClient(timeout=25).fetch(dataset_id, file_api=file_api)
+                captured = datetime.now(timezone.utc)
+                if payload.get("result", {}).get("resource_id") != dataset_id:
+                    raise ValueError("Unexpected fallback dataset")
+                backup = {}
+                for dataset, loc, valid, fetched, lat, lon, data in normalize(payload, captured.isoformat(timespec="seconds")):
+                    t = datetime.fromisoformat(valid)
+                    if loc and captured-timedelta(hours=24) <= t <= captured+timedelta(minutes=10):
+                        data["delivery_source"] = source
+                        backup[(dataset,loc,valid)] = ("CWA",dataset,valid,fetched,loc,lat,lon,json.dumps(data,ensure_ascii=False,allow_nan=False))
+                ages = [(captured-datetime.fromisoformat(row[2])).total_seconds()/60 for row in backup.values()]
+                valid_rows = {k: row for k, row in backup.items() if fresh_humidity([row], captured)}
+                print("CWA_SOURCE", source, dataset_id, "total:", len(backup),
+                      "humidity:", sum(json.loads(row[7]).get("humidity_pct") is not None for row in backup.values()),
+                      "fresh:", sum(-10 <= age <= 180 for age in ages), "fresh humidity:", len(valid_rows),
+                      "observation times:", sorted({row[2] for row in backup.values()}),
+                      "age min/max:", (round(min(ages),1), round(max(ages),1)) if ages else None)
+                if valid_rows:
+                    candidates.append((source, dataset_id, valid_rows))
+            except (requests.RequestException, ValueError, RuntimeError, KeyError, TypeError, AttributeError) as exc:
+                print("CWA_SOURCE unavailable:", source, dataset_id, type(exc).__name__)
+        now = datetime.now(timezone.utc)
+        if candidates:
+            source, dataset_id, selected = max(candidates, key=lambda c: sum(fresh_humidity([row], now) for row in c[2].values()))
+            rows = {k: row for k, row in selected.items() if fresh_humidity([row], now)}
+            print("CWA_SELECTED", source, dataset_id, len(rows))
     if not 1 <= len(rows) <= 1200:
         raise SystemExit("Station count outside safety limit (1–1200)")
     query("CREATE INDEX IF NOT EXISTS idx_cwa_observation ON weather_snapshots(provider,dataset_id,location_id,observed_at)")
@@ -114,6 +128,7 @@ def main():
     print("D1 station import and readback verified")
     # Publish fresh, verified observations independently of numerical forecast cooldown.
     # Diagnose upstream freshness separately from missing humidity.
+    now = datetime.now(timezone.utc)
     ages = [(now-datetime.fromisoformat(row[2])).total_seconds()/60 for row in values]
     fresh = [row for row, age in zip(values, ages) if -10 <= age <= 180]
     print("CWA_DIAGNOSTICS total:", len(values), "fresh:", len(fresh),
@@ -129,7 +144,7 @@ def main():
         if p.get("humidity_pct") is None:
             continue
         if loc not in latest or observed > latest[loc]["observed_at"]:
-            latest[loc] = dict(id=loc, dataset_id=dataset, lat=lat, lon=lon, observed_at=observed, name=p.get("name"), humidity_pct=p["humidity_pct"], temperature_c=p.get("temperature_c"), wind_speed_mps=p.get("wind_speed_mps"))
+            latest[loc] = dict(id=loc, dataset_id=dataset, delivery_source=p.get("delivery_source", "rest"), lat=lat, lon=lon, observed_at=observed, name=p.get("name"), humidity_pct=p["humidity_pct"], temperature_c=p.get("temperature_c"), wind_speed_mps=p.get("wind_speed_mps"))
     if not latest:
         raise SystemExit("No fresh valid humidity stations; existing publication preserved")
     out = Path("frontend/weather/cwa.json")

@@ -13,20 +13,37 @@ class CWAClient:
             raise RuntimeError("Missing CWA_API_KEY environment variable.")
         self.timeout = timeout
 
-    def fetch(self, dataset_id: str) -> dict[str, Any]:
-        url = f"{BASE_URL}/{dataset_id}"
+    def fetch(self, dataset_id: str, file_api: bool = False) -> dict[str, Any]:
+        endpoint = "https://opendata.cwa.gov.tw/fileapi/v1/opendataapi" if file_api else BASE_URL
+        url = f"{endpoint}/{dataset_id}"
         response = requests.get(
             url,
             params={"Authorization": self.api_key, "format": "JSON"},
             headers={"Cache-Control": "no-cache, no-store, max-age=0", "Pragma": "no-cache"},
             timeout=self.timeout,
         )
-        print("CWA_HTTP", dataset_id, response.status_code, {k: response.headers.get(k) for k in ("Date", "Age", "Cache-Control", "Expires", "Last-Modified", "Via", "X-Cache", "CF-Cache-Status")})
+        print("CWA_HTTP", "file" if file_api else "rest", dataset_id, response.status_code, {k: response.headers.get(k) for k in ("Date", "Age", "Cache-Control", "Expires", "Last-Modified", "Via", "X-Cache", "CF-Cache-Status", "ETag")})
         if not response.ok:
             raise RuntimeError(f"CWA HTTP {response.status_code} for {dataset_id}")
         payload = response.json()
         if not isinstance(payload, dict):
             raise ValueError(f"Unexpected CWA response for {dataset_id}")
+        if file_api:
+            return normalize_file_payload(payload, dataset_id)
         if payload.get("success") is False:
             raise RuntimeError(f"CWA API reported failure for {dataset_id}")
         return payload
+
+def normalize_file_payload(payload, dataset_id):
+    # Accept only a matching official file envelope or a matching REST envelope.
+    if payload.get("result", {}).get("resource_id") == dataset_id:
+        return payload
+    root = payload.get("cwaopendata", payload)
+    if root.get("dataid") != dataset_id:
+        raise ValueError("File dataset identity mismatch")
+    dataset = root.get("dataset", {})
+    stations = dataset.get("Station")
+    if not isinstance(stations, list) or not stations:
+        raise ValueError("Missing file station array")
+    print("CWA_FILE_METADATA", dataset_id, "sent:", root.get("sent"))
+    return {"success": True, "result": {"resource_id": dataset_id}, "records": {"Station": stations}}
