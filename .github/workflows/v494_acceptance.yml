@@ -1,0 +1,28 @@
+name: V4.9.4 independent acceptance
+on:
+  workflow_dispatch:
+  push:
+    branches: [main]
+    paths:
+      - 'tests/v494_acceptance.mjs'
+      - '.github/workflows/v494_acceptance.yml'
+permissions:
+  contents: read
+  actions: read
+jobs:
+  acceptance:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v5
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - run: node tests/v494_acceptance.mjs
+      - name: Actual schedule evidence
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          for workflow in d1_ingest.yml shared_forecast.yml satellite_motion.yml cwa_fetch.yml satellite_snapshot.yml; do
+            echo "SCHEDULE_EVIDENCE $workflow"
+            gh api "repos/$GITHUB_REPOSITORY/actions/workflows/$workflow/runs?event=schedule&per_page=5" --jq '.workflow_runs | map({id,run_number,status,conclusion,created_at})'
+          done
