@@ -79,6 +79,26 @@ def main():
         verified += n
     print(f"Station observations: {len(values)}; inserted: {inserted}; verified: {verified}; daily prior rows: {used}")
     print("D1 station import and readback verified")
+    # Publish fresh, verified observations independently of numerical forecast cooldown.
+    latest = {}
+    for row in values:
+        _, _, observed, _, loc, lat, lon, payload = row
+        if not now-timedelta(hours=3) <= datetime.fromisoformat(observed) <= now+timedelta(minutes=10):
+            continue
+        p = json.loads(payload)
+        if p.get("humidity_pct") is None:
+            continue
+        if loc not in latest or observed > latest[loc]["observed_at"]:
+            latest[loc] = dict(id=loc, lat=lat, lon=lon, observed_at=observed, name=p.get("name"), humidity_pct=p["humidity_pct"], temperature_c=p.get("temperature_c"), wind_speed_mps=p.get("wind_speed_mps"))
+    if not latest:
+        raise SystemExit("No fresh valid humidity stations; existing publication preserved")
+    out = Path("frontend/weather/cwa.json")
+    out.parent.mkdir(parents=True, exist_ok=True)
+    tmp = out.with_suffix(".tmp")
+    tmp.write_text(json.dumps(dict(generated_at=now.isoformat(), stations=list(latest.values())), ensure_ascii=False, allow_nan=False), encoding="utf-8")
+    tmp.replace(out)
+    print("CWA_PUBLICATION verified stations:", len(latest))
+
 
 if __name__ == "__main__":
     main()
