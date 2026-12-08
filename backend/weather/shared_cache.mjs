@@ -38,9 +38,26 @@ const state=await query('SELECT value FROM app_config WHERE key=?',['forecast-ca
 const last=Number(state[0]?.value)||0;
 function publishCooldown(at){fs.writeFileSync(dir+'/forecast-status.json',JSON.stringify({next_eligible_at:at?new Date(at+21600000).toISOString():null,updated_at:new Date().toISOString()}));}
 publishCooldown(last);
+const quotaDay=new Date(now).toISOString().slice(0,10);
+const quotaKey='openmeteo-estimated:'+quotaDay;
+const quotaLimit=8000;
+const estimatedCost=Math.ceil(points.length*Math.max(1,(fields.length+2)/10)*Math.max(1,5/14));
+const quotaRows=await query('SELECT value FROM app_config WHERE key=?',[quotaKey]);
+const used=Number(quotaRows[0]?.value||0);
+const info=await fetch('https://api.cloudflare.com/client/v4/accounts/'+account+'/d1/database/'+db,{headers:{Authorization:'Bearer '+token},signal:AbortSignal.timeout(30000)});
+if(!info.ok)throw Error('Storage check HTTP '+info.status);
+const dbBytes=(await info.json()).result?.file_size;
+const archive= (await query('SELECT COUNT(*) AS snapshots,COALESCE(SUM(bytes),0) AS bytes,MIN(fetched) AS earliest,MAX(fetched) AS latest FROM forecast_archive_manifest'))[0];
+function publishQuota(estimatedUsed,reason){fs.writeFileSync(dir+'/quota-status.json',JSON.stringify({updated_at:new Date().toISOString(),utc_day:quotaDay,estimated_openmeteo_units:estimatedUsed,estimated_daily_budget:quotaLimit,estimated_next_refresh_units:estimatedCost,database_bytes:Number.isFinite(dbBytes)?dbBytes:null,database_guard_bytes:350000000,archive,archive_guard_bytes:100000000,reason}));}
+publishQuota(used,'checked');
+if(!Number.isFinite(dbBytes)||dbBytes<0||dbBytes+24000000>350000000){publishQuota(used,'storage_guard');console.log('Forecast storage guard: skipped');process.exit(0);}
+if(!Number.isFinite(used)||used<0||used+estimatedCost>quotaLimit){publishQuota(used,'daily_budget_guard');console.log('Estimated API budget guard: skipped');process.exit(0);}
+
 if(now-last<6*3600000){console.log('Forecast cooldown active; next eligible:',new Date(last+6*3600000).toISOString());if(!fs.existsSync(dir+'/forecast.json'))console.log('No published forecast yet; CWA observation fallback only');process.exit(0);}
 await query("INSERT INTO app_config(key,value,updated_at) VALUES(?,?,?) ON CONFLICT(key) DO UPDATE SET value=excluded.value,updated_at=excluded.updated_at",['forecast-cache-attempt',String(now),iso]);
 publishCooldown(now);
+await query("INSERT INTO app_config(key,value,updated_at) VALUES(?,?,?) ON CONFLICT(key) DO UPDATE SET value=excluded.value,updated_at=excluded.updated_at",[quotaKey,String(used+estimatedCost),iso]);
+publishQuota(used+estimatedCost,'reserved');
 try{
  const out=[];
  for(let i=0;i<points.length;i+=20){
