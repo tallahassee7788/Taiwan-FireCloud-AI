@@ -516,51 +516,7 @@ date.addEventListener('change',refreshIR);period.addEventListener('change',refre
 
 
 
-const animControl=L.control({position:'bottomleft'});
-let animSeq=0,animTimer=null,animFrames=[],animMeta=null,animIndex=0,animOverlay=null,animExpiry=null;
-animControl.onAdd=()=>{
- const el=L.DomUtil.create('div');el.style.cssText='background:#142436;color:white;padding:6px;border-radius:6px;width:min(250px,65vw);font-size:12px';
- el.innerHTML='<details><summary style="cursor:pointer">動態衛星 V4.9.3.8</summary><div style="display:flex;gap:4px;flex-wrap:wrap"><button data-load>載入</button><button data-play disabled>播放</button><button data-live disabled>實況</button><button data-off>關閉</button></div><label>時間 <output data-time>實況</output><input data-axis aria-label="衛星時間軸" type="range" min="0" max="3" step="1" value="0" disabled style="width:100%"></label><label>速度 <select data-speed><option value="2400">0.5×</option><option value="1200" selected>1×</option><option value="600">2×</option></select></label><label>不透明度 <output data-percent>50%</output><input data-alpha type="range" min="0" max="100" value="50" style="width:100%"></label><div role="status">實驗性外推，非未來實況；權重0%</div></details>';
- L.DomEvent.disableClickPropagation(el);L.DomEvent.disableScrollPropagation(el);
- const q=s=>el.querySelector(s),msg=q('[role=status]'),axis=q('[data-axis]'),play=q('[data-play]'),live=q('[data-live]'),alpha=q('[data-alpha]');
- function pause(){clearInterval(animTimer);animTimer=null;play.textContent='播放';}
- function close(){animSeq++;pause();clearInterval(animExpiry);animExpiry=null;animFrames=[];animMeta=null;if(animOverlay){map.removeLayer(animOverlay);animOverlay=null;satGroup.addTo(map);}axis.disabled=play.disabled=live.disabled=true;msg.textContent='動態衛星已關閉';}
- function draw(i){
-  if(!animMeta||!animFrames.length)return;
-  if(Date.now()-Date.parse(animMeta.observation_at)>3600000){close();msg.textContent='衛星已過期';return;}
-  animIndex=i;axis.value=i;const f=animFrames[i];q('[data-time]').textContent=f.t?'+'+f.t+'分估測':'實況';
-  if(animOverlay)animOverlay.setUrl(f.url);else {map.removeLayer(satGroup);animOverlay=L.imageOverlay(f.url,[[20,114],[29,127]],{pane:'satellite',opacity:Number(alpha.value)/100,interactive:false}).addTo(map);}
-  msg.textContent=new Date(animMeta.observation_at).toLocaleString('zh-TW',{timeZone:'Asia/Taipei'})+'｜'+(f.t?'+'+f.t+'分估測':'實況')+'｜覆蓋 '+(f.coverage*100).toFixed(1)+'%｜權重0%';
- }
- function start(){pause();if(!animFrames.length)return;play.textContent='暫停';animTimer=setInterval(()=>draw((animIndex+1)%4),Number(q('[data-speed]').value));}
- play.onclick=()=>animTimer?pause():start();live.onclick=()=>{pause();draw(0);};axis.oninput=()=>{pause();draw(Number(axis.value));};q('[data-speed]').onchange=()=>{if(animTimer)start();};
- alpha.oninput=()=>{q('[data-percent]').textContent=alpha.value+'%';if(animOverlay)animOverlay.setOpacity(Number(alpha.value)/100);};
- q('[data-off]').onclick=close;el.querySelector('details').addEventListener('toggle',()=>{if(!el.querySelector('details').open)pause();});
- q('[data-load]').onclick=async()=>{
- close();const seq=animSeq;msg.textContent='讀取衛星…';
- try{
- const read=async n=>{const r=await fetch('./satellite/motion/'+n,{cache:'no-store',signal:AbortSignal.timeout(8000)});if(!r.ok)throw Error('衛星資料不可用');return r;};
- const [m,j,p]=await Promise.all([read('current.json').then(r=>r.json()),read('vectors.json').then(r=>r.json()),read('current.png').then(r=>r.blob())]);
- const age=Date.now()-Date.parse(m.observation_at);
- if(!Number.isFinite(age)||age<0||age>3600000||m.observation_at!==j.observation_at||j.algorithm!=='structure_tensor_v1'||!['metadata_bracketed','embedded_confirmed'].includes(m.time_quality)||!Array.isArray(j.vectors))throw Error('衛星過期或不同步');
- const b=await createImageBitmap(p),tmp=document.createElement('canvas');tmp.width=650;tmp.height=450;if(b.width!==650||b.height!==450){b.close();throw Error('網格不符');}const tc=tmp.getContext('2d');tc.drawImage(b,0,0);b.close();const rgba=tc.getImageData(0,0,650,450).data,gray=Uint8Array.from({length:292500},(_,i)=>rgba[i*4]);
- const hash=Array.from(new Uint8Array(await crypto.subtle.digest('SHA-256',gray)),x=>x.toString(16).padStart(2,'0')).join('');if(hash!==m.frame_sha256)throw Error('影像完整性不符');
- const vectors=j.vectors.filter(irVector).slice(0,1000);if(!vectors.length)throw Error('無合格向量');
 
-
- const frames=[];for(const t of [0,15,30,60]){
-  await new Promise(r=>setTimeout(r,0));if(seq!==animSeq)return;
-  const f=irAnimationFrame(gray,vectors,t,260,180),src=document.createElement('canvas');src.width=260;src.height=180;src.getContext('2d').putImageData(new ImageData(f.out,260,180),0,0);
-  const dst=document.createElement('canvas');dst.width=260;dst.height=180;const dc=dst.getContext('2d');const top=map.options.crs.project(L.latLng(29,114)).y,bottom=map.options.crs.project(L.latLng(20,114)).y;
-  for(let y=0;y<180;y++){const lat=map.options.crs.unproject(L.point(0,top-(top-bottom)*(y+.5)/180)).lat;const sy=Math.max(0,Math.min(179,Math.round((28.99-lat)/8.98*179)));dc.drawImage(src,0,sy,260,1,0,y,260,1);}
-  frames.push({t,coverage:f.coverage,url:dst.toDataURL()});
- }
- if(seq!==animSeq)return;
- animFrames=frames;animMeta=m;axis.disabled=play.disabled=live.disabled=false;draw(0);if(animMeta)animExpiry=setInterval(()=>{if(animMeta&&Date.now()-Date.parse(animMeta.observation_at)>3600000)draw(animIndex);},1000);
- }catch(e){if(seq===animSeq){close();msg.textContent=e.message;}}
- };
- return el;
-};animControl.addTo(map);
 
 // Satellite fusion gate: source publication time is not observation time.
 function satelliteGate(meta,now,event){
