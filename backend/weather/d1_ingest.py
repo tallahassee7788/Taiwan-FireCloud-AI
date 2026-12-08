@@ -1,40 +1,84 @@
-"""Manual bounded D1 import. Credentials are never printed."""
+"""Bounded CWA station ingestion with idempotent observation keys."""
 import os
 import re
+import json
+from datetime import datetime, timezone, timedelta
 from pathlib import Path
 import requests
+from backend.weather.cwa_pipeline import normalize
 
 def main():
-    token = os.environ["CLOUDFLARE_API_TOKEN"]
-    account = os.environ["CLOUDFLARE_ACCOUNT_ID"]
-    database = os.environ["CLOUDFLARE_D1_DATABASE_ID"]
-    if not token or not re.fullmatch(r"[0-9a-fA-F]{32}", account) or not re.fullmatch(r"[0-9a-fA-F-]{36}", database):
-        raise SystemExit("Missing or invalid Cloudflare configuration")
-    url = f"https://api.cloudflare.com/client/v4/accounts/{account}/d1/database/{database}/query"
+    token, account, database = (os.getenv(k, "") for k in ("CLOUDFLARE_API_TOKEN", "CLOUDFLARE_ACCOUNT_ID", "CLOUDFLARE_D1_DATABASE_ID"))
+    if not token or not re.fullmatch(r"[0-9a-fA-F]{32}", account) or not re.fullmatch(r"[0-9a-fA-F]{8}(?:-[0-9a-fA-F]{4}){3}-[0-9a-fA-F]{12}", database):
+        raise SystemExit("Missing or invalid D1 configuration")
+    base = f"https://api.cloudflare.com/client/v4/accounts/{account}/d1/database/{database}"
     session = requests.Session()
     session.headers["Authorization"] = "Bearer " + token
-    def query(sql):
+    def request(method, suffix="", **kwargs):
         try:
-            response = session.post(url, json={"sql":sql}, timeout=60)
-            if not response.ok:
-                raise SystemExit(f"D1 HTTP {response.status_code}")
-            result = response.json()
+            res = session.request(method, base+suffix, timeout=60, **kwargs)
+            if not res.ok:
+                raise SystemExit(f"D1 HTTP {res.status_code}")
+            body = res.json()
         except (requests.RequestException, ValueError):
             raise SystemExit("D1 transport or response error") from None
-        if not result.get("success") or not all(r.get("success") for r in result.get("result", [])):
-            raise SystemExit("D1 query failed")
-        return result["result"]
-    lines = Path("data/normalized/cwa.sql").read_text(encoding="utf-8").splitlines()
-    if not 1 <= len(lines) <= 2000 or not all(x.startswith("INSERT INTO weather_snapshots ") for x in lines):
-        raise SystemExit("Unexpected import size or format")
-    before = query("SELECT COUNT(*) AS n FROM weather_snapshots")[0]["results"][0]["n"]
-    for i in range(0, len(lines), 25):
-        query("\n".join(lines[i:i+25]))
-    after = query("SELECT COUNT(*) AS n FROM weather_snapshots")[0]["results"][0]["n"]
-    print(f"Import attempted: {len(lines)}; before: {before}; after: {after}; delta: {after-before}")
-    if after-before != len(lines):
-        raise SystemExit("Readback count differs; inspect duplicates or partial import")
-    print("D1 import and readback verified")
+        if not body.get("success"):
+            raise SystemExit("D1 API operation failed")
+        return body["result"]
+    def query(sql, params=()):
+        result = request("POST", "/query", json={"sql":sql,"params":list(params)})
+        if not result or not all(x.get("success") for x in result):
+            raise SystemExit("D1 SQL failed")
+        return result[0]
+    if query("SELECT 1 AS ok")["results"] != [{"ok":1}]:
+        raise SystemExit("Connection probe failed")
+    print("D1 connection verified")
+    size = request("GET").get("file_size")
+    if not isinstance(size, (int,float)) or size < 0:
+        raise SystemExit("D1 storage size unavailable; import blocked")
+    print("D1 database bytes:", size)
+    if size >= 400_000_000:
+        print("Storage guard: import skipped")
+        return
+    now = datetime.now(timezone.utc)
+    rows = {}
+    for path in sorted(Path("data/raw/cwa").glob("*.json")):
+        match = re.search(r"_(\d{8}T\d{6}Z)\.json$", path.name)
+        if not match:
+            raise SystemExit("Invalid capture filename")
+        fetched = datetime.strptime(match[1], "%Y%m%dT%H%M%SZ").replace(tzinfo=timezone.utc).isoformat(timespec="seconds")
+        payload = json.loads(path.read_text(encoding="utf-8"))
+        if payload.get("result",{}).get("resource_id") != "O-A0001-001":
+            continue
+        for dataset, loc, valid, fetched, lat, lon, data in normalize(payload, fetched):
+            t = datetime.fromisoformat(valid)
+            if not loc or not now-timedelta(hours=24) <= t <= now+timedelta(minutes=10):
+                continue
+            rows[(dataset,loc,valid)] = ("CWA",dataset,valid,fetched,loc,lat,lon,json.dumps(data,ensure_ascii=False,allow_nan=False))
+    if not 1 <= len(rows) <= 1200:
+        raise SystemExit("Station count outside safety limit (1–1200)")
+    query("CREATE INDEX IF NOT EXISTS idx_cwa_observation ON weather_snapshots(provider,dataset_id,location_id,observed_at)")
+    day = now.replace(hour=0,minute=0,second=0,microsecond=0).isoformat(timespec="seconds")
+    used = query("SELECT COUNT(*) AS n FROM weather_snapshots WHERE fetched_at>=? AND provider='CWA' AND dataset_id='O-A0001-001'",(day,))["results"][0]["n"]
+    if used + len(rows) > 14400:
+        print("Daily station row guard: import skipped")
+        return
+    inserted = verified = 0
+    values = list(rows.values())
+    cols = "provider,dataset_id,observed_at,fetched_at,location_id,latitude,longitude,payload_json"
+    for i in range(0,len(values),10):
+        batch = values[i:i+10]
+        params = [v for row in batch for v in row]
+        cte = "WITH incoming("+cols+") AS (VALUES "+",".join(["(?,?,?,?,?,?,?,?)"]*len(batch))+") "
+        match = "w.provider=b.provider AND w.dataset_id=b.dataset_id AND w.location_id=b.location_id AND w.observed_at=b.observed_at"
+        result = query(cte+"INSERT INTO weather_snapshots ("+cols+") SELECT "+",".join("b."+x for x in cols.split(","))+" FROM incoming b WHERE NOT EXISTS (SELECT 1 FROM weather_snapshots w WHERE "+match+")",params)
+        inserted += result.get("meta",{}).get("changes",0)
+        n = query(cte+"SELECT COUNT(*) AS n FROM incoming b WHERE EXISTS (SELECT 1 FROM weather_snapshots w WHERE "+match+")",params)["results"][0]["n"]
+        if n != len(batch):
+            raise SystemExit("Station readback failed")
+        verified += n
+    print(f"Station observations: {len(values)}; inserted: {inserted}; verified: {verified}; daily prior rows: {used}")
+    print("D1 station import and readback verified")
 
 if __name__ == "__main__":
     main()
