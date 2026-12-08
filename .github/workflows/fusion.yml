@@ -37,5 +37,11 @@ jobs:
           assert(c.includes("navigator.geolocation.getCurrentPosition("));assert(!c.includes("navigator.geolocation.watchPosition("));
           console.log('DEVICE_GPS_REGRESSION passed');
           console.log('GPS_PARSE_REGRESSION passed');
+          assert.equal(ctx.shadowTerrain(a.v,null,[],[],['unknown','unknown']).litCloud,null);
+          assert.equal(ctx.shadowTerrain(a.v,100,[],[],[]).litCloud,null);
+          assert.equal(ctx.shadowTerrain(a.v,100,[],[],['blocked','earth_shadow']).litCloud,0);
+          assert.equal(ctx.shadowTexture([],null,15).weight,0);
+          assert(c.includes('ensureLightDem()'));
+          console.log('DEM_UNKNOWN_AND_SATELLITE_REGRESSION passed');
           console.log('FUSION_REGRESSION passed');
           JS
