@@ -34,7 +34,7 @@ jobs:
           assert.equal(ctx.deviceFix({...fix,coords:{...fix.coords,latitude:91}},100001),null);
           assert.equal(ctx.deviceFix(null,100001),null);
           assert(c.includes("enableHighAccuracy:true,maximumAge:0"));
-          assert(c.includes("navigator.geolocation.clearWatch(deviceWatch)"));
+          assert(c.includes("navigator.geolocation.getCurrentPosition("));assert(!c.includes("navigator.geolocation.watchPosition("));
           console.log('DEVICE_GPS_REGRESSION passed');
           console.log('GPS_PARSE_REGRESSION passed');
           console.log('FUSION_REGRESSION passed');
