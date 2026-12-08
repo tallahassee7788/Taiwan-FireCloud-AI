@@ -1,0 +1,39 @@
+name: D1 V1.6.3 GPS regression
+on:
+  workflow_dispatch:
+  push:
+    branches: [main]
+    paths:
+      - '.github/workflows/reports_gps_verify.yml'
+      - 'backend/reports/worker.mjs'
+permissions:
+  contents: read
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v5
+      - run: node --check backend/reports/worker.mjs && node --check frontend/app.js
+      - run: |
+          python - <<'PY'
+          import sqlite3,json
+          db=sqlite3.connect(':memory:')
+          db.executescript(open('database/central_reports.sql').read())
+          line=next(s for s in open('backend/reports/worker.mjs') if 'UPDATE central_reports SET latitude=' in s)
+          sql=json.JSONDecoder().raw_decode(line.split('.prepare(',1)[1])[0]
+          t='2026-12-07T00:00:00.000Z'
+          db.execute('INSERT INTO central_reports VALUES(?,?,?,?,?,?,?,?,?)',('a',t,t,24,118,'sunrise',3,json.dumps({'weather_features':{'temperature_2m':20},'weather_source':'client'}),'verified'))
+          def fix(lat,lon,oldlat,oldlon,revision,status):
+              return db.execute(sql,(lat,lon,t,'test',lat,lon,'a',oldlat,oldlon,status,'2026-12-01','2027-01-01',revision,lat,lon)).rowcount
+          assert fix(24,121,24,118,0,'verified')==1
+          lat,lon,status,p=db.execute('SELECT latitude,longitude,review_status,payload FROM central_reports').fetchone()
+          p=json.loads(p)
+          assert (lat,lon,status)==(24,121,'pending')
+          assert p['gps_original']==[24,118] and 'weather_features' not in p
+          assert p['gps_history'][0]['previous_weather']=={'temperature_2m':20}
+          assert fix(24,120,24,118,0,'verified')==0
+          assert fix(24,120,24,121,1,'pending')==1
+          p=json.loads(db.execute('SELECT payload FROM central_reports').fetchone()[0])
+          assert p['gps_original']==[24,118] and len(p['gps_history'])==2
+          print('GPS correction, original preservation, invalidation and stale update tests passed')
+          PY
