@@ -41,7 +41,12 @@ jobs:
               pair_quality(t,t+dt.timedelta(minutes=10),None)
           except ValueError: pass
           else: raise AssertionError('mismatch accepted')
-          print('Timestamp gates passed')
+          assert len(motion(a,b,4500))>20
+          try:
+              motion(a,b,4501)
+          except ValueError: pass
+          else: raise AssertionError('overlong interval accepted')
+          print('Timestamp and interval gates passed')
           PY
       - name: Collect real frames
         env:
