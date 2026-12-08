@@ -19,7 +19,7 @@ await query('CREATE TABLE IF NOT EXISTS forecast_archive_chunks (fetched INTEGER
 const now=Date.now(),iso=new Date(now).toISOString();
 const rows=await query("SELECT location_id,latitude,longitude,observed_at,payload_json FROM weather_snapshots WHERE provider='CWA' AND dataset_id='O-A0001-001' AND julianday(observed_at)>=julianday(?) ORDER BY julianday(observed_at) DESC LIMIT 2400",[new Date(now-6*3600000).toISOString().replace('.000Z','+00:00').replace(/\.\d{3}Z$/,'+00:00')]);
 const stations=new Map();for(const r of rows){if(!stations.has(r.location_id)&&Number.isFinite(r.latitude)&&Number.isFinite(r.longitude)&&now-Date.parse(r.observed_at)<=6*3600000&&Date.parse(r.observed_at)<=now+600000){const p=JSON.parse(r.payload_json);stations.set(r.location_id,{id:r.location_id,lat:r.latitude,lon:r.longitude,observed_at:r.observed_at,name:p.name,temperature_c:p.temperature_c,humidity_pct:p.humidity_pct,wind_speed_mps:p.wind_speed_mps});}}
-fs.writeFileSync(dir+'/cwa.json',JSON.stringify({generated_at:iso,stations:[...stations.values()]}));
+// CWA publication is owned by the verified ingestion workflow; never overwrite it here.
 await query('CREATE TABLE IF NOT EXISTS shared_forecast_cache (slot INTEGER PRIMARY KEY, payload TEXT NOT NULL, updated_at TEXT NOT NULL)');
 // One-time real D1 roundtrip test, independent of Open-Meteo cooldown.
 const probeVersion='v1.3.2';
