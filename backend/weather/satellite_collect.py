@@ -80,6 +80,7 @@ def audit_prior(old,m,frame):
 def run():
     now=dt.datetime.now(dt.timezone.utc)
     t=metadata()
+    seen=dt.datetime.now(dt.timezone.utc)
     raw=get(URL,30000000)
     frame,kml=decode(raw)
     quality=pair_quality(t,metadata(),kml)
@@ -120,6 +121,12 @@ def run():
     from satellite_prospective import process
     if m["observation_at"]==t.isoformat() and digest==m["sha256"]:
         process(P,m,frame,result,evaluate_advection)
+    status=P/"acquisition.json"
+    history=json.loads(status.read_text()).get("samples",[]) if status.exists() else []
+    if not any(x["observation_at"]==t.isoformat() for x in history):
+        history.append(dict(observation_at=t.isoformat(),first_seen_at=seen.isoformat(),delay_seconds=max(0,(seen-t).total_seconds()),time_quality=quality))
+    history=history[-120:]
+    status.write_text(json.dumps(dict(samples=history,latest_delay_seconds=max(0,(seen-t).total_seconds()),median_first_seen_seconds=float(np.median([x["delay_seconds"] for x in history])),last_checked_at=seen.isoformat())))
     print("Official Datetime:",t.isoformat(),"time quality:",quality,"vectors:",len(result["vectors"]))
 if __name__=="__main__":
     try: run()
