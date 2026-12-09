@@ -50,7 +50,7 @@ jobs:
           // V4.9.4 intentionally removed dynamic playback (bce6f98).
           // The three experimental panels and their dedicated handlers were removed.
           assert(!c.includes("animControl.addTo(map)"));
-          for(const marker of ['衛星影像特徵分析（實驗）','衛星融合品質檢查（實驗）','太陽方向衛星分析（實驗）','const satAI=','const satFusion=','const irPanel=','refreshIR','irRays','latestSatellite','satellitePixelStats']) assert(!c.includes(marker),'Removed feature remains: '+marker);
+          for(const marker of ['衛星影像特徵分析（實驗）','衛星融合品質檢查（實驗）','太陽方向衛星分析（實驗）','const satAI=','const satFusion=','const irPanel=','refreshIR','irRays','latestSatellite','satellitePixelStats','衛星歷史品質與可信度（實驗）','天文與攝影黃金時段地圖','太陽光路與地形（實驗）','qualityPanel','solarPanel','lightPanel','refreshQuality','refreshLight','lightLayer','solarTimer']) assert(!c.includes(marker),'Removed feature remains: '+marker);
           console.log('Arrow cap and removed experimental panel source checks passed');
           console.log('Confidence and animation regression passed');
           console.log('Direction sampling and missing-data regression passed');
