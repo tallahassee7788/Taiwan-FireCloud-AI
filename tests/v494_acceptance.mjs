@@ -34,5 +34,15 @@ const pc=vm.createContext({Date:{now:()=>clock},Math,AbortSignal,setTimeout:(f,n
 vm.runInContext(section(cache,'let nextRequest=0;','const estimatedCost='),pc);
 await pc.pacedForecast('test',24);await pc.pacedForecast('test',24);assert.equal(calls[1]-calls[0],3200);assert.equal(waits[0],3200);
 const branch=section(cache,'if(r.status===429){','  if(!r.ok)');
-for(const [header,expected] of [['28800',7200000],['60',0],[null,0]]){let updated,published;const now=100000;const c=vm.createContext({r:{status:429,headers:{get:()=>header}},now,Math,Number,Date,query:async(sql,p)=>{updated=Number(p[0])},publishCooldown:n=>{published=n}});await assert.rejects(vm.runInContext('(async()=>{'+branch+'})()',c),/429/);assert.equal(updated,now+expected);assert.equal(published,updated);}
+const rateHelper=section(cache,'async function recordRateLimit(','const estimatedCost=');
+const comparisonBranch=section(cache,'if(r.status===429){await recordRateLimit(r);throw Error(\'rate_limit\');}','     if(!r.ok)');
+for(const [header,expected] of [['28800',7200000],['60',0],[null,0],[new Date(100000+28800000).toUTCString(),7200000],['999999999',86400000]]){
+ for(const [code,error] of [[branch,/429/],[comparisonBranch,/rate_limit/]]){
+  let updated,published,writes=0;const now=100000;
+  const c=vm.createContext({r:{status:429,headers:{get:k=>{assert.equal(k,'Retry-After');return header}}},Math,Number,Date:{now:()=>now,parse:Date.parse},query:async(sql,p)=>{assert.equal(p[1],'forecast-cache-attempt');updated=Number(p[0]);writes++},publishCooldown:n=>{published=n}});
+  vm.runInContext(rateHelper,c);
+  await assert.rejects(vm.runInContext('(async()=>{'+code+'})()',c),error);
+  assert.equal(writes,1);assert.equal(updated,now+expected);assert.equal(published,updated);
+ }
+}
 console.log('API_PACING_429_SIMULATED_PASS',waits,'no live quota consumed');
