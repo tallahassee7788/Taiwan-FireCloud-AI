@@ -158,7 +158,8 @@ jobs:
           print('SOLAR_REGRESSION passed')
           PY
       - name: Collect real frames
-        if: github.event_name != 'push'
+        # Push-triggered repairs also exercise real acquisition; collector enforces daily budgets.
+        if: success()
         env:
           SATELLITE_SCHEDULED: ${{ github.event_name == 'schedule' && github.event.schedule != '11,41 5-6 * * *' }}
           CWA_API_KEY: ${{ secrets.CWA_API_KEY }}
