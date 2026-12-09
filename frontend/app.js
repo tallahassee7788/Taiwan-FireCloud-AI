@@ -1,6 +1,6 @@
 // V1.4 experimental non-commercial weather forecast preview.
 const statusEl=document.getElementById('status'), period=document.getElementById('period'), date=document.getElementById('validAt'), button=document.getElementById('load');
-document.querySelector('.tag').textContent='V4.9.4 Build 20261209.07 / D1 V1.8.5 · EXPERIMENTAL';
+document.querySelector('.tag').textContent='V4.9.4 Build 20261209.08 / D1 V1.8.5 · EXPERIMENTAL';
 document.querySelector('.hero p:not(.eyebrow)').textContent='真實數值天氣預報｜晨昏火燒雲預測指數';
 date.parentElement.hidden=false;
 function forecastBounds(now=Date.now()){const day=Math.floor((now+8*3600000)/86400000)*86400000-8*3600000;return {min:day-86400000,max:day+3*86400000-60000};}
@@ -11,8 +11,8 @@ const maxDate=new Date(forecastBounds().max);date.max=new Intl.DateTimeFormat('s
 button.textContent='取得氣象預報';
 const note=document.querySelector('.footnote');
 note.innerHTML='<b>資料與限制</b><p>火燒雲預測指數與日出／日落完整度均為未經歷史實況校準的經驗指標，並非發生或可見機率。攝影建議僅供行程參考。氣象來源：<a style="color:#ffb487" href="https://open-meteo.com/">Open-Meteo</a> 自動選模，非商業測試。約 20–30 km 本地取樣，約 3 km 顯示像素插值，非原生 3 km 氣象網格。遠方 50/100/150/300 km 太陽方向低中雲代理遮蔽，非實際光線追蹤；未納入地形、雲底高度；V4.9 僅實驗性 CWA 即時濕度偏差修正。透明可能為零值或無資料，近海亦可能著色。</p>';
-const legend=document.createElement('div');legend.style.cssText='margin-top:12px;font-size:12px';legend.innerHTML='<div style="height:12px;border-radius:6px;background:linear-gradient(90deg,rgba(220,0,0,0),rgba(220,0,0,1))"></div><div style="display:flex;justify-content:space-between"><span>0 低</span><span>50</span><span>100 高</span></div>';statusEl.after(legend);
-const panel=document.createElement('details');panel.innerHTML='<summary>熱力圖色階與分析設定</summary><div style="display:flex;flex-wrap:wrap;gap:12px;padding:10px"><label>顏色 <input id="heatColor" type="color" value="#dc0000"></label><label>透明度 <input id="heatOpacity" type="range" min="10" max="100" value="100"></label><label>平滑距離 <input id="heatSmooth" type="range" min="15" max="45" value="25"></label><label>遠方遮蔽權重 <input id="shadeWeight" type="range" min="0" max="100" value="60"></label></div>';legend.after(panel);
+const legend=document.createElement('div');legend.style.cssText='margin-top:12px;font-size:12px';legend.innerHTML='<div style="height:12px;border-radius:6px;background:linear-gradient(90deg,rgba(255,0,60,0),rgba(255,0,60,0.75))"></div><div style="display:flex;justify-content:space-between"><span>0 低</span><span>50</span><span>100 高</span></div>';statusEl.after(legend);
+const panel=document.createElement('details');panel.innerHTML='<summary>熱力圖色階與分析設定</summary><div style="display:flex;flex-wrap:wrap;gap:12px;padding:10px"><label>顏色 <input id="heatColor" type="color" value="#ff003c"></label><label>透明度 <input id="heatOpacity" type="range" min="10" max="100" value="75"></label><label>平滑距離 <input id="heatSmooth" type="range" min="15" max="45" value="25"></label><label>遠方遮蔽權重 <input id="shadeWeight" type="range" min="0" max="100" value="60"></label></div>';legend.after(panel);
 const color=document.getElementById('heatColor'),opacity=document.getElementById('heatOpacity'),smooth=document.getElementById('heatSmooth'),shade=document.getElementById('shadeWeight');
 const clock=document.createElement('span');date.after(clock);
 date.hidden=true;date.style.display='none';
