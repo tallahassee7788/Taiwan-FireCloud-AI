@@ -170,7 +170,10 @@ async function refreshMotion(){
   const r=await fetch('./satellite/motion/vectors.json',{cache:'no-store',signal:AbortSignal.timeout(8000)});if(!r.ok)throw Error('HTTP '+r.status);
   const j=await r.json();if(seq!==motionSeq||!motionCheck.checked)return;
   const age=Date.now()-Date.parse(j.observation_at);
-  if((j.verified!==true&&!(j.experimental===true&&j.time_quality==='metadata_bracketed'))||!Number.isFinite(age)||age<0||age>3600000||!Array.isArray(j.vectors))throw Error('尚無可信且新鮮的雙影像向量');
+  if(!Number.isFinite(age)||age<0)throw Error('衛星影像時間無效');
+  if(age>3600000)throw Error('衛星向量已過期（'+Math.floor(age/60000)+' 分鐘；上限60分鐘），等待下一次晨昏擷取');
+  if(j.verified!==true&&!(j.experimental===true&&j.time_quality==='metadata_bracketed'))throw Error('雙影像時間可信度不足');
+  if(!Array.isArray(j.vectors)||!j.vectors.length)throw Error('尚無合格雙影像移動向量');
   let count=0;const occupied=new Set();
   for(const v of j.vectors.slice(0,1000)){
    if(![v.lat,v.lon,v.speed_kmh,v.direction_deg,v.quality].every(Number.isFinite)||v.lat<20||v.lat>29||v.lon<114||v.lon>127||v.speed_kmh<1||v.speed_kmh>200||v.quality<.6||v.direction_deg<0||v.direction_deg>=360)continue;
