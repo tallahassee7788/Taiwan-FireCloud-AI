@@ -1,6 +1,6 @@
 // V1.4 experimental non-commercial weather forecast preview.
 const statusEl=document.getElementById('status'), period=document.getElementById('period'), date=document.getElementById('validAt'), button=document.getElementById('load');
-document.querySelector('.tag').textContent='V4.9.4 Build 20261209.04 / D1 V1.8.5 · EXPERIMENTAL';
+document.querySelector('.tag').textContent='V4.9.4 Build 20261209.05 / D1 V1.8.5 · EXPERIMENTAL';
 document.querySelector('.hero p:not(.eyebrow)').textContent='真實數值天氣預報｜晨昏火燒雲預測指數';
 date.parentElement.hidden=false;
 function forecastBounds(now=Date.now()){const day=Math.floor((now+8*3600000)/86400000)*86400000-8*3600000;return {min:day-86400000,max:day+3*86400000-60000};}
@@ -157,7 +157,7 @@ const fusionControl=document.createElement('label');fusionControl.style.cssText=
 
 const motionLayer=L.layerGroup();
 const motionPanel=document.createElement('details');
-motionPanel.innerHTML='<summary>V4.9.3.6 衛星紋理移動向量（實驗）</summary><label><input type="checkbox"> 顯示移動向量</label><label>箭頭倍率 <select><option value="1">1×</option><option value="3">3×</option><option value="5">5×</option><option value="10">10×</option></select></label><p role="status">預設關閉；不影響預報</p>';
+motionPanel.innerHTML='<summary>V4.9.3.6 衛星紋理移動向量（實驗）</summary><label style="display:flex;align-items:center;justify-content:flex-start;gap:8px"><input type="checkbox" style="width:18px;height:18px;flex:0 0 18px;margin:0" aria-label="顯示移動向量">顯示移動向量箭頭倍率</label><label><select aria-label="箭頭倍率"><option value="1">1×</option><option value="3">3×</option><option value="5">5×</option><option value="10">10×</option></select></label><p role="status">預設關閉；不影響預報</p>';
 statusEl.before(motionPanel);
 const motionCheck=motionPanel.querySelector('input'),motionMsg=motionPanel.querySelector('[role=status]');
 const motionScale=motionPanel.querySelector('select');motionScale.addEventListener('change',refreshMotion);
