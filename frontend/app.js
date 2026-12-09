@@ -1,6 +1,6 @@
 // V1.4 experimental non-commercial weather forecast preview.
 const statusEl=document.getElementById('status'), period=document.getElementById('period'), date=document.getElementById('validAt'), button=document.getElementById('load');
-document.querySelector('.tag').textContent='V4.9.4 Build 20261209.14 / D1 V1.8.5 · EXPERIMENTAL';
+document.querySelector('.tag').textContent='V4.9.4 Build 20261209.15 / D1 V1.8.5 · EXPERIMENTAL';
 document.querySelector('.hero p:not(.eyebrow)').textContent='真實數值天氣預報｜晨昏火燒雲預測指數';
 date.parentElement.hidden=false;
 function forecastBounds(now=Date.now()){const day=Math.floor((now+8*3600000)/86400000)*86400000-8*3600000;return {min:day-86400000,max:day+3*86400000-60000};}
@@ -182,8 +182,8 @@ function refreshCwaCompare(){
  const s=cwaComparisonStats(latest);
  cwaCompare.querySelector('[data-stats]').textContent=s.n?'有效 '+s.n+'/'+localCount+' 點｜符合融合 '+s.eligible+' 點｜整數指數改變 '+s.changed+' 點｜未取整改變 '+s.rawChanged+' 點｜最大絕對差 '+s.max.toFixed(4)+'｜平均有號差 '+s.mean.toFixed(4)+'｜平均絕對差 '+s.mae.toFixed(4)+'｜未取整差值色階 ±'+Math.max(.001,s.max).toFixed(4)+' 分（放大顯示）':'尚無有效預報';
  for(const m of compareMaps){
-  if(!m.map){m.map=L.map(m.el,{attributionControl:true,zoomControl:false}).fitBounds(bounds);L.tileLayer('https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png',{attribution:'&copy; OpenStreetMap contributors',maxZoom:18}).addTo(m.map);m.map.on('click',e=>comparePoint(e.latlng));}
-  m.map.invalidateSize();if(!m.fitted){m.map.fitBounds(L.latLngBounds([21.8,118.1],[26.5,122.2]),{padding:[5,5]});m.fitted=true;}if(m.overlay){m.map.removeLayer(m.overlay);m.overlay=null;}if(!s.n)continue;
+  if(!m.map){m.map=L.map(m.el,{attributionControl:true,zoomControl:true}).fitBounds(bounds);L.tileLayer('https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png',{attribution:'&copy; OpenStreetMap contributors',maxZoom:18}).addTo(m.map);m.map.on('click',e=>comparePoint(e.latlng));}
+  m.map.invalidateSize();if(!m.fitted){m.map.setView([23.65,120.35],7);m.fitted=true;}if(m.overlay){m.map.removeLayer(m.overlay);m.overlay=null;}if(m.dots)m.dots.clearLayers();else m.dots=L.layerGroup().addTo(m.map);if(!s.n)continue;
   const cv=document.createElement('canvas');cv.width=canvas.width;cv.height=canvas.height;const cx=cv.getContext('2d'),im=cx.createImageData(cv.width,cv.height),sw=map.options.crs.project(bounds.getSouthWest()),ne=map.options.crs.project(bounds.getNorthEast());
   for(let y=0;y<cv.height;y++)for(let x=0;x<cv.width;x++){
    const ll=map.options.crs.unproject(L.point(sw.x+(ne.x-sw.x)*(x+.5)/cv.width,ne.y-(ne.y-sw.y)*(y+.5)/cv.height));let sum=0,w=0,nearest=Infinity;
@@ -192,6 +192,8 @@ function refreshCwaCompare(){
    im.data.set([...rgb,Math.round(255*Math.min(1,Math.max(0,(.60-nearest)/.25))*Math.abs(v)/(delta?Math.max(.001,s.max):100)*opacity.value/100)],i);
   }
   cx.putImageData(im,0,0);m.overlay=L.imageOverlay(cv.toDataURL(),bounds,{interactive:false}).addTo(m.map);
+  if(m.key==='delta')for(const p of latest){const d=p.afterRaw-p.baselineRaw;if(Math.abs(d)<=1e-9)continue;const col=d>0?'#ef4444':'#2563eb';L.circleMarker([p.lat,p.lon],{radius:3+5*Math.sqrt(Math.abs(d)/Math.max(.001,s.max)),color:col,weight:1,fillColor:col,fillOpacity:.85}).bindTooltip('未取整差值 '+d.toFixed(4)+' 分').on('click',()=>comparePoint(L.latLng(p.lat,p.lon))).addTo(m.dots);}
+  else for(const p of latest)L.circleMarker([p.lat,p.lon],{radius:2.5,color:'#64748b',weight:1,fillColor:color.value,fillOpacity:Math.max(.08,p[m.key]/100)}).bindTooltip('指數 '+p[m.key]).on('click',()=>comparePoint(L.latLng(p.lat,p.lon))).addTo(m.dots);
  }
  if(selected)comparePoint(selected);
 }
