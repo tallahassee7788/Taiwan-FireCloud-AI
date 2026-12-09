@@ -1,6 +1,6 @@
 // V1.4 experimental non-commercial weather forecast preview.
 const statusEl=document.getElementById('status'), period=document.getElementById('period'), date=document.getElementById('validAt'), button=document.getElementById('load');
-document.querySelector('.tag').textContent='V4.9.4 Build 20261209.09 / D1 V1.8.5 · EXPERIMENTAL';
+document.querySelector('.tag').textContent='V4.9.4 Build 20261209.10 / D1 V1.8.5 · EXPERIMENTAL';
 document.querySelector('.hero p:not(.eyebrow)').textContent='真實數值天氣預報｜晨昏火燒雲預測指數';
 date.parentElement.hidden=false;
 function forecastBounds(now=Date.now()){const day=Math.floor((now+8*3600000)/86400000)*86400000-8*3600000;return {min:day-86400000,max:day+3*86400000-60000};}
@@ -149,7 +149,7 @@ function fuseHumidity(lat,lon,event,now,v,stations,model){
  return {v:adjusted,weight,count:near.length,distance:near[0].km,bias};
 }
 async function loadFusionStations(){
- try{const r=await fetch('./weather/cwa.json',{cache:'no-cache',signal:AbortSignal.timeout(8000)});if(!r.ok)throw Error();const j=await r.json();fusionStations=Array.isArray(j.stations)?j.stations:[];}catch{fusionStations=[];}
+ try{const get=async path=>{const r=await fetch(path,{cache:'no-cache',signal:AbortSignal.timeout(8000)});if(!r.ok)throw Error('HTTP '+r.status);return r.json();};const [j,h]=await Promise.all([get('./weather/cwa.json'),get('./weather/cwa-health.json')]);if(h.status!=='healthy'||h.freshness_limit_minutes!==180||!Array.isArray(j.stations)||h.fresh_stations!==j.stations.length||Date.parse(h.checked_at)!==Date.parse(j.generated_at))throw Error('CWA snapshot mismatch');fusionStations=j.stations;}catch{fusionStations=[];}
 }
 function cwaHealthLabel(stations, now){const n=stations.filter(s=>{const age=now-Date.parse(s.observed_at);return Number.isFinite(age)&&age>=0&&age<10800000&&Number.isFinite(s.humidity_pct)&&s.humidity_pct>=0&&s.humidity_pct<=100&&Number.isFinite(s.lat)&&Number.isFinite(s.lon);}).length;return n?`CWA 新鮮測站 ${n} 站｜可選融合`:"CWA 暫無新鮮有效資料｜僅使用氣象模型";}
 const fusionControl=document.createElement('label');fusionControl.style.cssText='display:block;margin:8px 0';const fusionToggle=document.createElement('input');fusionToggle.type='checkbox';fusionToggle.checked=false;fusionToggle.style.width='auto';fusionControl.append(fusionToggle,document.createTextNode(' V4.9 CWA 即時濕度融合（實驗）'));statusEl.before(fusionControl);const cwaHealth=document.createElement('div');cwaHealth.setAttribute('role','status');fusionControl.after(cwaHealth);cwaHealth.textContent=cwaHealthLabel(fusionStations,Date.now());fusionToggle.addEventListener('change',()=>render());
