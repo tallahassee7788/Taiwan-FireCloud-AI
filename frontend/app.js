@@ -1,6 +1,6 @@
 // V1.4 experimental non-commercial weather forecast preview.
 const statusEl=document.getElementById('status'), period=document.getElementById('period'), date=document.getElementById('validAt'), button=document.getElementById('load');
-document.querySelector('.tag').textContent='V4.9.4 Build 20261209.11 / D1 V1.8.5 · EXPERIMENTAL';
+document.querySelector('.tag').textContent='V4.9.4 Build 20261209.12 / D1 V1.8.5 · EXPERIMENTAL';
 document.querySelector('.hero p:not(.eyebrow)').textContent='真實數值天氣預報｜晨昏火燒雲預測指數';
 date.parentElement.hidden=false;
 function forecastBounds(now=Date.now()){const day=Math.floor((now+8*3600000)/86400000)*86400000-8*3600000;return {min:day-86400000,max:day+3*86400000-60000};}
@@ -22,7 +22,6 @@ daySelect.style.cssText='width:145px;min-width:0;flex:1';clock.hidden=true;clock
 function syncTime(){daySelect.min=new Intl.DateTimeFormat('sv-SE',{timeZone:'Asia/Taipei',year:'numeric',month:'2-digit',day:'2-digit'}).format(new Date(forecastBounds().min));daySelect.max=new Intl.DateTimeFormat('sv-SE',{timeZone:'Asia/Taipei',year:'numeric',month:'2-digit',day:'2-digit'}).format(new Date(forecastBounds().max));if(!daySelect.value||daySelect.value<daySelect.min)daySelect.value=daySelect.min;if(daySelect.value>daySelect.max)daySelect.value=daySelect.max;date.value=daySelect.value+'T00:00';showClock();date.dispatchEvent(new Event('change'));}
 daySelect.addEventListener('change',syncTime);
 date.value=daySelect.value+'T00:00';
-function targetTime(){const p=selected&&latest.length?latest.reduce((a,b)=>Math.hypot(b.lat-selected.lat,b.lon-selected.lng)<Math.hypot(a.lat-selected.lat,a.lon-selected.lng)?b:a):latest[0];return p?Date.parse(p.event+'+08:00'):NaN;}
 function showClock(){clock.textContent=date.value.replace('T',' ')+' UTC+8';}showClock();date.addEventListener('input',showClock);
 const uiStyle=document.createElement('style');uiStyle.textContent='.controls{grid-template-columns:minmax(90px,120px) minmax(275px,1fr) auto;align-items:end;gap:8px}.controls select,.controls input,.controls button{min-height:36px;font-size:13px}.controls button{white-space:nowrap;padding:6px 12px}.forecast-tools{display:flex;align-items:flex-start;gap:12px;flex-wrap:wrap;margin-top:10px}.forecast-tools details{flex:1 1 220px}.gps-search{flex:1 1 300px;display:flex;gap:6px;align-items:center}.gps-search input{min-width:0;min-height:36px;font-size:13px}.gps-search button{width:auto;white-space:nowrap;min-height:36px;font-size:13px;padding:6px 12px}@media(max-width:640px){.controls{grid-template-columns:1fr auto}.controls label:nth-child(2){grid-column:1/-1;grid-row:2}.controls button{grid-column:2;grid-row:1}.gps-search{flex-basis:100%}}';uiStyle.textContent+='.forecast-tools{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1.1fr);position:relative;gap:0 12px}.forecast-tools>details{display:contents}.forecast-tools>details>summary{grid-column:1;grid-row:1;align-self:center}.forecast-tools>.gps-search{grid-column:2;grid-row:1;min-width:0}.heat-settings-grid{grid-column:1/-1;grid-row:2;display:grid;grid-template-columns:64px repeat(3,minmax(0,1fr));gap:12px;padding:4px 10px 10px;align-items:start}.forecast-tools>details:not([open])>.heat-settings-grid{display:none}.heat-settings-grid label{display:flex;flex-direction:column;gap:5px;min-width:0}.heat-settings-grid input[type=range]{width:100%;min-width:0;margin:0}.heat-settings-grid input[type=color]{width:64px;max-width:100%}@media(max-width:640px){.forecast-tools{grid-template-columns:1fr}.forecast-tools>.gps-search{grid-column:1;grid-row:2}.heat-settings-grid{grid-row:3;grid-template-columns:64px minmax(0,1fr)}.heat-settings-grid label:nth-child(n+3){grid-column:1/-1}}';document.head.append(uiStyle);
 const toolsRow=document.createElement('div');toolsRow.className='forecast-tools';panel.before(toolsRow);toolsRow.append(panel);
@@ -124,6 +123,7 @@ const clamp=x=>Math.max(0,Math.min(1,x));
 function score(v){const [lo,mid,hi,vis,rain,rh]=v;const cloud=1-Math.abs(clamp((hi+.65*mid)/100)-.55)/.55;return Math.round(100*clamp(cloud)*Math.pow(1-lo/100,1.4)*(.35+.65*clamp(vis/20000))*Math.exp(-rain)*(.8+.2*(1-rh/100)));}
 const colors=['#64748b','#3b82f6','#22c55e','#eab308','#f97316','#dc2626'];
 let data=null, fetched=0, busy=false, latest=[], selected=null;
+function targetTime(){const p=selected&&latest.length?latest.reduce((a,b)=>Math.hypot(b.lat-selected.lat,b.lon-selected.lng)<Math.hypot(a.lat-selected.lat,a.lon-selected.lng)?b:a):latest[0];return p?Date.parse(p.event+'+08:00'):NaN;}
 const rays=L.layerGroup().addTo(map);
 const analysis=document.createElement('section');analysis.className='footnote';analysis.innerHTML='<b>太陽方位與遠方雲層遮蔽分析</b><p>點選地圖任意位置查看分析。</p>';document.querySelector('.map-wrap').after(analysis);
 
@@ -403,6 +403,7 @@ async function refreshMulti(){
  try{
  const [j,q,b]=await Promise.all([get('./weather/comparison.json'),get('./satellite/motion/quality.json'),get('./weather/quota-status.json'),ensureLightDem()]);
  const now=Date.now(),ms=targetTime(),loc=selected||{lat:24.15,lng:120.67},rows=[];
+ if(!Number.isFinite(ms)){out.textContent='尚無所選日期的晨昏預報，請先取得氣象預報。';return;}
  const keys=['cloud_cover_low','cloud_cover_mid','cloud_cover_high','relative_humidity_2m','temperature_2m','precipitation'];
  if(j&&Array.isArray(j.points))for(const name of ['gfs_seamless','ecmwf_ifs025']){
  const m=j.models?.[name];if(!m||!Number.isFinite(m.fetched)||ms<m.fetched)continue;
