@@ -159,7 +159,7 @@ console.log('Forecast cached and verified:',out.length,'points');
      records.push(...a);
     }
     models[model]={fetched:Date.now(),records};
-   }catch(e){console.log('Comparison unavailable',model,e.message);if(e.message==='rate_limit'){await query("UPDATE app_config SET value=? WHERE key=?",[String(Date.now()),'forecast-cache-attempt']);publishCooldown(Date.now());break;}}
+   }catch(e){console.log('Comparison unavailable',model,e.name,e.message,'cause:',e.cause?.code||e.cause?.name||'none');if(e.message==='rate_limit'){await query("UPDATE app_config SET value=? WHERE key=?",[String(Date.now()),'forecast-cache-attempt']);publishCooldown(Date.now());break;}}
   }
   const comparison=JSON.stringify({version:'V4.9.4',points:comparisonPoints,models,experimental:true});
   if(Buffer.byteLength(comparison)<=3000000)fs.writeFileSync(dir+'/comparison.json',comparison);
