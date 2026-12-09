@@ -39,6 +39,22 @@ jobs:
           CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
           CLOUDFLARE_D1_DATABASE_ID: ${{ secrets.CLOUDFLARE_D1_DATABASE_ID }}
         run: python -m backend.weather.d1_ingest
+      - name: Reconcile expired health after ingestion failure or skip
+        if: ${{ always() && !cancelled() }}
+        run: |
+          python - <<'PY'
+          import json
+          from pathlib import Path
+          from datetime import datetime, timezone
+          p = Path("frontend/weather")
+          health = json.loads((p / "cwa-health.json").read_text())
+          stations = json.loads((p / "cwa.json").read_text())["stations"]
+          now = datetime.now(timezone.utc)
+          fresh = [s for s in stations if -10 <= (now-datetime.fromisoformat(s["observed_at"])).total_seconds()/60 <= 180 and s.get("humidity_pct") is not None]
+          if not fresh:
+              health.update(checked_at=now.isoformat(), status="degraded", fresh_stations=0, freshness_limit_minutes=180, reason="no_fresh_valid_humidity", prediction_mode="model_only")
+              (p / "cwa-health.json").write_text(json.dumps(health), encoding="utf-8")
+          PY
       - name: Publish verified CWA snapshot and health
         if: ${{ always() && !cancelled() }}
         run: |
