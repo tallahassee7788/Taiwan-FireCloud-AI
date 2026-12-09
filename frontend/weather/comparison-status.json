@@ -1,0 +1,1 @@
+{"checked_at":"2026-12-09T15:38:59.612Z","models":{"gfs_seamless":{"status":"failed","reason":"fetch failed","cause":"UND_ERR_CONNECT_TIMEOUT","cached_at":null},"ecmwf_ifs025":{"status":"failed","reason":"fetch failed","cause":"UND_ERR_CONNECT_TIMEOUT","cached_at":null}}}
