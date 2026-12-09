@@ -5,6 +5,7 @@ on:
     branches: [main]
     paths:
       - 'tests/v494_acceptance.mjs'
+      - 'backend/weather/shared_cache.mjs'
       - '.github/workflows/v494_acceptance.yml'
 permissions:
   contents: read
@@ -22,7 +23,14 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
+          failed=0
           for workflow in d1_ingest.yml shared_forecast.yml satellite_motion.yml cwa_fetch.yml satellite_snapshot.yml; do
             echo "SCHEDULE_EVIDENCE $workflow"
-            gh api "repos/$GITHUB_REPOSITORY/actions/workflows/$workflow/runs?event=schedule&per_page=5" --jq '.workflow_runs | map({id,run_number,status,conclusion,created_at})'
+            evidence=$(gh api "repos/$GITHUB_REPOSITORY/actions/workflows/$workflow/runs?event=schedule&per_page=5")
+            jq '.workflow_runs | map({id,run_number,event,status,conclusion,created_at})' <<< "$evidence"
+            if ! jq -e '[.workflow_runs[] | select(.status == "completed")][:3] | length == 3 and all(.[]; .event == "schedule" and .conclusion == "success")' <<< "$evidence" >/dev/null; then
+              echo "::warning::Schedule stability not established: $workflow"
+              failed=1
+            fi
           done
+          exit "$failed"
