@@ -67,6 +67,15 @@ const comparisonCost=2*comparisonPoints.length*2;
 // Pace weighted requests below the free per-minute limit, even across model boundaries.
 let nextRequest=0;
 async function pacedForecast(q,cost){const wait=Math.max(0,nextRequest-Date.now());if(wait)await new Promise(r=>setTimeout(r,wait));nextRequest=Date.now()+Math.ceil(cost*60000/450);return fetch('https://api.open-meteo.com/v1/forecast?'+q,{signal:AbortSignal.timeout(25000)});}
+// Honor Retry-After consistently for both primary and comparison requests.
+async function recordRateLimit(response){
+ const at=Date.now(),h=response.headers.get('Retry-After');
+ const delay=h&&/^\d+$/.test(h)?Number(h)*1000:Date.parse(h||'')-at;
+ const extra=Math.max(0,Math.min(86400000,Number.isFinite(delay)?delay-21600000:0));
+ const attempt=at+extra;
+ await query("UPDATE app_config SET value=? WHERE key=?",[String(attempt),'forecast-cache-attempt']);
+ publishCooldown(attempt);
+}
 const estimatedCost=Math.ceil(points.length*Math.max(1,(fields.length+2)/10)*Math.max(1,6/14));
 const quotaRows=await query('SELECT value FROM app_config WHERE key=?',[quotaKey]);
 const used=Number(quotaRows[0]?.value||0);
@@ -91,7 +100,7 @@ try{
  for(let i=0;i<points.length;i+=20){
   const p=points.slice(i,i+20),q=new URLSearchParams({latitude:p.map(x=>x[0]).join(','),longitude:p.map(x=>x[1]).join(','),hourly:fields.join(','),daily:'sunrise,sunset',timezone:'Asia/Taipei',forecast_days:'4',past_days:'2'});
   const r=await pacedForecast(q,p.length*1.2);
-  if(r.status===429){const h=r.headers.get('Retry-After'),delay=h&&/^\d+$/.test(h)?Number(h)*1000:Date.parse(h||'')-now;const extra=Math.max(0,Math.min(86400000,Number.isFinite(delay)?delay-6*3600000:0));await query("UPDATE app_config SET value=? WHERE key=?", [String(now+extra),'forecast-cache-attempt']);publishCooldown(now+extra);throw Error('Open-Meteo HTTP 429');}
+  if(r.status===429){await recordRateLimit(r);throw Error('Open-Meteo HTTP 429');}
   if(!r.ok)throw Error('Open-Meteo HTTP '+r.status);
   const j=await r.json(),a=Array.isArray(j)?j:[j];if(a.length!==p.length||a.some(x=>!Array.isArray(x.hourly?.time)||!x.hourly.time.length||!fields.every(f=>Array.isArray(x.hourly[f])&&x.hourly[f].length===x.hourly.time.length)||!Array.isArray(x.daily?.sunrise)||!Array.isArray(x.daily?.sunset)))throw Error('Forecast schema mismatch');out.push(...a);
  }
@@ -152,14 +161,14 @@ console.log('Forecast cached and verified:',out.length,'points');
     for(let i=0;i<comparisonPoints.length;i+=20){
      const p=comparisonPoints.slice(i,i+20),q=new URLSearchParams({latitude:p.map(x=>x[0]).join(','),longitude:p.map(x=>x[1]).join(','),hourly:comparisonFields.join(','),models:model,timezone:'Asia/Taipei',forecast_days:'4'});
      const r=await pacedForecast(q,p.length*2);
-     if(r.status===429)throw Error('rate_limit');
+     if(r.status===429){await recordRateLimit(r);throw Error('rate_limit');}
      if(!r.ok)throw Error('HTTP '+r.status);
      const j=await r.json(),a=Array.isArray(j)?j:[j];
      if(a.length!==p.length||a.some(x=>!Array.isArray(x.hourly?.time)||!comparisonFields.every(f=>Array.isArray(x.hourly[f])&&x.hourly[f].length===x.hourly.time.length)))throw Error('schema');
      records.push(...a);
     }
     models[model]={fetched:Date.now(),records};
-   }catch(e){console.log('Comparison unavailable',model,e.name,e.message,'cause:',e.cause?.code||e.cause?.name||'none');if(e.message==='rate_limit'){await query("UPDATE app_config SET value=? WHERE key=?",[String(Date.now()),'forecast-cache-attempt']);publishCooldown(Date.now());break;}}
+   }catch(e){console.log('Comparison unavailable',model,e.name,e.message,'cause:',e.cause?.code||e.cause?.name||'none');if(e.message==='rate_limit')break;}
   }
   const comparison=JSON.stringify({version:'V4.9.4',points:comparisonPoints,models,experimental:true});
   if(Buffer.byteLength(comparison)<=3000000)fs.writeFileSync(dir+'/comparison.json',comparison);
