@@ -259,7 +259,7 @@ function photoWindow(p,mode){
  return '<p><b>動態攝影時間窗：</b>'+fmt(start)+'–'+fmt(end)+'（台灣時間）<br><b>最高預測指數：</b>'+peak+' / 100｜最佳候選 '+best.map(x=>fmt(x.t)).join('、')+'</p><p>'+rows.map(x=>fmt(x.t)+'：'+x.s).join('｜')+'</p><small>每10分鐘取樣，含結束點；逐小時氣象插值，降水採對應小時值，遠方雲採最近小時。最近網格估計，非實測或原生10分鐘預報；主熱力圖仍為日出／日落指數。</small>';
 }
 function inspect(ll){
- selected=ll;rays.clearLayers();refreshIR();if(cwaCompare.open)comparePoint(ll);
+ selected=ll;rays.clearLayers();if(cwaCompare.open)comparePoint(ll);
  const heading='<b>太陽方位與遠方雲層遮蔽分析</b><p>位置：'+ll.lat.toFixed(4)+'°N，'+ll.lng.toFixed(4)+'°E</p>';
  if(!latest.length){analysis.innerHTML=heading+'<p>尚無預報，請先取得氣象資料。</p>';return;}
  const near=latest.map(p=>({p,d:Math.hypot(ll.lat-p.lat,(ll.lng-p.lon)*.91)})).sort((a,b)=>a.d-b.d);
@@ -555,41 +555,6 @@ function irSector(gray,vectors,lat,lon,az,minutes){
   return {km,count:supported,mean:supported>=4?samples.reduce((a,s)=>a+s.mean,0)/supported:null,sd:supported>=4?samples.reduce((a,s)=>a+s.sd,0)/supported:null};
  });
 }
-const irPanel=document.createElement('details');irPanel.style.cssText='margin:12px 0;padding:10px;border:1px solid #64748b;border-radius:8px';
-irPanel.innerHTML='<summary>V4.9.3.4 太陽方向衛星分析（實驗）</summary><p>點選地圖或 GPS 定位後分析。灰階與紋理不是雲量或遮蔽機率；權重 0%。</p><button type="button">更新衛星分析</button><div role="status"></div>';
-analysis.after(irPanel);
-const irMsg=irPanel.querySelector('[role=status]'),irRays=L.layerGroup().addTo(map);let irSeq=0;
-async function refreshIR(){
- const seq=++irSeq;irRays.clearLayers();if(!irPanel.open)return;
- if(!selected){irMsg.textContent='請先選擇地圖位置';return;}
- const lat=selected.lat,lon=selected.lng,day=date.value.slice(0,10),mode=period.value;
- const today=new Date(Date.now()+28800000).toISOString().slice(0,10);
- if(day!==today){irMsg.textContent='僅分析今日即時衛星，不套用至歷史或未來日期';return;}
- irMsg.textContent='讀取衛星快照…';
- try{
-  const read=async(name)=>{const r=await fetch('./satellite/motion/'+name,{cache:'no-store',signal:AbortSignal.timeout(8000)});if(!r.ok)throw Error('衛星快照不可用');return r;};
-  const [m,j,png]=await Promise.all([read('current.json').then(r=>r.json()),read('vectors.json').then(r=>r.json()),read('current.png').then(r=>r.blob())]);
-  const age=Date.now()-Date.parse(m.observation_at);
-  if(!Number.isFinite(age)||age<0||age>3600000||!['metadata_bracketed','embedded_confirmed'].includes(m.time_quality)||m.observation_at!==j.observation_at||j.algorithm!=='structure_tensor_v1'||!Array.isArray(j.vectors))throw Error('衛星資料過期或版本不同步');
-  const bitmap=await createImageBitmap(png);const cv=document.createElement('canvas');cv.width=650;cv.height=450;
-  if(bitmap.width!==650||bitmap.height!==450){bitmap.close();throw Error('衛星網格不符');}
-  const ctx=cv.getContext('2d');ctx.drawImage(bitmap,0,0);bitmap.close();const rgba=ctx.getImageData(0,0,650,450).data;
-  const gray=Uint8Array.from({length:292500},(_,i)=>rgba[i*4]);
-  const hash=Array.from(new Uint8Array(await crypto.subtle.digest('SHA-256',gray)),x=>x.toString(16).padStart(2,'0')).join('');
-  if(hash!==m.frame_sha256)throw Error('影像完整性不符');
-  if(seq!==irSeq||!irPanel.open)return;
-  const az=irSolarAz(lat,day,mode),vectors=j.vectors.filter(irVector);
-  const rows=[0,15,30,60].map(t=>({t,values:irSector(gray,vectors,lat,lon,az,t)}));
-  irMsg.textContent='觀測 '+new Date(m.observation_at).toLocaleString('zh-TW',{timeZone:'Asia/Taipei'})+'｜近似晨昏方位 '+az.toFixed(1)+'°｜±15°｜時間品質 '+(m.verified?'內嵌確認':'XML 前後一致，未獨立確認')+'｜位移時間自衛星觀測起算，非晨昏時刻預報。';
-  const table=document.createElement('table');table.style.cssText='width:100%;font-size:12px;table-layout:fixed';const header=table.insertRow();for(const s of ['距離','現在','+15分','+30分','+60分'])header.insertCell().textContent=s;
-  for(let i=0;i<4;i++){const row=table.insertRow();row.insertCell().textContent=rows[0].values[i].km+'km';for(const r of rows){const v=r.values[i];row.insertCell().textContent=v.mean===null?'不足 '+v.count+'/7':v.mean.toFixed(0)+' / '+v.sd.toFixed(1)+' ('+v.count+'/7)';}}
-  irMsg.append(table,document.createTextNode('數值：平均灰階 / 局部標準差（有效取樣數）。位移僅使用45km內合格向量，至少4/7取樣才顯示；非雲層風場或遮蔽機率。'));
-  for(const off of [-15,0,15])L.polyline([[lat,lon],irDestination(lat,lon,az+off,300)],{color:'#a78bfa',weight:2,dashArray:'5 5'}).addTo(irRays);
-  for(const km of [50,100,150,300])L.circleMarker(irDestination(lat,lon,az,km),{radius:4,color:'#a78bfa'}).bindTooltip(km+' km').addTo(irRays);
- }catch(e){if(seq===irSeq)irMsg.textContent=e.message+'｜權重 0%';}
-}
-irPanel.querySelector('button').onclick=refreshIR;irPanel.addEventListener('toggle',refreshIR);
-date.addEventListener('change',refreshIR);period.addEventListener('change',refreshIR);setInterval(()=>{if(irPanel.open)refreshIR();},60000);
 
 
 
@@ -604,19 +569,6 @@ function satelliteGate(meta,now,event){
  if(lead<0||lead>=10800000)return {weight:0,reason:'超出短時預報範圍'};
  return {weight:0,reason:'等待可信地理雲層特徵及驗證模型'};
 }
-const satFusion=document.createElement('details');satFusion.style.cssText='margin:12px 0;padding:10px;border:1px solid #64748b;border-radius:8px';
-satFusion.innerHTML='<summary>V4.9.3 衛星融合品質檢查（實驗）</summary><p>衛星修正權重：0%｜未驗證影像不影響預報。</p><button type="button">檢查衛星快照</button><p role="status"></p>';
-analysis.after(satFusion);
-satFusion.querySelector('button').onclick=async()=>{
- const btn=satFusion.querySelector('button'),msg=satFusion.querySelector('[role=status]');btn.disabled=true;
- try{
-  const read=async suffix=>{const r=await fetch('./satellite/O-B0030-002'+suffix+'.json',{cache:'no-store',signal:AbortSignal.timeout(8000)});if(!r.ok)throw Error('HTTP '+r.status);return r.json();};
-  const m=await read(''),p=await read('-previous').catch(()=>null);
-  const fmt=x=>Number.isFinite(Date.parse(x))?new Date(x).toLocaleString('zh-TW',{timeZone:'Asia/Taipei'}):'未確認';
-  const g=satelliteGate(m,Date.now(),Date.now());
-  msg.textContent='來源更新：'+fmt(m.source_last_modified)+'｜下載：'+fmt(m.downloaded_at)+'｜觀測：'+fmt(m.observation_at)+'｜前一影像：'+(p?fmt(p.source_last_modified):'尚未累積')+'｜地理定位：'+(m.geolocation_verified===true?'已驗證':'未驗證')+'｜太陽方向衛星遮蔽：未取得可信特徵｜雲層移動：未取得可信觀測時間及定位｜權重 '+g.weight+'%：'+g.reason;
- }catch(e){msg.textContent='衛星品質資料未同步：'+e.message+'｜權重 0%';}finally{btn.disabled=false;}
-};
 
 const aiPanel=document.createElement('details');aiPanel.style.cssText='margin:16px 0;padding:14px;border:1px solid #64748b;border-radius:8px';aiPanel.innerHTML='<summary>AI 實況回報與訓練資料（本機）</summary><p>獨立蒐集正負樣本，AI 權重 0%。不影響預報。</p><form><label>實況照片（本機處理）<input name="photo" type="file" accept="image/jpeg,image/png"></label><img data-preview hidden style="max-width:100%;max-height:200px"><p data-exif></p><fieldset style="border:0;padding:0;margin:8px 0"><legend>觀測日期時間（台灣 UTC+8，24小時制）</legend><div style="display:grid;grid-template-columns:minmax(0,2fr) minmax(0,1fr) minmax(0,1fr);gap:8px"><label>日期<input name="obsDate" type="date" required></label><label>小時<select name="obsHour" required></select></label><label>分鐘<select name="obsMinute" required></select></label></div><input name="observed" type="hidden"></fieldset><label>時段<select name="period"><option value="sunrise">晨間</option><option value="sunset">黃昏</option></select></label><label>緯度<input name="lat" type="number" step="any" min="21.1" max="27.1" required></label><label>經度<input name="lon" type="number" step="any" min="117.4" max="123" required></label><button type="button" data-action="location">將輸入座標定位至地圖</button><button type="button" data-action="from-map">從地圖選點帶入經緯度</button><label>實況強度<select name="grade" required><option value="">請選擇</option><option value="0">0 完全沒有</option><option value="1">1 微弱</option><option value="2">2 局部</option><option value="3">3 明顯</option><option value="4">4 大範圍</option><option value="5">5 極強</option></select></label><label>備註<input name="note" maxlength="500"></label><button type="submit">儲存實況樣本</button></form><p data-count></p><button type="button" data-action="export">匯出 JSON 訓練資料</button><button type="button" data-action="retry">重新配對待處理樣本（每次一筆）</button><p role="status"></p>';analysis.after(aiPanel);
 // Move existing controls without recreating them or losing listeners.
@@ -702,16 +654,6 @@ function parseBlend(raw){if(!raw||raw.schema_version!==1||raw.source!=='archived
 blendPanel.querySelector('[data-blend-file]').onchange=async e=>{const file=e.target.files[0];if(!file)return;blendReport=null;blendExport.disabled=true;blendResults.replaceChildren();try{if(file.size>5000000)throw Error('檔案超過5 MB');const raw=JSON.parse(await file.text()),rows=parseBlend(raw);blendReport={version:'4.7',model_id:raw.model_id,baseline_id:raw.baseline_id,lead_hours:raw.lead_hours,generated_at:new Date().toISOString(),operational_weight:0,provenance_verified:false,models:{}};for(const period of ['sunrise','sunset']){const m=optimizeBlend(rows.filter(r=>r.period===period));blendReport.models[period]=m;const box=document.createElement('section');box.style.cssText='border:1px solid #64748b;border-radius:8px;padding:10px;margin:8px 0';const line=s=>{const p=document.createElement('p');p.textContent=s;box.append(p);};line((period==='sunrise'?'晨間':'黃昏')+'｜'+m.samples+' 筆｜'+m.days+' 日');if(m.status==='insufficient')line('資料不足，建議 AI 權重 0%');else{line('搜尋權重 '+Math.round(m.search_weight*100)+'%｜研究建議 '+Math.round(m.recommended_weight*100)+'%');line('獨立驗證 '+m.test_samples+' 筆｜原始 MAE '+m.baseline_mae.toFixed(3)+'｜AI MAE '+m.ai_mae.toFixed(3)+'｜混合 MAE '+m.mixed_mae.toFixed(3));line(m.status==='fallback'?'未達改善門檻，退回原始演算法':'達研究門檻，仍不啟用正式預測');}blendResults.append(box);}blendExport.disabled=false;blendStatus.textContent='研究分析完成；匯入資料來源未經獨立查證，正式權重仍為0%';}catch(err){blendStatus.textContent='分析失敗：'+err.message;}finally{e.target.value='';}};
 blendExport.onclick=()=>{if(!blendReport)return;const url=URL.createObjectURL(new Blob([JSON.stringify(blendReport,null,2)],{type:'application/json'}));const a=document.createElement('a');a.href=url;a.download='firecloud-blend-research.json';a.click();setTimeout(()=>URL.revokeObjectURL(url),1000);};
 const lifecycle=document.createElement('details');lifecycle.innerHTML='<summary>V4.8 AI 持續學習與版本管理</summary><p>每週一台灣時間03:23排程訓練；GitHub 資料更新或手動執行亦可觸發。排程可能延遲。網站本機樣本不會自動上傳。</p><p>候選模型與報告依執行版本保存90天（受 GitHub 設定限制）。正式 AI 權重0%。</p><label>匯入 lifecycle.json<input type="file" accept=".json,application/json"></label><p role="status">等待模型版本報告</p><div data-lifecycle></div>';blendPanel.after(lifecycle);lifecycle.querySelector('input').onchange=async e=>{const f=e.target.files[0];if(!f)return;const status=lifecycle.querySelector('[role=status]'),body=lifecycle.querySelector('[data-lifecycle]');body.replaceChildren();try{if(f.size>1000000)throw Error('檔案過大');const r=JSON.parse(await f.text());if(r.version!=='4.8'||r.operational_weight!==0||!['sunrise','sunset'].every(p=>r.models?.[p]?.operational_approved===false&&['research_candidate','not_qualified'].includes(r.models[p].status)))throw Error('報告格式不符');const line=s=>{const p=document.createElement('p');p.textContent=s;body.append(p);};line('執行版本 '+String(r.run_id??'本機')+' / '+String(r.run_attempt??'1'));line('產生時間 '+String(r.generated_at??'未知'));for(const p of ['sunrise','sunset']){const m=r.models[p];line((p==='sunrise'?'晨間':'黃昏')+'｜'+(m.status==='research_candidate'?'研究候選':'未達研究門檻')+'｜MAE '+(Number.isFinite(m.mae)?m.mae.toFixed(3):'—')+'｜基準 '+(Number.isFinite(m.baseline_mae)?m.baseline_mae.toFixed(3):'—'));}status.textContent='已載入版本報告，來源未獨立驗證；未啟用模型';}catch(err){status.textContent='讀取失敗：'+err.message;}finally{e.target.value='';}};
-async function latestSatellite(){
- const stamp=Date.now(),opts={cache:'no-store',signal:AbortSignal.timeout(20000)};
- try{const r=await fetch('https://cwaopendata.s3.ap-northeast-1.amazonaws.com/Observation/O-B0030-002.jpg?t='+stamp,opts);if(!r.ok)throw Error('HTTP '+r.status);const blob=await r.blob();if(blob.size>10000000||!blob.type.startsWith('image/'))throw Error('Invalid image');return {blob,source:'CWA 官方即時端點',updated:r.headers.get('Last-Modified'),downloaded:null};}catch{}
- const [r,m]=await Promise.all([fetch('./satellite/O-B0030-002.jpg?t='+stamp,opts),fetch('./satellite/O-B0030-002.json?t='+stamp,opts).catch(()=>null)]);
- if(!r.ok)throw Error('衛星 HTTP '+r.status);const meta=m?.ok?await m.json().catch(()=>({})):{};return {blob:await r.blob(),source:'網站備援快照',updated:meta.source_last_modified||null,downloaded:meta.downloaded_at||null};
-}
-const satAI=document.createElement('details');satAI.style.cssText='margin:12px 0;padding:12px;border:1px solid #64748b;border-radius:8px';satAI.innerHTML='<summary>V4.4 衛星影像特徵分析（實驗）</summary><p>CWA 東亞紅外線色調強化 JPG：分析原圖色階，不代表雲量、雲頂溫度或地理定位。未確認觀測時間，不與歷史照片自動配對。</p><button type="button" data-scan>分析最新衛星快照</button><p data-sat-status role="status"></p><canvas data-sat-preview style="width:100%;max-width:640px;height:auto" hidden></canvas><div data-sat-results></div><button type="button" data-sat-export disabled>匯出衛星特徵 JSON</button>';aiPanel.after(satAI);const satStatus=satAI.querySelector('[data-sat-status]'),satPreview=satAI.querySelector('canvas'),satExport=satAI.querySelector('[data-sat-export]');let satFeatures=null;
-function satellitePixelStats(p,w,x0,y0,x1,y1){let n=0,sum=0,sum2=0,bright=0,dark=0,chromatic=0,edge=0,edges=0;const bins=Array(8).fill(0);const lum=i=>.2126*p[i]+.7152*p[i+1]+.0722*p[i+2];for(let y=y0;y<y1;y++)for(let x=x0;x<x1;x++){const i=(y*w+x)*4;if(p[i+3]<128)continue;const l=lum(i),max=Math.max(p[i],p[i+1],p[i+2]),min=Math.min(p[i],p[i+1],p[i+2]);n++;sum+=l;sum2+=l*l;bins[Math.min(7,Math.floor(l/32))]++;if(l>=192)bright++;if(l<64)dark++;if(max-min>=40)chromatic++;if(x>x0&&p[i-1]>=128){edge+=Math.abs(l-lum(i-4));edges++;}if(y>y0&&p[i-w*4+3]>=128){edge+=Math.abs(l-lum(i-w*4));edges++;}}const round=v=>Math.round(v*100)/100,pct=v=>n?round(100*v/n):null;return {pixels:n,mean_luma:n?round(sum/n):null,luma_std:n?round(Math.sqrt(Math.max(0,sum2/n-(sum/n)**2))):null,bright_pct:pct(bright),dark_pct:pct(dark),chromatic_pct:pct(chromatic),mean_neighbor_difference:edges?round(edge/edges):null,luma_histogram:bins.map(pct)};}
-satAI.querySelector('[data-scan]').onclick=async()=>{const btn=satAI.querySelector('[data-scan]');btn.disabled=true;satExport.disabled=true;satFeatures=null;satPreview.hidden=true;satAI.querySelector('[data-sat-results]').replaceChildren();satStatus.textContent='讀取衛星快照…';try{const snap=await latestSatellite(),bitmap=await createImageBitmap(snap.blob);const scale=Math.min(1,640/Math.max(bitmap.width,bitmap.height));satPreview.width=Math.max(1,Math.round(bitmap.width*scale));satPreview.height=Math.max(1,Math.round(bitmap.height*scale));const ctx=satPreview.getContext('2d');ctx.drawImage(bitmap,0,0,satPreview.width,satPreview.height);bitmap.close();const w=satPreview.width,h=satPreview.height,p=ctx.getImageData(0,0,w,h).data;const regions=[];for(let y=0;y<3;y++)for(let x=0;x<3;x++){regions.push({row:y+1,column:x+1,...satellitePixelStats(p,w,Math.floor(x*w/3),Math.floor(y*h/3),Math.floor((x+1)*w/3),Math.floor((y+1)*h/3))});}satFeatures={schema_version:1,source:'CWA O-B0030-002 enhanced infrared JPEG',method:'image-space-luma-rgb-v1',observation_at:null,source_last_modified:snap.updated,downloaded_at:snap.downloaded,delivery_source:snap.source,analyzed_at:new Date().toISOString(),image_width:w,image_height:h,geolocation_verified:false,whole_image:satellitePixelStats(p,w,0,0,w,h),regions};const f=satFeatures.whole_image;const result=satAI.querySelector('[data-sat-results]');const summary=document.createElement('p');summary.textContent='全圖亮度 '+f.mean_luma+'/255｜高亮 '+f.bright_pct+'%｜暗色 '+f.dark_pct+'%｜彩色 '+f.chromatic_pct+'%｜亮度標準差 '+f.luma_std+'｜紋理差 '+f.mean_neighbor_difference;result.append(summary);const grid=document.createElement('div');grid.style.cssText='display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:5px';for(const r of regions){const cell=document.createElement('div');cell.style.cssText='border:1px solid #64748b;padding:5px;font-size:12px';cell.textContent='區 '+r.row+'-'+r.column+'｜高亮 '+r.bright_pct+'%｜亮度 '+r.mean_luma;grid.append(cell);}result.append(grid);ctx.strokeStyle='#fff';ctx.lineWidth=1;for(let i=1;i<3;i++){ctx.beginPath();ctx.moveTo(w*i/3,0);ctx.lineTo(w*i/3,h);ctx.moveTo(0,h*i/3);ctx.lineTo(w,h*i/3);ctx.stroke();}satPreview.hidden=false;satExport.disabled=false;const stamp=snap.updated||snap.downloaded,ms=Date.parse(stamp);satStatus.textContent='分析完成｜'+snap.source+'｜'+(Number.isFinite(ms)?(snap.updated?'來源更新：':'快照下載：')+new Date(ms).toLocaleString('sv-SE',{timeZone:'Asia/Taipei'})+(Date.now()-ms>3600000?'（超過1小時，可能過期）':''):'來源時間未確認')+'｜非觀測時間，不供預測融合';}catch(e){satStatus.textContent='衛星分析失敗：'+e.message;}finally{btn.disabled=false;}};
-satExport.onclick=()=>{if(!satFeatures)return;const url=URL.createObjectURL(new Blob([JSON.stringify(satFeatures,null,2)],{type:'application/json'}));const a=document.createElement('a');a.href=url;a.download='firecloud-satellite-features.json';a.click();setTimeout(()=>URL.revokeObjectURL(url),1000);};
 map.on('click',e=>inspect(e.latlng));
 function parseGps(value){
  const m=String(value).trim().match(/^([+-]?(?:\d+(?:\.\d+)?|\.\d+))(?:\s*[,，]\s*|\s+)([+-]?(?:\d+(?:\.\d+)?|\.\d+))$/);
