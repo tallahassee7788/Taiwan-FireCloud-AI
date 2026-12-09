@@ -77,6 +77,13 @@ jobs:
           if datetime.fromisoformat(current["checked_at"]) >= datetime.fromisoformat(health["checked_at"]):
               sys.exit(0)
           stations = json.loads((src / "cwa.json").read_text())["stations"]
+          # A stale checkout must not downgrade a newer, still-fresh published snapshot.
+          if health["status"] != "healthy":
+              live = json.loads((dst / "cwa.json").read_text())["stations"]
+              now = datetime.now(timezone.utc)
+              if current["status"] == "healthy" and len(live) == current["fresh_stations"] > 0 and all(-10 <= (now-datetime.fromisoformat(s["observed_at"])).total_seconds()/60 <= 180 and s.get("humidity_pct") is not None for s in live):
+                  print("Preserving newer valid CWA snapshot and health")
+                  sys.exit(0)
           if health["status"] == "healthy":
               assert len(stations) == health["fresh_stations"] > 0
               now = datetime.now(timezone.utc)
