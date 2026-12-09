@@ -2,7 +2,7 @@ name: D1 V1.2 CWA station ingestion
 on:
   workflow_dispatch:
   schedule:
-    - cron: '19 */2 * * *'
+    - cron: '19 * * * *'
   push:
     branches: [main]
     paths:
@@ -30,7 +30,8 @@ jobs:
       - name: Fetch weather
         env:
           CWA_API_KEY: ${{ secrets.CWA_API_KEY }}
-          CWA_DATASET_IDS: O-A0001-001
+          CWA_DATASET_IDS: O-A0003-001
+        continue-on-error: true
         run: python -m backend.cwa.fetch
       - name: Test D1 and import
         env:
