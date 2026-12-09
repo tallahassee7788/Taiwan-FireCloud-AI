@@ -304,27 +304,6 @@ async function refreshValidation(){
 }
 validationPanel.querySelector('button').onclick=refreshValidation;validationPanel.addEventListener('toggle',()=>{if(validationPanel.open)refreshValidation();});
 
-const qualityPanel=document.createElement('details');
-qualityPanel.innerHTML='<summary>V4.9.3.11 衛星歷史品質與可信度（實驗）</summary><p>15／30／60分鐘各容許±5分鐘；至少30筆、7個台灣日期、覆蓋20%。可信指標採每日分組 Hoeffding 下界（假設不同日期獨立），不是火燒雲機率。</p><button type="button">更新品質報告</button><div role="status"></div>';
-validationPanel.after(qualityPanel);
-async function refreshQuality(){
- const out=qualityPanel.querySelector('[role=status]');out.textContent='讀取品質報告…';
- try{
- const res=await fetch('./satellite/motion/quality.json',{cache:'no-store',signal:AbortSignal.timeout(8000)});if(!res.ok)throw Error('品質報告尚未發布');
- const j=await res.json();if(!['V4.9.3.9','V4.9.3.11'].includes(j.version)||!Array.isArray(j.groups))throw Error('報告版本不符');
- out.textContent='衛星融合權重 0%｜'+(j.prospective_only?'預先封存驗證':'舊版回溯驗證');
- const a=j.acquisition,b=j.resources;const info=document.createElement('p');info.textContent=(a?'最近取得延遲 '+(a.latest_delay_seconds/60).toFixed(1)+'分｜首次取得延遲中位數 '+(a.median_first_seen_seconds/60).toFixed(1)+'分｜'+a.samples.length+'筆':'尚無延遲統計')+(b?'｜每日封存 '+(b.budget?.payload_bytes??0)+' / '+b.daily_payload_limit+' Bytes｜排程 '+b.scheduled_runs_per_day+'次/日｜帳號剩餘額度未知':'');out.append(info);
- for(const g of j.groups){
- const p=document.createElement('p'),pct=x=>Number.isFinite(x)?(100*x).toFixed(1)+'%':'資料不足';
- p.textContent=g.lead_minutes+'分鐘｜'+g.count+'筆／'+g.days+'日｜平均改善 '+pct(g.mean_skill)+'｜優於靜止 '+pct(g.win_rate)+'｜可信下界 '+pct(g.confidence_lower)+'｜'+(!g.calibration_ready?'樣本不足':g.degraded?'退化警示':'未觸發退化警示');out.append(p);
- const rows=g.trend.filter(x=>Number.isFinite(x.skill));if(!rows.length)continue;
- const cv=document.createElement('canvas');cv.width=320;cv.height=100;cv.style.cssText='width:100%;max-width:480px';cv.setAttribute('aria-label',g.lead_minutes+'分鐘歷史改善率趨勢');out.append(cv);
- const ctx=cv.getContext('2d'),lo=Math.min(-.1,...rows.map(x=>x.skill)),hi=Math.max(.1,...rows.map(x=>x.skill)),y=x=>85-70*(x-lo)/(hi-lo);
- ctx.strokeStyle='#94a3b8';ctx.beginPath();ctx.moveTo(10,y(0));ctx.lineTo(310,y(0));ctx.stroke();ctx.strokeStyle='#38bdf8';ctx.fillStyle='#38bdf8';ctx.beginPath();rows.forEach((r,i)=>{const x=10+300*i/Math.max(1,rows.length-1);if(i)ctx.lineTo(x,y(r.skill));else ctx.moveTo(x,y(r.skill));});ctx.stroke();rows.forEach((r,i)=>{ctx.beginPath();ctx.arc(10+300*i/Math.max(1,rows.length-1),y(r.skill),2,0,Math.PI*2);ctx.fill();});ctx.fillStyle='#94a3b8';ctx.fillText('0%',0,y(0)-3);
- }
- }catch(e){out.textContent=e.message;}
-}
-const solarPanel=document.createElement('details');solarPanel.innerHTML='<summary>V4.9.3.13 天文與攝影黃金時段地圖</summary><div role="status">展開讀取時間表</div><div class="solar-map" style="height:280px"></div>';qualityPanel.after(solarPanel);
 function solarPositionNow(lat,lon,now=new Date()){
  const local=new Date(now.getTime()+8*3600000),year=local.getUTCFullYear(),n=(Date.UTC(year,local.getUTCMonth(),local.getUTCDate())-Date.UTC(year,0,1))/86400000;
  const g=2*Math.PI*n/((year%4===0&&(year%100!==0||year%400===0))?366:365),eq=229.18*(.000075+.001868*Math.cos(g)-.032077*Math.sin(g)-.014615*Math.cos(2*g)-.040849*Math.sin(2*g)),dec=.006918-.399912*Math.cos(g)+.070257*Math.sin(g)-.006758*Math.cos(2*g)+.000907*Math.sin(2*g)-.002697*Math.cos(3*g)+.00148*Math.sin(3*g);
@@ -365,8 +344,7 @@ function lightLowAt(lat,lon,ms){
  }
  return w?sum/w:null;
 }
-const lightPanel=document.createElement('details');lightPanel.innerHTML='<summary>V4.9.3.14.1 太陽光路與地形（實驗）</summary><button type="button">更新獨立分析圖層</button><div role="status">不影響正式預測；展開後更新。</div>';solarPanel.after(lightPanel);
-const lightLayer=L.layerGroup();let lightDem=null,lightBusy=false;
+let lightDem=null;
 let demLoading=null;
 async function ensureLightDem(){
  if(lightDem)return lightDem;
@@ -374,40 +352,7 @@ async function ensureLightDem(){
  return lightDem;})().finally(()=>{demLoading=null;});
  return demLoading;
 }
-async function refreshLight(){
- if(lightBusy||!lightPanel.open)return;lightBusy=true;
- const out=lightPanel.querySelector('[role=status]');
- try{
-  await ensureLightDem();
-  lightLayer.clearLayers();if(!map.hasLayer(lightLayer))lightLayer.addTo(map);
-  const ms=targetTime();if(!Number.isFinite(ms))throw Error('所選日期尚無晨昏資料');
-  out.textContent='選定時間的太陽位置｜約3公里顯示網格，非氣象原生解析度｜DEM '+(lightDem?lightDem.source:'未提供，地形未知')+'｜地面遮蔽圖：紅=地形遮蔽、深藍=地球陰影、黃=取樣未遮蔽、灰=未知｜雲層高度為假設，不是實測';
-  // Canvas-free bounded grid, independent of official score.
-  for(let y=21.9;y<=26.4;y+=.027)for(let x=118.2;x<=122.1;x+=.03){
-   const p=solarPositionNow(y,x,new Date(ms));
-   if(Math.abs(p.alt)>18)continue;
-   // Only show grid close to existing Taiwan sampling locations.
-   if(!points.slice(0,localCount).some(([a,b])=>Math.hypot(y-a,x-b)<.18))continue;
-   const ground=lightDemAt(lightDem,y,x);const t=ground===null?{state:'unknown'}:lightTerrain(lightDem,y,x,p,ground+2);const color=t.state==='earth_shadow'?'#334155':t.state==='blocked'?'#dc2626':t.state==='sampled_clear'?'#eab308':'#94a3b8';L.circleMarker([y,x],{radius:2,stroke:false,fillColor:color,fillOpacity:.65,interactive:false}).addTo(lightLayer);
-  }
-  if(!lightPanel.open){map.removeLayer(lightLayer);return;}
-  if(!selected)return;
-  const {lat,lng:lon}=selected,p=solarPositionNow(lat,lon,new Date(ms)),ground=lightDemAt(lightDem,lat,lon);
-  const line=document.createElement('p');line.textContent='選點太陽高度 '+p.alt.toFixed(2)+'°｜方位 '+p.az.toFixed(2)+'°｜地面高程 '+(ground===null?'未知':ground+'m');out.append(line);
-  for(const height of [3000,8000]){
-   const t=lightTerrain(lightDem,lat,lon,p,height),row=document.createElement('p');row.textContent='假設雲高 '+height/1000+'km｜地形 '+t.state+'｜有效地形取樣 '+t.count+'/300';out.append(row);
-   for(const km of [50,100,150,300]){
-    const [y,x]=irDestination(lat,lon,p.az,km),h=lightRayHeight(height,p.alt,km),low=lightLowAt(y,x,ms),node=document.createElement('div');
-    node.textContent=km+'km｜光路海拔 '+(h===null?'未知':Math.round(h)+'m')+'｜低雲量 '+(low===null?'未知':low.toFixed(0)+'%')+'｜'+(h===null?'未知':h<0?'地球遮光':h<=2000?'可能穿越假設低雲層':'高於假設2km低雲上界');
-    out.append(node);L.circleMarker([y,x],{radius:5,color:'#f59e0b',fillOpacity:.6}).bindTooltip(node.textContent).addTo(lightLayer);
-   }
-  }
-  L.polyline([[lat,lon],irDestination(lat,lon,p.az,300)],{color:'#f59e0b',dashArray:'4 6'}).addTo(lightLayer);
- }catch(e){out.textContent=e.message;}finally{lightBusy=false;}
-}
-lightPanel.querySelector('button').onclick=refreshLight;
-lightPanel.addEventListener('toggle',()=>{if(lightPanel.open)refreshLight();else map.removeLayer(lightLayer);});
-map.on('click',()=>{if(lightPanel.open)refreshLight();});
+// Shared DEM loader ends here.
 // V4.9.4 shadow-mode fusion: never writes official samples or score.
 function comparisonBlend(rows){
  const valid=rows.filter(r=>Number.isFinite(r.age)&&r.age>=0&&r.age<24&&Number.isFinite(r.distance)&&r.distance>=0&&r.distance<=35&&Array.isArray(r.v)&&r.v.length===6&&r.v.every(Number.isFinite)&&r.v.slice(0,4).every(x=>x>=0&&x<=100)&&r.v[4]>=-80&&r.v[4]<=60&&r.v[5]>=0);
@@ -439,7 +384,7 @@ function shadowTexture(sectors,quality,lead){
  const valid=sectors.filter(x=>x.count>=4&&Number.isFinite(x.mean));
  return {mean:valid.length>=2?valid.reduce((a,b)=>a+b.mean,0)/valid.length:null,coverage:valid.length/4,weight:0,validated:!!(quality?.prospective_only&&g?.calibration_ready&&g.confidence_lower>.5&&!g.degraded)};
 }
-const multiPanel=document.createElement('details');multiPanel.innerHTML='<summary>V4.9.4 多來源動態融合（實驗）</summary><button type="button">更新選點比較</button><div role="status">選擇地圖位置後更新；正式權重不變。</div>';lightPanel.after(multiPanel);
+const multiPanel=document.createElement('details');multiPanel.innerHTML='<summary>V4.9.4 多來源動態融合（實驗）</summary><button type="button">更新選點比較</button><div role="status">選擇地圖位置後更新；正式權重不變。</div>';validationPanel.after(multiPanel);
 let multiBusy=false,multiPending=false;
 async function refreshMulti(){
  if(!multiPanel.open)return;if(multiBusy){multiPending=true;return;}multiBusy=true;const out=multiPanel.querySelector('[role=status]');
@@ -486,9 +431,6 @@ async function refreshMulti(){
  }catch(e){out.textContent='比較資料不可用：'+e.message;}finally{multiBusy=false;if(multiPending){multiPending=false;refreshMulti();}}
 }
 multiPanel.querySelector('button').onclick=refreshMulti;multiPanel.addEventListener('toggle',refreshMulti);map.on('click',()=>queueMicrotask(refreshMulti));date.addEventListener('change',refreshMulti);period.addEventListener('change',refreshMulti);
-let solarMap=null,solarMarkers=null,solarTimer=null;
-solarPanel.addEventListener('toggle',async()=>{clearInterval(solarTimer);if(!solarPanel.open)return;const out=solarPanel.querySelector('[role=status]');try{const get=async n=>{const r=await fetch('./satellite/motion/'+n,{cache:'no-store',signal:AbortSignal.timeout(8000)});if(!r.ok)throw Error('時間表尚未發布');return r.json();};const j=await get('solar-plan.json');if(!solarPanel.open)return;out.textContent='天文近似值｜UTC+8｜延遲緩衝 '+(j.delay_buffer_minutes??0)+'分｜黃金時段太陽高度 −4° 至 +6°';const fmt=s=>new Date(s).toLocaleTimeString('zh-TW',{timeZone:'Asia/Taipei',hour:'2-digit',minute:'2-digit',hour12:false});if(!solarMap){solarMap=L.map(solarPanel.querySelector('.solar-map')).setView([24,120],6);L.tileLayer('https://tile.openstreetmap.org/{z}/{x}/{y}.png',{attribution:'© OpenStreetMap contributors'}).addTo(solarMap);solarMarkers=L.layerGroup().addTo(solarMap);}solarMap.invalidateSize();solarMarkers.clearLayers();const live=[];for(const day of [j.today,j.tomorrow]){const p=document.createElement('p');p.textContent=day.date+'｜'+day.windows.map(w=>(w.event==='sunrise'?'晨':'昏')+' '+fmt(w.start)+'–'+fmt(w.end)).join('｜');out.append(p);for(const [name,s] of Object.entries(day.sites)){if(!Number.isFinite(s.lat)||!s.golden_morning_start)continue;const line=document.createElement('div');const desc=name+'｜天文/航海/民用曙光 '+[s.astronomical_dawn,s.nautical_dawn,s.civil_dawn].map(fmt).join('/')+'｜日出 '+fmt(s.sunrise)+'｜晨金 '+fmt(s.golden_morning_start)+'–'+fmt(s.golden_morning_end)+'｜昏金 '+fmt(s.golden_evening_start)+'–'+fmt(s.golden_evening_end)+'｜日落 '+fmt(s.sunset)+'｜民用/航海/天文暮光 '+[s.civil_dusk,s.nautical_dusk,s.astronomical_dusk].map(fmt).join('/');line.textContent=desc;out.append(line);if(day===j.today){const marker=L.circleMarker([s.lat,s.lon],{radius:7}).addTo(solarMarkers);live.push({marker,s,desc});}}}const tick=()=>{for(const {marker,s,desc} of live){const pos=solarPositionNow(s.lat,s.lon),node=document.createElement('div');node.textContent=desc+'｜即時高度 '+pos.alt.toFixed(1)+'° 方位 '+pos.az.toFixed(1)+'°';marker.setStyle({color:pos.alt>=-4&&pos.alt<=6?'#f59e0b':'#64748b'});marker.bindPopup(node);}};tick();solarTimer=setInterval(tick,60000);const b=await get('request-budget.json');const p=document.createElement('p');p.textContent=b.day+'｜metadata '+b.metadata_requests+'/40｜影像 '+b.image_requests+'/20｜重複跳過 '+b.duplicate_skips;out.append(p);}catch(e){const p=document.createElement('p');p.textContent=e.message;out.append(p);}});
-qualityPanel.querySelector('button').onclick=refreshQuality;qualityPanel.addEventListener('toggle',()=>{if(qualityPanel.open)refreshQuality();});
 
 motionPanel.append(document.createTextNode('速度色階：藍 <10、綠 10–30、黃 30–60、橙 60–100、紅 ≥100 km/h；品質越高越不透明；每32像素格保留一筆。'));
 
@@ -572,7 +514,7 @@ function satelliteGate(meta,now,event){
 
 const aiPanel=document.createElement('details');aiPanel.style.cssText='margin:16px 0;padding:14px;border:1px solid #64748b;border-radius:8px';aiPanel.innerHTML='<summary>AI 實況回報與訓練資料（本機）</summary><p>獨立蒐集正負樣本，AI 權重 0%。不影響預報。</p><form><label>實況照片（本機處理）<input name="photo" type="file" accept="image/jpeg,image/png"></label><img data-preview hidden style="max-width:100%;max-height:200px"><p data-exif></p><fieldset style="border:0;padding:0;margin:8px 0"><legend>觀測日期時間（台灣 UTC+8，24小時制）</legend><div style="display:grid;grid-template-columns:minmax(0,2fr) minmax(0,1fr) minmax(0,1fr);gap:8px"><label>日期<input name="obsDate" type="date" required></label><label>小時<select name="obsHour" required></select></label><label>分鐘<select name="obsMinute" required></select></label></div><input name="observed" type="hidden"></fieldset><label>時段<select name="period"><option value="sunrise">晨間</option><option value="sunset">黃昏</option></select></label><label>緯度<input name="lat" type="number" step="any" min="21.1" max="27.1" required></label><label>經度<input name="lon" type="number" step="any" min="117.4" max="123" required></label><button type="button" data-action="location">將輸入座標定位至地圖</button><button type="button" data-action="from-map">從地圖選點帶入經緯度</button><label>實況強度<select name="grade" required><option value="">請選擇</option><option value="0">0 完全沒有</option><option value="1">1 微弱</option><option value="2">2 局部</option><option value="3">3 明顯</option><option value="4">4 大範圍</option><option value="5">5 極強</option></select></label><label>備註<input name="note" maxlength="500"></label><button type="submit">儲存實況樣本</button></form><p data-count></p><button type="button" data-action="export">匯出 JSON 訓練資料</button><button type="button" data-action="retry">重新配對待處理樣本（每次一筆）</button><p role="status"></p>';analysis.after(aiPanel);
 // Move existing controls without recreating them or losing listeners.
-aiPanel.before(fusionControl,cwaHealth,validationPanel,qualityPanel,solarPanel,lightPanel,multiPanel);
+aiPanel.before(fusionControl,cwaHealth,validationPanel,multiPanel);
 const aiForm=aiPanel.querySelector('form'), aiMsg=aiPanel.querySelector('[role=status]'), aiKey='firecloud-observations-v1';let aiRows=[];try{const v=JSON.parse(localStorage.getItem(aiKey)||'[]');if(Array.isArray(v))aiRows=v;}catch{aiMsg.textContent='無法讀取舊樣本';}
 function aiCount(){aiPanel.querySelector('[data-count]').textContent='本機樣本：'+aiRows.length+' 筆｜已配對氣象：'+aiRows.filter(x=>x.weather_features).length+' 筆｜人工已驗證：'+aiRows.filter(x=>x.verified===true).length+' 筆';if(aiPanel.querySelector('[data-dataset]'))datasetRefresh();if(aiPanel.querySelector('[data-training-count]'))updateTrainingCount();}aiCount();const obsDate=aiForm.elements.obsDate,obsHour=aiForm.elements.obsHour,obsMinute=aiForm.elements.obsMinute;for(const [el,n] of [[obsHour,24],[obsMinute,60]]){for(let i=0;i<n;i++){const v=String(i).padStart(2,'0');el.add(new Option(v,v));}}function syncObserved(){aiForm.elements.observed.value=obsDate.value+'T'+obsHour.value+':'+obsMinute.value;}function setObserved(ms){const t=new Date(ms+28800000).toISOString();obsDate.value=t.slice(0,10);obsHour.value=t.slice(11,13);obsMinute.value=t.slice(14,16);syncObserved();}for(const el of [obsDate,obsHour,obsMinute])el.addEventListener('change',syncObserved);setObserved(Date.now());aiForm.elements.period.value=period.value;
 aiPanel.querySelector('[data-action=location]').onclick=()=>{const a=aiForm.elements.lat,b=aiForm.elements.lon;if(!a.value.trim()||!b.value.trim()||!a.checkValidity()||!b.checkValidity()){aiMsg.textContent='請輸入有效的經緯度';return;}const ll=L.latLng(Number(a.value),Number(b.value));selected=ll;map.setView(ll,Math.max(map.getZoom(),10));inspect(ll);aiMsg.textContent='已定位至輸入座標，原始經緯度保持不變';};
