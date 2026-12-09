@@ -2,12 +2,14 @@ name: V4.9.3.13 satellite motion validation
 on:
   workflow_dispatch:
   schedule:
-    - cron: '26 6-12,18-22 * 5-8 *'
+    # Keep 20 scheduled slots/day; reserve four for daytime motion pairs (Taiwan 13:11–14:41).
+    - cron: '26 6-10,20-22 * 5-8 *'
     - cron: '11,41 9-10,20-21 * 5-8 *'
-    - cron: '26 4-10,19-23 * 11,12,1,2 *'
+    - cron: '26 5-9,20-22 * 11,12,1,2 *'
     - cron: '11,41 7-8,22-23 * 11,12,1,2 *'
-    - cron: '26 5-11,19-23 * 3,4,9,10 *'
+    - cron: '26 6-10,20-22 * 3,4,9,10 *'
     - cron: '11,41 8-9,21-22 * 3,4,9,10 *'
+    - cron: '11,41 5-6 * * *'
   push:
     branches: [main]
     paths: ['backend/weather/satellite_solar.py', 'backend/weather/satellite_motion.py', 'backend/weather/satellite_collect.py', 'backend/weather/satellite_quality.py', 'backend/weather/satellite_prospective.py', '.github/workflows/satellite_motion.yml']
@@ -156,8 +158,9 @@ jobs:
           print('SOLAR_REGRESSION passed')
           PY
       - name: Collect real frames
+        if: github.event_name != 'push'
         env:
-          SATELLITE_SCHEDULED: ${{ github.event_name == 'schedule' }}
+          SATELLITE_SCHEDULED: ${{ github.event_name == 'schedule' && github.event.schedule != '11,41 5-6 * * *' }}
           CWA_API_KEY: ${{ secrets.CWA_API_KEY }}
         run: python backend/weather/satellite_collect.py
       - name: Quality report regression
