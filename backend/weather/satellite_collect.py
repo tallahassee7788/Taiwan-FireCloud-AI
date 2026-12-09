@@ -152,7 +152,12 @@ def run():
 if __name__=="__main__":
     try: run()
     except Exception as e:
-        (P/"vectors.json").write_text(json.dumps(dict(verified=False,vectors=[],reason=type(e).__name__)))
+        # A transient collection failure must not erase the last successful snapshot.
+        # The frontend independently rejects stale or untrusted vectors.
+        failure=P/"collection-error.json"
+        failure.write_text(json.dumps(dict(checked_at=dt.datetime.now(dt.timezone.utc).isoformat(),reason=type(e).__name__)))
+        if not (P/"vectors.json").exists():
+            (P/"vectors.json").write_text(json.dumps(dict(verified=False,vectors=[],reason=type(e).__name__)))
         # Preserve the traceback for diagnosis; do not log exception messages that may contain credentials.
         import traceback
         traceback.print_tb(e.__traceback__)
