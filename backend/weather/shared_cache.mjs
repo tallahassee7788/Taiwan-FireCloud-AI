@@ -155,6 +155,13 @@ console.log('Forecast cached and verified:',out.length,'points');
   await query("UPDATE app_config SET value=? WHERE key=?",[String(used+estimatedCost+comparisonCost),quotaKey]);
   publishQuota(used+estimatedCost+comparisonCost,'comparison_reserved');
   let models={};try{const previous=JSON.parse(fs.readFileSync(dir+'/comparison.json','utf8'));if(JSON.stringify(previous.points)===JSON.stringify(comparisonPoints))for(const [k,v] of Object.entries(previous.models||{}))if(['gfs_seamless','ecmwf_ifs025'].includes(k)&&Number.isFinite(v.fetched)&&now-v.fetched<86400000&&v.records?.length===comparisonPoints.length)models[k]=v;}catch{}
+  const modelStatus={};
+  function publishComparison(){
+   const comparison=JSON.stringify({version:'V4.9.4',points:comparisonPoints,models,experimental:true});
+   if(Buffer.byteLength(comparison)>3000000)throw Error('Comparison snapshot size limit');
+   fs.writeFileSync(dir+'/comparison.json.tmp',comparison);fs.renameSync(dir+'/comparison.json.tmp',dir+'/comparison.json');
+   fs.writeFileSync(dir+'/comparison-status.json',JSON.stringify({checked_at:new Date().toISOString(),models:modelStatus}));
+  }
   for(const model of ['gfs_seamless','ecmwf_ifs025']){
    try{
     const records=[];
@@ -162,16 +169,16 @@ console.log('Forecast cached and verified:',out.length,'points');
      const p=comparisonPoints.slice(i,i+20),q=new URLSearchParams({latitude:p.map(x=>x[0]).join(','),longitude:p.map(x=>x[1]).join(','),hourly:comparisonFields.join(','),models:model,timezone:'Asia/Taipei',forecast_days:'4'});
      const r=await pacedForecast(q,p.length*2);
      if(r.status===429){await recordRateLimit(r);throw Error('rate_limit');}
-     if(!r.ok)throw Error('HTTP '+r.status);
+     if(!r.ok){let detail='';try{const body=await r.json();detail=String(body.reason||body.error||'').slice(0,300);}catch{}throw Error('HTTP '+r.status+(detail?' '+detail:''));}
      const j=await r.json(),a=Array.isArray(j)?j:[j];
      if(a.length!==p.length||a.some(x=>!Array.isArray(x.hourly?.time)||!comparisonFields.every(f=>Array.isArray(x.hourly[f])&&x.hourly[f].length===x.hourly.time.length)))throw Error('schema');
      records.push(...a);
     }
     models[model]={fetched:Date.now(),records};
-   }catch(e){console.log('Comparison unavailable',model,e.name,e.message,'cause:',e.cause?.code||e.cause?.name||'none');if(e.message==='rate_limit')break;}
+    modelStatus[model]={status:'success',fetched:models[model].fetched,points:records.length};
+   }catch(e){modelStatus[model]={status:'failed',reason:String(e.message).slice(0,350),cause:e.cause?.code||e.cause?.name||null,cached_at:models[model]?.fetched||null};console.log('Comparison unavailable',model,e.name,e.message,'cause:',e.cause?.code||e.cause?.name||'none');if(e.message==='rate_limit'){if(model==='gfs_seamless')modelStatus.ecmwf_ifs025={status:'skipped_rate_limit',cached_at:models.ecmwf_ifs025?.fetched||null};publishComparison();break;}}
+   publishComparison();
   }
-  const comparison=JSON.stringify({version:'V4.9.4',points:comparisonPoints,models,experimental:true});
-  if(Buffer.byteLength(comparison)<=3000000)fs.writeFileSync(dir+'/comparison.json',comparison);
  }
 
 }catch(e){console.log('Forecast refresh failed; retaining previous published snapshot:',e.message);process.exitCode=2;}
