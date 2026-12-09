@@ -17,7 +17,9 @@ jobs:
           node <<'JS'
           const fs=require('fs'),assert=require('assert'),vm=require('vm');
           const c=fs.readFileSync('frontend/app.js','utf8');
-          const s=c.slice(c.indexOf('function irArrowScale'),c.indexOf('const irPanel='));
+          const start=c.indexOf('function irArrowScale'),end=c.indexOf('// Satellite fusion gate:');
+          assert(start>=0&&end>start,'Shared satellite helper boundaries missing');
+          const s=c.slice(start,end);
           const ctx={};vm.createContext(ctx);vm.runInContext(s,ctx);
           const {irDestination,irSolarAz,irSample,irSector,irVector,irConfidence,irAnimationFrame}=ctx;
           const gray=new Uint8Array(292500).fill(100);
@@ -46,12 +48,10 @@ jobs:
           assert.equal(ctx.irArrowScale(0),0);
           assert.equal(ctx.irArrowScale(NaN),0);
           // V4.9.4 intentionally removed dynamic playback (bce6f98).
-          // Retain numerical animation tests and verify the remaining map integration.
+          // The three experimental panels and their dedicated handlers were removed.
           assert(!c.includes("animControl.addTo(map)"));
-          assert(c.includes("irRays=L.layerGroup().addTo(map)"));
-          assert(c.includes("irRays.clearLayers()"));
-          assert(c.includes(".addTo(irRays)"));
-          console.log('Arrow cap and retained static map integration source checks passed');
+          for(const marker of ['衛星影像特徵分析（實驗）','衛星融合品質檢查（實驗）','太陽方向衛星分析（實驗）','const satAI=','const satFusion=','const irPanel=','refreshIR','irRays','latestSatellite','satellitePixelStats']) assert(!c.includes(marker),'Removed feature remains: '+marker);
+          console.log('Arrow cap and removed experimental panel source checks passed');
           console.log('Confidence and animation regression passed');
           console.log('Direction sampling and missing-data regression passed');
           JS
