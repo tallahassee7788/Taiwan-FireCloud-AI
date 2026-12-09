@@ -1,6 +1,6 @@
 // V1.4 experimental non-commercial weather forecast preview.
 const statusEl=document.getElementById('status'), period=document.getElementById('period'), date=document.getElementById('validAt'), button=document.getElementById('load');
-document.querySelector('.tag').textContent='V4.9.4 Build 20261209.13 / D1 V1.8.5 · EXPERIMENTAL';
+document.querySelector('.tag').textContent='V4.9.4 Build 20261209.14 / D1 V1.8.5 · EXPERIMENTAL';
 document.querySelector('.hero p:not(.eyebrow)').textContent='真實數值天氣預報｜晨昏火燒雲預測指數';
 date.parentElement.hidden=false;
 function forecastBounds(now=Date.now()){const day=Math.floor((now+8*3600000)/86400000)*86400000-8*3600000;return {min:day-86400000,max:day+3*86400000-60000};}
@@ -120,7 +120,8 @@ function cloudAt(lat,lon,ms){let sum=0,w=0;for(let j=localCount;j<points.length;
 function screen(lat,lon,ms,az){const rad=az*Math.PI/180;let sum=0,n=0;for(const km of [50,100,150,300]){const v=cloudAt(lat+km*Math.cos(rad)/111,lon+km*Math.sin(rad)/(111*Math.cos(lat*Math.PI/180)),ms);if(v!==null){sum+=v;n++;}}return n?sum/n:null;}
 const fields=['cloud_cover_low','cloud_cover_mid','cloud_cover_high','visibility','precipitation','relative_humidity_2m'];
 const clamp=x=>Math.max(0,Math.min(1,x));
-function score(v){const [lo,mid,hi,vis,rain,rh]=v;const cloud=1-Math.abs(clamp((hi+.65*mid)/100)-.55)/.55;return Math.round(100*clamp(cloud)*Math.pow(1-lo/100,1.4)*(.35+.65*clamp(vis/20000))*Math.exp(-rain)*(.8+.2*(1-rh/100)));}
+function rawScore(v){const [lo,mid,hi,vis,rain,rh]=v;const cloud=1-Math.abs(clamp((hi+.65*mid)/100)-.55)/.55;return 100*clamp(cloud)*Math.pow(1-lo/100,1.4)*(.35+.65*clamp(vis/20000))*Math.exp(-rain)*(.8+.2*(1-rh/100));}
+function score(v){return Math.round(rawScore(v));}
 const colors=['#64748b','#3b82f6','#22c55e','#eab308','#f97316','#dc2626'];
 let data=null, fetched=0, busy=false, latest=[], selected=null;
 function targetTime(){const p=selected&&latest.length?latest.reduce((a,b)=>Math.hypot(b.lat-selected.lat,b.lon-selected.lng)<Math.hypot(a.lat-selected.lat,a.lon-selected.lng)?b:a):latest[0];return p?Date.parse(p.event+'+08:00'):NaN;}
@@ -157,38 +158,38 @@ const fusionControl=document.createElement('label');fusionControl.style.cssText=
 
 
 const cwaCompare=document.createElement('details');
-cwaCompare.innerHTML='<summary>CWA 融合效果比較</summary><p>同一預報與測站快照；獨立比較，不受主圖融合開關影響。差值為融合後減原始指數。</p><div data-stats role="status"></div><div data-maps style="display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:8px"></div><p data-point role="status">點選任一比較地圖或主地圖查看最近取樣點。</p>';
+cwaCompare.innerHTML='<summary>CWA 融合效果比較</summary><p>同一預報與測站快照；獨立比較，不受主圖融合開關影響。差值圖顯示未取整指數差，放大色階以辨識微小變化；主圖整數指數與權重不變。</p><div data-stats role="status"></div><div data-maps style="display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:8px"></div><p data-point role="status">點選任一比較地圖或主地圖查看最近取樣點。</p>';
 cwaHealth.after(cwaCompare);
 const compareMaps=[];
 for(const [label,key] of [['融合前','baseline'],['融合後','after'],['差值（紅升／藍降）','delta']]){
  const wrap=document.createElement('div');if(key==='delta')wrap.style.gridColumn='1/-1';
- const title=document.createElement('div');title.textContent=label;const el=document.createElement('div');el.style.cssText='height:240px;width:100%;background:#24313c';wrap.append(title,el);cwaCompare.querySelector('[data-maps]').append(wrap);compareMaps.push({el,key,map:null,overlay:null,marker:null});
+ const title=document.createElement('div');title.textContent=label;const el=document.createElement('div');el.style.cssText='height:360px;width:100%;background:#24313c';wrap.append(title,el);cwaCompare.querySelector('[data-maps]').append(wrap);compareMaps.push({el,key,map:null,overlay:null,marker:null});
 }
 function cwaComparisonStats(rows){
- const ds=rows.map(p=>p.after-p.baseline),n=ds.length;
- return {n,changed:ds.filter(d=>d!==0).length,eligible:rows.filter(p=>p.comparisonFusion.weight>0).length,max:n?Math.max(...ds.map(Math.abs)):0,mean:n?ds.reduce((a,b)=>a+b,0)/n:0,mae:n?ds.reduce((a,b)=>a+Math.abs(b),0)/n:0};
+ const ds=rows.map(p=>p.afterRaw-p.baselineRaw),n=ds.length;
+ return {n,changed:rows.filter(p=>p.after!==p.baseline).length,rawChanged:ds.filter(d=>Math.abs(d)>1e-9).length,eligible:rows.filter(p=>p.comparisonFusion.weight>0).length,max:n?Math.max(...ds.map(Math.abs)):0,mean:n?ds.reduce((a,b)=>a+b,0)/n:0,mae:n?ds.reduce((a,b)=>a+Math.abs(b),0)/n:0};
 }
 function comparePoint(ll){
  const out=cwaCompare.querySelector('[data-point]');
  const p=latest.reduce((a,b)=>!a||Math.hypot(b.lat-ll.lat,(b.lon-ll.lng)*.91)<Math.hypot(a.lat-ll.lat,(a.lon-ll.lng)*.91)?b:a,null);
  if(!p||Math.hypot(p.lat-ll.lat,(p.lon-ll.lng)*.91)>.60){out.textContent='超出有效取樣範圍或尚無預報';return;}
  const f=p.comparisonFusion;
- out.textContent='最近取樣 '+p.lat.toFixed(3)+', '+p.lon.toFixed(3)+'｜原始 '+p.baseline+' → 融合 '+p.after+'｜差值 '+(p.after-p.baseline)+'｜濕度修正 '+(f.v[5]-p.v[5]).toFixed(2)+' 百分點｜CWA '+f.count+' 站';
+ out.textContent='最近取樣 '+p.lat.toFixed(3)+', '+p.lon.toFixed(3)+'｜原始 '+p.baseline+' → 融合 '+p.after+'｜差值 '+(p.after-p.baseline)+'｜未取整差 '+(p.afterRaw-p.baselineRaw).toFixed(4)+'｜濕度修正 '+(f.v[5]-p.v[5]).toFixed(2)+' 百分點｜CWA '+f.count+' 站';
  for(const m of compareMaps)if(m.map){if(m.marker)m.marker.setLatLng([p.lat,p.lon]);else m.marker=L.circleMarker([p.lat,p.lon],{radius:5,color:'#fff',fillColor:'#f59e0b',fillOpacity:1}).addTo(m.map);}
 }
 function refreshCwaCompare(){
  if(!cwaCompare.open)return;
  const s=cwaComparisonStats(latest);
- cwaCompare.querySelector('[data-stats]').textContent=s.n?'有效 '+s.n+'/'+localCount+' 點｜符合融合 '+s.eligible+' 點｜指數改變 '+s.changed+' 點｜最大絕對差 '+s.max+'｜平均有號差 '+s.mean.toFixed(2)+'｜平均絕對差 '+s.mae.toFixed(2)+'｜差值色階 ±'+Math.max(1,s.max)+' 分':'尚無有效預報';
+ cwaCompare.querySelector('[data-stats]').textContent=s.n?'有效 '+s.n+'/'+localCount+' 點｜符合融合 '+s.eligible+' 點｜整數指數改變 '+s.changed+' 點｜未取整改變 '+s.rawChanged+' 點｜最大絕對差 '+s.max.toFixed(4)+'｜平均有號差 '+s.mean.toFixed(4)+'｜平均絕對差 '+s.mae.toFixed(4)+'｜未取整差值色階 ±'+Math.max(.001,s.max).toFixed(4)+' 分（放大顯示）':'尚無有效預報';
  for(const m of compareMaps){
   if(!m.map){m.map=L.map(m.el,{attributionControl:true,zoomControl:false}).fitBounds(bounds);L.tileLayer('https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png',{attribution:'&copy; OpenStreetMap contributors',maxZoom:18}).addTo(m.map);m.map.on('click',e=>comparePoint(e.latlng));}
-  m.map.invalidateSize();if(m.overlay){m.map.removeLayer(m.overlay);m.overlay=null;}if(!s.n)continue;
+  m.map.invalidateSize();if(!m.fitted){m.map.fitBounds(L.latLngBounds([21.8,118.1],[26.5,122.2]),{padding:[5,5]});m.fitted=true;}if(m.overlay){m.map.removeLayer(m.overlay);m.overlay=null;}if(!s.n)continue;
   const cv=document.createElement('canvas');cv.width=canvas.width;cv.height=canvas.height;const cx=cv.getContext('2d'),im=cx.createImageData(cv.width,cv.height),sw=map.options.crs.project(bounds.getSouthWest()),ne=map.options.crs.project(bounds.getNorthEast());
   for(let y=0;y<cv.height;y++)for(let x=0;x<cv.width;x++){
    const ll=map.options.crs.unproject(L.point(sw.x+(ne.x-sw.x)*(x+.5)/cv.width,ne.y-(ne.y-sw.y)*(y+.5)/cv.height));let sum=0,w=0,nearest=Infinity;
-   for(const p of latest){const d=Math.hypot(ll.lat-p.lat,(ll.lng-p.lon)*.91);nearest=Math.min(nearest,d);if(d>.85)continue;const k=Math.exp(-d*d/Math.pow(+smooth.value/100,2));sum+=k*(m.key==='delta'?p.after-p.baseline:p[m.key]);w+=k;}
+   for(const p of latest){const d=Math.hypot(ll.lat-p.lat,(ll.lng-p.lon)*.91);nearest=Math.min(nearest,d);if(d>.85)continue;const k=Math.exp(-d*d/Math.pow(+smooth.value/100,2));sum+=k*(m.key==='delta'?p.afterRaw-p.baselineRaw:p[m.key]);w+=k;}
    if(!w||nearest>.60)continue;const v=sum/w,i=(y*cv.width+x)*4,delta=m.key==='delta',rgb=delta?(v>=0?[239,68,68]:[59,130,246]):[1,3,5].map(j=>parseInt(color.value.slice(j,j+2),16));
-   im.data.set([...rgb,Math.round(255*Math.min(1,Math.max(0,(.60-nearest)/.25))*Math.abs(v)/(delta?Math.max(1,s.max):100)*opacity.value/100)],i);
+   im.data.set([...rgb,Math.round(255*Math.min(1,Math.max(0,(.60-nearest)/.25))*Math.abs(v)/(delta?Math.max(.001,s.max):100)*opacity.value/100)],i);
   }
   cx.putImageData(im,0,0);m.overlay=L.imageOverlay(cv.toDataURL(),bounds,{interactive:false}).addTo(m.map);
  }
@@ -232,7 +233,7 @@ async function refreshMotion(){
 }
 motionCheck.addEventListener('change',refreshMotion);map.on('zoomend moveend',()=>{if(motionCheck.checked)refreshMotion();});setInterval(()=>{if(motionCheck.checked)refreshMotion();},60000);
 
-function render(){cwaHealth.textContent=cwaHealthLabel(fusionStations,Date.now());layer.clearLayers();if(!data){latest=[];heat([]);refreshCwaCompare();return;}let count=0;const samples=[];latest=samples;const now=Date.parse(date.value+'+08:00');if(!Number.isFinite(now)){heat([]);statusEl.textContent='請選擇有效時間';return;}for(let i=0;i<localCount;i++){const d=data[i], events=d.daily?.[period.value]||[];const event=events.find(t=>typeof t==='string'&&t.slice(0,10)===daySelect.value);if(!event)continue;const ms=Date.parse(event+'+08:00');if(!Number.isFinite(ms)||ms<forecastBounds().min||ms>forecastBounds().max)continue;const historical=ms<Date.now()-60000;const times=d.hourly?.time||[];let k=-1,best=Infinity;times.forEach((t,j)=>{const diff=Math.abs(Date.parse(t+'+08:00')-ms);if(diff<best){best=diff;k=j;}});if(k<0||best>3600000)continue;const v=fields.map(f=>d.hourly[f]?.[k]);if(!v.every(Number.isFinite)||[v[0],v[1],v[2],v[5]].some(x=>x<0||x>100)||v[3]<0||v[4]<0)continue;const [lat,lon]=points[i];const az=azimuth(lat,event,period.value),block=screen(lat,lon,ms,az);const factor=1-(block??0)*shade.value/100,baseline=Math.round(score(v)*factor);const current=Date.now();const modelIndex=times.reduce((b,t,j)=>Math.abs(Date.parse(t+'+08:00')-current)<Math.abs(Date.parse(times[b]+'+08:00')-current)?j:b,0);const modelTime=Date.parse(times[modelIndex]+'+08:00');const comparisonFusion=fuseHumidity(lat,lon,ms,current,v,!historical?fusionStations:[],Math.abs(modelTime-current)<=3600000?d.hourly.relative_humidity_2m?.[modelIndex]:null);const fusion=fusionToggle.checked?comparisonFusion:{v:v.slice(),weight:0,count:0,distance:null,bias:0};const after=Math.round(score(comparisonFusion.v)*factor),s=fusionToggle.checked?after:baseline;samples.push({lat,lon,s,event,v,az,block,index:i,baseline,fusion,after,comparisonFusion});/* L.circleMarker([lat,lon],{radius:9,stroke:false,fillOpacity:0}).bindPopup('潛勢指數：'+s+' / 100（非機率）<br>太陽方位：'+az.toFixed(1)+'°<br>遠方雲遮蔽代理值：'+(block===null?'無資料':Math.round(block*100)+'%')+'<br>日出／日落：'+event.replace('T',' ')+'<br>低／中／高雲：'+v.slice(0,3).join(' / ')+' %<br>能見度：'+(v[3]/1000).toFixed(1)+' km<br>降水：'+v[4]+' mm<br>濕度：'+v[5]+' %').addTo(layer); */count++;}heat(samples);refreshCwaCompare();if(selected)inspect(selected);statusEl.textContent=(period.value==='sunrise'?'晨間':'黃昏')+(samples.length?(samples.every(p=>Date.parse(p.event+'+08:00')<Date.now()-60000)?'｜歷史氣象回顧（非事前預報）':samples.every(p=>Date.parse(p.event+'+08:00')>=Date.now()-60000)?'｜晨昏預報':'｜部分晨昏事件已發生'):'｜所選日期無資料')+'｜有效取樣 '+count+'/'+localCount+' 點｜資料取得：'+new Date(fetched).toLocaleString('zh-TW',{timeZone:'Asia/Taipei'})+'｜預測目標：'+(samples.length?[...new Set(samples.map(p=>p.event.replace('T',' ')))].sort().filter((t,i,a)=>i===0||i===a.length-1).join(' ～ '):'無資料')+'（晨昏預測，非查詢時刻實況）｜火燒雲指數｜CWA 融合 '+samples.filter(p=>p.fusion.weight>0).length+'/'+count+' 點'+(count?'':'｜此時段無可用資料');}
+function render(){cwaHealth.textContent=cwaHealthLabel(fusionStations,Date.now());layer.clearLayers();if(!data){latest=[];heat([]);refreshCwaCompare();return;}let count=0;const samples=[];latest=samples;const now=Date.parse(date.value+'+08:00');if(!Number.isFinite(now)){heat([]);statusEl.textContent='請選擇有效時間';return;}for(let i=0;i<localCount;i++){const d=data[i], events=d.daily?.[period.value]||[];const event=events.find(t=>typeof t==='string'&&t.slice(0,10)===daySelect.value);if(!event)continue;const ms=Date.parse(event+'+08:00');if(!Number.isFinite(ms)||ms<forecastBounds().min||ms>forecastBounds().max)continue;const historical=ms<Date.now()-60000;const times=d.hourly?.time||[];let k=-1,best=Infinity;times.forEach((t,j)=>{const diff=Math.abs(Date.parse(t+'+08:00')-ms);if(diff<best){best=diff;k=j;}});if(k<0||best>3600000)continue;const v=fields.map(f=>d.hourly[f]?.[k]);if(!v.every(Number.isFinite)||[v[0],v[1],v[2],v[5]].some(x=>x<0||x>100)||v[3]<0||v[4]<0)continue;const [lat,lon]=points[i];const az=azimuth(lat,event,period.value),block=screen(lat,lon,ms,az);const factor=1-(block??0)*shade.value/100,baseline=Math.round(score(v)*factor);const current=Date.now();const modelIndex=times.reduce((b,t,j)=>Math.abs(Date.parse(t+'+08:00')-current)<Math.abs(Date.parse(times[b]+'+08:00')-current)?j:b,0);const modelTime=Date.parse(times[modelIndex]+'+08:00');const comparisonFusion=fuseHumidity(lat,lon,ms,current,v,!historical?fusionStations:[],Math.abs(modelTime-current)<=3600000?d.hourly.relative_humidity_2m?.[modelIndex]:null);const fusion=fusionToggle.checked?comparisonFusion:{v:v.slice(),weight:0,count:0,distance:null,bias:0};const after=Math.round(score(comparisonFusion.v)*factor),s=fusionToggle.checked?after:baseline;samples.push({lat,lon,s,event,v,az,block,index:i,baseline,fusion,after,comparisonFusion,baselineRaw:rawScore(v)*factor,afterRaw:rawScore(comparisonFusion.v)*factor});/* L.circleMarker([lat,lon],{radius:9,stroke:false,fillOpacity:0}).bindPopup('潛勢指數：'+s+' / 100（非機率）<br>太陽方位：'+az.toFixed(1)+'°<br>遠方雲遮蔽代理值：'+(block===null?'無資料':Math.round(block*100)+'%')+'<br>日出／日落：'+event.replace('T',' ')+'<br>低／中／高雲：'+v.slice(0,3).join(' / ')+' %<br>能見度：'+(v[3]/1000).toFixed(1)+' km<br>降水：'+v[4]+' mm<br>濕度：'+v[5]+' %').addTo(layer); */count++;}heat(samples);refreshCwaCompare();if(selected)inspect(selected);statusEl.textContent=(period.value==='sunrise'?'晨間':'黃昏')+(samples.length?(samples.every(p=>Date.parse(p.event+'+08:00')<Date.now()-60000)?'｜歷史氣象回顧（非事前預報）':samples.every(p=>Date.parse(p.event+'+08:00')>=Date.now()-60000)?'｜晨昏預報':'｜部分晨昏事件已發生'):'｜所選日期無資料')+'｜有效取樣 '+count+'/'+localCount+' 點｜資料取得：'+new Date(fetched).toLocaleString('zh-TW',{timeZone:'Asia/Taipei'})+'｜預測目標：'+(samples.length?[...new Set(samples.map(p=>p.event.replace('T',' ')))].sort().filter((t,i,a)=>i===0||i===a.length-1).join(' ～ '):'無資料')+'（晨昏預測，非查詢時刻實況）｜火燒雲指數｜CWA 融合 '+samples.filter(p=>p.fusion.weight>0).length+'/'+count+' 點'+(count?'':'｜此時段無可用資料');}
 function photoWindow(p,mode){
  const center=Date.parse(p.event+'+08:00'),start=center-(mode==='sunrise'?45:30)*60000,end=center+(mode==='sunrise'?20:45)*60000;
  const h=data[p.index].hourly,ts=h.time.map(t=>Date.parse(t+'+08:00')),rows=[],now=Date.now();
