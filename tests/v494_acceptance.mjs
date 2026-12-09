@@ -12,7 +12,7 @@ console.log('DEM_REAL_HASH',dem.width,dem.height,dem.sha256);
 function section(s,a,b){const i=s.indexOf(a),j=s.indexOf(b,i+1);assert(i>=0&&j>i);return s.slice(i,j);}
 let requests=0,corrupt=false;
 const ctx=vm.createContext({fetch:async()=>{requests++;return {ok:true,json:async()=>({...dem,sha256:corrupt?'bad':dem.sha256})}},AbortSignal,Blob,Response,DecompressionStream,crypto:webcrypto,atob});
-vm.runInContext('let lightDem=null,demLoading=null;'+section(app,'function irDestination(','function irSolarAz(')+section(app,'function lightRayHeight(','function lightLowAt(')+section(app,'async function ensureLightDem(','async function refreshLight('),ctx);
+vm.runInContext('let lightDem=null,demLoading=null;'+section(app,'function irDestination(','function irSolarAz(')+section(app,'function lightRayHeight(','function lightLowAt(')+section(app,'async function ensureLightDem(','// Shared DEM loader ends here.'),ctx);
 const [a,b]=await Promise.all([ctx.ensureLightDem(),ctx.ensureLightDem()]);
 assert(a&&a===b);assert.equal(requests,1);assert.equal(await ctx.ensureLightDem(),a);
 assert.equal(ctx.lightDemAt(a,0,0),null);
