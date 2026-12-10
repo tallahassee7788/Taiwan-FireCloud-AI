@@ -45,9 +45,7 @@ def main():
     if not isinstance(size, (int,float)) or size < 0:
         raise SystemExit("D1 storage size unavailable; import blocked")
     print("D1 database bytes:", size)
-    if size >= 400_000_000:
-        print("Storage guard: import skipped")
-        return
+    archive_status = "storage_guard" if size >= 400_000_000 else "verified"
     now = datetime.now(timezone.utc)
     rows = {}
     for path in sorted(Path("data/raw/cwa").glob("*.json")):
@@ -104,28 +102,31 @@ def main():
             print("CWA_SELECTED", source, dataset_id, len(rows))
     if not 1 <= len(rows) <= 1200:
         raise SystemExit("Station count outside safety limit (1–1200)")
-    query("CREATE INDEX IF NOT EXISTS idx_cwa_observation ON weather_snapshots(provider,dataset_id,location_id,observed_at)")
-    day = now.replace(hour=0,minute=0,second=0,microsecond=0).isoformat(timespec="seconds")
-    used = query("SELECT COUNT(*) AS n FROM weather_snapshots WHERE fetched_at>=? AND provider='CWA' AND dataset_id IN ('O-A0001-001','O-A0003-001')",(day,))["results"][0]["n"]
-    if used + len(rows) > 14400:
-        print("Daily station row guard: import skipped")
-        return
-    inserted = verified = 0
     values = list(rows.values())
-    cols = "provider,dataset_id,observed_at,fetched_at,location_id,latitude,longitude,payload_json"
-    for i in range(0,len(values),10):
-        batch = values[i:i+10]
-        params = [v for row in batch for v in row]
-        cte = "WITH incoming("+cols+") AS (VALUES "+",".join(["(?,?,?,?,?,?,?,?)"]*len(batch))+") "
-        match = "w.provider=b.provider AND w.dataset_id=b.dataset_id AND w.location_id=b.location_id AND w.observed_at=b.observed_at"
-        result = query(cte+"INSERT INTO weather_snapshots ("+cols+") SELECT "+",".join("b."+x for x in cols.split(","))+" FROM incoming b WHERE NOT EXISTS (SELECT 1 FROM weather_snapshots w WHERE "+match+")",params)
-        inserted += result.get("meta",{}).get("changes",0)
-        n = query(cte+"SELECT COUNT(*) AS n FROM incoming b WHERE EXISTS (SELECT 1 FROM weather_snapshots w WHERE "+match+")",params)["results"][0]["n"]
-        if n != len(batch):
-            raise SystemExit("Station readback failed")
-        verified += n
-    print(f"Station observations: {len(values)}; inserted: {inserted}; verified: {verified}; daily prior rows: {used}")
-    print("D1 station import and readback verified")
+    if archive_status == "verified":
+        query("CREATE INDEX IF NOT EXISTS idx_cwa_observation ON weather_snapshots(provider,dataset_id,location_id,observed_at)")
+        day = now.replace(hour=0,minute=0,second=0,microsecond=0).isoformat(timespec="seconds")
+        used = query("SELECT COUNT(*) AS n FROM weather_snapshots WHERE fetched_at>=? AND provider='CWA' AND dataset_id IN ('O-A0001-001','O-A0003-001')",(day,))["results"][0]["n"]
+        if used + len(rows) > 14400:
+            archive_status = "daily_guard"
+    if archive_status == "verified":
+        inserted = verified = 0
+        cols = "provider,dataset_id,observed_at,fetched_at,location_id,latitude,longitude,payload_json"
+        for i in range(0,len(values),10):
+            batch = values[i:i+10]
+            params = [v for row in batch for v in row]
+            cte = "WITH incoming("+cols+") AS (VALUES "+",".join(["(?,?,?,?,?,?,?,?)"]*len(batch))+") "
+            match = "w.provider=b.provider AND w.dataset_id=b.dataset_id AND w.location_id=b.location_id AND w.observed_at=b.observed_at"
+            result = query(cte+"INSERT INTO weather_snapshots ("+cols+") SELECT "+",".join("b."+x for x in cols.split(","))+" FROM incoming b WHERE NOT EXISTS (SELECT 1 FROM weather_snapshots w WHERE "+match+")",params)
+            inserted += result.get("meta",{}).get("changes",0)
+            n = query(cte+"SELECT COUNT(*) AS n FROM incoming b WHERE EXISTS (SELECT 1 FROM weather_snapshots w WHERE "+match+")",params)["results"][0]["n"]
+            if n != len(batch):
+                raise SystemExit("Station readback failed")
+            verified += n
+        print(f"Station observations: {len(values)}; inserted: {inserted}; verified: {verified}; daily prior rows: {used}")
+        print("D1 station import and readback verified")
+    else:
+        print("D1_ARCHIVE_SKIPPED", archive_status, "; fresh snapshot validation continues; no D1 readback claimed")
     # Publish fresh, verified observations independently of numerical forecast cooldown.
     # Diagnose upstream freshness separately from missing humidity.
     now = datetime.now(timezone.utc)
@@ -145,7 +146,7 @@ def main():
             continue
         if loc not in latest or observed > latest[loc]["observed_at"]:
             latest[loc] = dict(id=loc, dataset_id=dataset, delivery_source=p.get("delivery_source", "rest"), lat=lat, lon=lon, observed_at=observed, name=p.get("name"), humidity_pct=p["humidity_pct"], temperature_c=p.get("temperature_c"), wind_speed_mps=p.get("wind_speed_mps"))
-    health = dict(checked_at=now.isoformat(), status="healthy" if latest else "degraded", fresh_stations=len(latest), freshness_limit_minutes=180, reason=None if latest else "no_fresh_valid_humidity", prediction_mode="cwa_optional" if latest else "model_only")
+    health = dict(archive_status=archive_status, checked_at=now.isoformat(), status="healthy" if latest else "degraded", fresh_stations=len(latest), freshness_limit_minutes=180, reason=None if latest else "no_fresh_valid_humidity", prediction_mode="cwa_optional" if latest else "model_only")
     health_path = Path("frontend/weather/cwa-health.json")
     health_path.parent.mkdir(parents=True, exist_ok=True)
     health_path.write_text(json.dumps(health, ensure_ascii=False), encoding="utf-8")
