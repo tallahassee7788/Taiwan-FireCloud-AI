@@ -135,14 +135,17 @@ function fuseHumidity(lat,lon,event,now,v,stations,model){
  const unchanged={v:v.slice(),weight:0,count:0,distance:null,bias:0};
  if(lead<0||lead>=3||!Number.isFinite(model))return unchanged;
  const matches=[];
+ const ground=lightDemAt(lightDem,lat,lon);
  for(const s of stations){
   const age=(now-Date.parse(s.observed_at))/3600000;
   if(!Number.isFinite(age)||age<0||age>=3||!Number.isFinite(s.lat)||!Number.isFinite(s.lon)||!Number.isFinite(s.humidity_pct)||s.humidity_pct<0||s.humidity_pct>100)continue;
   const km=111.2*Math.hypot(s.lat-lat,(s.lon-lon)*Math.cos(lat*Math.PI/180));
   if(km>=15)continue;
-  const w=(1-km/15)*(1-age/3);if(w>0)matches.push({km,w,rh:s.humidity_pct});
+  const dz=Number.isFinite(ground)&&Number.isFinite(s.elevation_m)?Math.abs(ground-s.elevation_m):null;
+  const elevationWeight=dz===null?1:1/(1+Math.pow(dz/300,2));
+  const w=(1-km/15)*(1-age/3)*elevationWeight;if(w>0)matches.push({km,w,rh:s.humidity_pct});
  }
- matches.sort((a,b)=>a.km-b.km);const near=matches.slice(0,3);
+ matches.sort((a,b)=>b.w-a.w||a.km-b.km);const near=matches.slice(0,3);
  if(!near.length)return unchanged;
  const sum=near.reduce((a,s)=>a+s.w,0),rh=near.reduce((a,s)=>a+s.w*s.rh,0)/sum;
  const weight=.2*(1-lead/3)*Math.max(...near.map(s=>s.w));
