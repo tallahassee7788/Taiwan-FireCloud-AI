@@ -110,27 +110,37 @@ def main():
     if archive_status == "verified":
         query("CREATE INDEX IF NOT EXISTS idx_cwa_observation ON weather_snapshots(provider,dataset_id,location_id,observed_at)")
         day = now.astimezone(timezone(timedelta(hours=8))).replace(hour=0,minute=0,second=0,microsecond=0).astimezone(timezone.utc).isoformat(timespec="seconds")
-        used = query("SELECT COUNT(*) AS n FROM weather_snapshots WHERE fetched_at>=? AND provider='CWA' AND dataset_id IN ('O-A0001-001','O-A0003-001')",(day,))["results"][0]["n"]
+        day_end = (datetime.fromisoformat(day)+timedelta(days=1)).isoformat(timespec="seconds")
+        used = query("SELECT COUNT(*) AS n FROM weather_snapshots WHERE fetched_at>=? AND fetched_at<? AND provider='CWA' AND dataset_id IN ('O-A0001-001','O-A0003-001')",(day,day_end))["results"][0]["n"]
         if used >= DAILY_ARCHIVE_LIMIT:
             archive_status = "daily_guard"
     if archive_status == "verified":
         inserted = verified = 0
         cols = "provider,dataset_id,observed_at,fetched_at,location_id,latitude,longitude,payload_json"
-        archive_values = sorted(values, key=lambda row: (row[1] == "O-A0003-001", row[2]), reverse=True)[:max(0, DAILY_ARCHIVE_LIMIT-used)]
+        archive_values = sorted(values, key=lambda row: (row[1] == "O-A0003-001", row[2]), reverse=True)
+        processed = 0
         for i in range(0,len(archive_values),10):
+            remaining = DAILY_ARCHIVE_LIMIT-used-inserted
+            if remaining <= 0:
+                break
             batch = archive_values[i:i+10]
             params = [v for row in batch for v in row]
             cte = "WITH incoming("+cols+") AS (VALUES "+",".join(["(?,?,?,?,?,?,?,?)"]*len(batch))+") "
             match = "w.provider=b.provider AND w.dataset_id=b.dataset_id AND w.location_id=b.location_id AND w.observed_at=b.observed_at"
-            result = query(cte+"INSERT INTO weather_snapshots ("+cols+") SELECT "+",".join("b."+x for x in cols.split(","))+" FROM incoming b WHERE NOT EXISTS (SELECT 1 FROM weather_snapshots w WHERE "+match+")",params)
-            inserted += result.get("meta",{}).get("changes",0)
+            result = query(cte+"INSERT INTO weather_snapshots ("+cols+") SELECT "+",".join("b."+x for x in cols.split(","))+" FROM incoming b WHERE NOT EXISTS (SELECT 1 FROM weather_snapshots w WHERE "+match+") LIMIT MAX(0, ? - (SELECT COUNT(*) FROM weather_snapshots WHERE fetched_at>=? AND fetched_at<? AND provider='CWA' AND dataset_id IN ('O-A0001-001','O-A0003-001')))",params+[DAILY_ARCHIVE_LIMIT,day,day_end])
+            changes = result.get("meta",{}).get("changes",0)
+            inserted += changes
             n = query(cte+"SELECT COUNT(*) AS n FROM incoming b WHERE EXISTS (SELECT 1 FROM weather_snapshots w WHERE "+match+")",params)["results"][0]["n"]
-            if n != len(batch):
+            if n < changes:
                 raise SystemExit("Station readback failed")
             verified += n
+            processed += len(batch)
+            if n != len(batch):
+                archive_status = "daily_guard_partial"
+                break
         print(f"Station observations: {len(values)}; inserted: {inserted}; verified: {verified}; daily prior rows: {used}")
         print("D1 station import and readback verified")
-        if len(archive_values) < len(values):
+        if processed < len(values):
             archive_status = "daily_guard_partial"
     else:
         print("D1_ARCHIVE_SKIPPED", archive_status, "; fresh snapshot validation continues; no D1 readback claimed")
@@ -152,7 +162,7 @@ def main():
         if p.get("humidity_pct") is None:
             continue
         if loc not in latest or observed > latest[loc]["observed_at"]:
-            latest[loc] = dict(id=loc, dataset_id=dataset, delivery_source=p.get("delivery_source", "rest"), lat=lat, lon=lon, observed_at=observed, name=p.get("name"), humidity_pct=p["humidity_pct"], temperature_c=p.get("temperature_c"), wind_speed_mps=p.get("wind_speed_mps"))
+            latest[loc] = dict(id=loc, dataset_id=dataset, delivery_source=p.get("delivery_source", "rest"), lat=lat, lon=lon, observed_at=observed, name=p.get("name"), humidity_pct=p["humidity_pct"], temperature_c=p.get("temperature_c"), elevation_m=p.get("elevation_m"), wind_speed_mps=p.get("wind_speed_mps"))
     health = dict(archive_status=archive_status, checked_at=now.isoformat(), status="healthy" if latest else "degraded", fresh_stations=len(latest), freshness_limit_minutes=180, reason=None if latest else "no_fresh_valid_humidity", prediction_mode="cwa_optional" if latest else "model_only")
     health_path = Path("frontend/weather/cwa-health.json")
     health_path.parent.mkdir(parents=True, exist_ok=True)
