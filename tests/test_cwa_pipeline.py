@@ -51,5 +51,16 @@ class PipelineTests(unittest.TestCase):
     def test_empty(self):
         with self.assertRaises(ValueError):
             normalize({"success":"true","result":{"resource_id":"O-A0001-001"},"records":{"Station":[]}}, "2026-12-07T04:00:00+00:00")
+    def test_malformed_station_isolated(self):
+        good = {"StationId":"A","StationName":"A","ObsTime":{"DateTime":"2026-12-10T21:00:00+08:00"},"GeoInfo":{"Coordinates":[{"CoordinateName":"WGS84","StationLatitude":24,"StationLongitude":120}],"StationAltitude":300},"WeatherElement":{"AirTemperature":-999,"RelativeHumidity":80,"AirPressure":-99}}
+        bad = dict(good, StationId="B", ObsTime={"DateTime":"invalid"})
+        missing = dict(good, StationId="C", GeoInfo={})
+        rows = normalize({"success":True,"result":{"resource_id":"O-A0003-001"},"records":{"Station":[bad,missing,good]}}, "2026-12-10T13:15:00+00:00")
+        self.assertEqual(len(rows),1)
+        self.assertEqual(rows[0][1],"A")
+        self.assertIsNone(rows[0][6]["temperature_c"])
+        self.assertIsNone(rows[0][6]["pressure_hpa"])
+        self.assertEqual(rows[0][6]["humidity_pct"],80)
+        self.assertEqual(rows[0][6]["elevation_m"],300)
 if __name__ == "__main__":
     unittest.main()
