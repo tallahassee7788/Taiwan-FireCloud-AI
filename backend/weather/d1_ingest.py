@@ -9,6 +9,7 @@ from backend.weather.cwa_pipeline import normalize
 from backend.cwa.client import CWAClient
 
 STATION_DATASETS = ("O-A0001-001", "O-A0003-001")
+DAILY_ARCHIVE_LIMIT = 7200
 
 def fresh_humidity(rows, now):
     return any(-10 <= (now-datetime.fromisoformat(row[2])).total_seconds()/60 <= 180
@@ -108,15 +109,16 @@ def main():
     values = list(rows.values())
     if archive_status == "verified":
         query("CREATE INDEX IF NOT EXISTS idx_cwa_observation ON weather_snapshots(provider,dataset_id,location_id,observed_at)")
-        day = now.replace(hour=0,minute=0,second=0,microsecond=0).isoformat(timespec="seconds")
+        day = now.astimezone(timezone(timedelta(hours=8))).replace(hour=0,minute=0,second=0,microsecond=0).astimezone(timezone.utc).isoformat(timespec="seconds")
         used = query("SELECT COUNT(*) AS n FROM weather_snapshots WHERE fetched_at>=? AND provider='CWA' AND dataset_id IN ('O-A0001-001','O-A0003-001')",(day,))["results"][0]["n"]
-        if used + len(rows) > 14400:
+        if used >= DAILY_ARCHIVE_LIMIT:
             archive_status = "daily_guard"
     if archive_status == "verified":
         inserted = verified = 0
         cols = "provider,dataset_id,observed_at,fetched_at,location_id,latitude,longitude,payload_json"
-        for i in range(0,len(values),10):
-            batch = values[i:i+10]
+        archive_values = sorted(values, key=lambda row: (row[1] == "O-A0003-001", row[2]), reverse=True)[:max(0, DAILY_ARCHIVE_LIMIT-used)]
+        for i in range(0,len(archive_values),10):
+            batch = archive_values[i:i+10]
             params = [v for row in batch for v in row]
             cte = "WITH incoming("+cols+") AS (VALUES "+",".join(["(?,?,?,?,?,?,?,?)"]*len(batch))+") "
             match = "w.provider=b.provider AND w.dataset_id=b.dataset_id AND w.location_id=b.location_id AND w.observed_at=b.observed_at"
@@ -128,6 +130,8 @@ def main():
             verified += n
         print(f"Station observations: {len(values)}; inserted: {inserted}; verified: {verified}; daily prior rows: {used}")
         print("D1 station import and readback verified")
+        if len(archive_values) < len(values):
+            archive_status = "daily_guard_partial"
     else:
         print("D1_ARCHIVE_SKIPPED", archive_status, "; fresh snapshot validation continues; no D1 readback claimed")
     # Publish fresh, verified observations independently of numerical forecast cooldown.
