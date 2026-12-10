@@ -100,8 +100,11 @@ def main():
             source, dataset_id, selected = max(candidates, key=lambda c: sum(fresh_humidity([row], now) for row in c[2].values()))
             rows = {k: row for k, row in selected.items() if fresh_humidity([row], now)}
             print("CWA_SELECTED", source, dataset_id, len(rows))
-    if not 1 <= len(rows) <= 1200:
-        raise SystemExit("Station count outside safety limit (1–1200)")
+    # Each official dataset has its own bounded station count; combined sources can exceed 1200.
+    counts = {dataset: sum(row[1] == dataset for row in rows.values()) for dataset in STATION_DATASETS}
+    print("CWA_SOURCE_COUNTS", counts, "combined:", len(rows))
+    if not rows or any(n > 1200 for n in counts.values()) or len(rows) > 2400:
+        raise SystemExit("Station count outside dual-source safety limits (1200 per dataset, 2400 combined)")
     values = list(rows.values())
     if archive_status == "verified":
         query("CREATE INDEX IF NOT EXISTS idx_cwa_observation ON weather_snapshots(provider,dataset_id,location_id,observed_at)")
