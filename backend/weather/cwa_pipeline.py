@@ -27,22 +27,26 @@ def normalize(payload, fetched):
     rows = []
     if dataset in ("O-A0001-001", "O-A0003-001"):
         for s in records["Station"]:
-            g, w = s["GeoInfo"], s["WeatherElement"]
-            c = next((c for c in g["Coordinates"] if c["CoordinateName"] == "WGS84"), {})
-            lat = number(c.get("StationLatitude"), -90, 90)
-            lon = number(c.get("StationLongitude"), -180, 180)
-            if lat is None or lon is None:
-                raise ValueError("Missing WGS84 station coordinates")
-            data = {"name": s["StationName"], "county": g.get("CountyName"),
-                    "town": g.get("TownName"), "elevation_m": number(g.get("StationAltitude"), -100, 9000),
-                    "temperature_c": number(w.get("AirTemperature"), -80, 65),
-                    "humidity_pct": number(w.get("RelativeHumidity"), 0, 100),
-                    "pressure_hpa": number(w.get("AirPressure"), 300, 1100),
-                    "wind_speed_mps": number(w.get("WindSpeed"), 0, 150),
-                    "wind_direction_deg": number(w.get("WindDirection"), 0, 360),
-                    "precipitation_raw": w.get("Now", {}).get("Precipitation"),
-                    "weather": w.get("Weather")}
-            rows.append((dataset, s["StationId"], timestamp(s["ObsTime"]["DateTime"]), fetched, lat, lon, data))
+            try:
+                g, w = s["GeoInfo"], s["WeatherElement"]
+                c = next((c for c in g["Coordinates"] if c["CoordinateName"] == "WGS84"), {})
+                lat = number(c.get("StationLatitude"), -90, 90)
+                lon = number(c.get("StationLongitude"), -180, 180)
+                if lat is None or lon is None:
+                    continue
+                data = {"name": s["StationName"], "county": g.get("CountyName"),
+                        "town": g.get("TownName"), "elevation_m": number(g.get("StationAltitude"), -100, 9000),
+                        "temperature_c": number(w.get("AirTemperature"), -50, 65),
+                        "humidity_pct": number(w.get("RelativeHumidity"), 0, 100),
+                        "pressure_hpa": number(w.get("AirPressure"), 300, 1100),
+                        "wind_speed_mps": number(w.get("WindSpeed"), 0, 150),
+                        "wind_direction_deg": number(w.get("WindDirection"), 0, 360),
+                        "precipitation_raw": w.get("Now", {}).get("Precipitation"),
+                        "weather": w.get("Weather")}
+                rows.append((dataset, s["StationId"], timestamp(s["ObsTime"]["DateTime"]), fetched, lat, lon, data))
+            except (KeyError, ValueError, TypeError, AttributeError):
+                # A malformed individual station must not discard the entire dataset.
+                continue
     elif dataset == "F-C0032-001":
         for loc in records["location"]:
             windows = {}
