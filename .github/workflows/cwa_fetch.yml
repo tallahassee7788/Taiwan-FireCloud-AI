@@ -1,8 +1,7 @@
 name: CWA data fetch
 on:
   workflow_dispatch:
-  schedule:
-    - cron: "17 */6 * * *"
+  # Station automation is owned by d1_ingest.yml; this raw archive is manual only.
 permissions:
   contents: read
 concurrency:
