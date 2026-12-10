@@ -52,6 +52,13 @@ jobs:
           assert(ctx.fuseHumidity(24,120,now,now,v,[station],50).weight>0);
           assert(ctx.cwaHealthLabel([stale],now).includes('僅使用氣象模型'));
           assert(ctx.cwaHealthLabel([station],now).includes('1 站'));
+          const low={...station,elevation_m:0}, high={...station,elevation_m:1500};
+          const near=ctx.fuseHumidity(24,120,now,now,v,[high],50,1500);
+          const far=ctx.fuseHumidity(24,120,now,now,v,[low],50,1500);
+          assert(near.weight>far.weight);assert(Math.abs(near.weight/far.weight-26)<1e-9);
+          assert.equal(ctx.fuseHumidity(24,120,now,now,v,[high],50,null).weight,near.weight);
+          assert.equal(ctx.fuseHumidity(24,120,now,now,v,[{...high,observed_at:stale.observed_at}],50,1500).weight,0);
+          console.log('CWA_ELEVATION_REGRESSION passed');
           console.log('CWA_DEGRADE_RECOVER_REGRESSION passed');
           console.log('FUSION_REGRESSION passed');
           JS
