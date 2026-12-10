@@ -1,6 +1,11 @@
 name: D1 V1.2 CWA station ingestion
 on:
   workflow_dispatch:
+    inputs:
+      force_validation:
+        description: 'Run one live CWA validation outside the solar window (daily archive guard still applies)'
+        type: boolean
+        default: false
   schedule:
     - cron: '19,49 * * * *'
   push:
@@ -32,6 +37,8 @@ jobs:
       - run: python -m unittest discover -s tests
       - name: Check Taiwan dawn and dusk collection window
         id: solar_gate
+        env:
+          FORCE_VALIDATION: ${{ github.event_name == 'workflow_dispatch' && inputs.force_validation }}
         run: |
           python - <<'PY'
           import os
@@ -51,7 +58,9 @@ jobs:
                   base += timedelta(minutes=30)
               return base
           eligible = any(tick(t) <= now < tick(t)+timedelta(minutes=30) for t in slots)
-          print("Taiwan time:", now.isoformat(), "collection due:", eligible)
+          forced = os.getenv("FORCE_VALIDATION", "").lower() == "true"
+          eligible = eligible or forced
+          print("Taiwan time:", now.isoformat(), "collection due:", eligible, "manual validation:", forced)
           with open(os.environ["GITHUB_OUTPUT"], "a") as out:
               print("due="+str(eligible).lower(), file=out)
           PY
