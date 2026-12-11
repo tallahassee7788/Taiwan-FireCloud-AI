@@ -151,9 +151,21 @@ function fuseHumidity(lat,lon,event,now,v,stations,model,ground=null){
  const bias=Math.max(-20,Math.min(20,rh-model));const adjusted=v.slice();adjusted[5]=Math.max(0,Math.min(100,v[5]+weight*bias));
  return {v:adjusted,weight,count:near.length,distance:near[0].km,bias};
 }
-async function loadFusionStations(){
- try{const get=async path=>{const r=await fetch(path,{cache:'no-cache',signal:AbortSignal.timeout(8000)});if(!r.ok)throw Error('HTTP '+r.status);return r.json();};const [j,h]=await Promise.all([get('./weather/cwa.json'),get('./weather/cwa-health.json')]);if(h.status!=='healthy'||h.freshness_limit_minutes!==180||!Array.isArray(j.stations)||h.fresh_stations!==j.stations.length||Date.parse(h.checked_at)!==Date.parse(j.generated_at))throw Error('CWA snapshot mismatch');fusionStations=j.stations;}catch{fusionStations=[];}
+async function readCwaSnapshot(){
+ const get=async path=>{const r=await fetch(path,{cache:'no-cache',signal:AbortSignal.timeout(8000)});if(!r.ok)throw Error('HTTP '+r.status);return r.json();};
+ for(const base of ['https://firecloud-cwa-api.asusm6nb.workers.dev/weather/','./weather/']){
+  try{
+   const j=await get(base+'cwa.json'),h=await get(base+'cwa-health.json');
+   const stamp=Date.parse(j.generated_at),healthStamp=Date.parse(h.generated_at||h.checked_at);
+   if(h.status!=='healthy'||h.freshness_limit_minutes!==180||!Array.isArray(j.stations)||h.fresh_stations!==j.stations.length||!Number.isFinite(stamp)||stamp!==healthStamp)throw Error('CWA snapshot mismatch');
+   const now=Date.now(),stations=j.stations.filter(s=>{const age=now-Date.parse(s.observed_at);return Number.isFinite(age)&&age>=-600000&&age<=10800000&&Number.isFinite(s.lat)&&Number.isFinite(s.lon)&&Number.isFinite(s.humidity_pct)&&s.humidity_pct>=0&&s.humidity_pct<=100;});
+   if(stations.length)return stations;
+  }catch{}
+ }
+ return [];
 }
+async function loadFusionStations(){fusionStations=await readCwaSnapshot();}
+
 function cwaHealthLabel(stations, now){const n=stations.filter(s=>{const age=now-Date.parse(s.observed_at);return Number.isFinite(age)&&age>=0&&age<10800000&&Number.isFinite(s.humidity_pct)&&s.humidity_pct>=0&&s.humidity_pct<=100&&Number.isFinite(s.lat)&&Number.isFinite(s.lon);}).length;return n?`CWA 新鮮測站 ${n} 站｜可選融合`:"CWA 暫無新鮮有效資料｜僅使用氣象模型";}
 const fusionControl=document.createElement('label');fusionControl.style.cssText='display:block;margin:8px 0';const fusionToggle=document.createElement('input');fusionToggle.type='checkbox';fusionToggle.checked=true;fusionToggle.style.width='auto';fusionControl.append(fusionToggle,document.createTextNode(' V4.9 CWA 即時濕度融合（實驗）'));statusEl.before(fusionControl);const cwaHealth=document.createElement('div');cwaHealth.setAttribute('role','status');fusionControl.after(cwaHealth);cwaHealth.textContent=cwaHealthLabel(fusionStations,Date.now());fusionToggle.addEventListener('change',()=>render());
 
@@ -614,7 +626,7 @@ gps.addEventListener('submit',async e=>{
 const forecastKey='firecloud-forecast-v3:'+JSON.stringify([points,fields]);const cooldownKey='firecloud-api-cooldown';let cooldown=0;try{cooldown=Number(localStorage.getItem(cooldownKey))||0;if(!Number.isFinite(cooldown)||cooldown>Date.now()+86400000){cooldown=0;localStorage.removeItem(cooldownKey);}if(!Number.isFinite(cooldown)||cooldown>Date.now()+86400000||cooldown<Date.now()){cooldown=0;localStorage.removeItem(cooldownKey);}if(!Number.isFinite(cooldown)||cooldown>Date.now()+86400000||cooldown<0){cooldown=0;localStorage.removeItem(cooldownKey);}const saved=JSON.parse(localStorage.getItem(forecastKey)||'null');if(saved&&Array.isArray(saved.data)&&saved.data.length===points.length&&Number.isFinite(saved.fetched)&&Date.now()-saved.fetched<86400000&&saved.data.every(d=>d&&d.hourly&&d.daily)){data=saved.data;fetched=saved.fetched;}}catch{}const stationLayer=L.layerGroup().addTo(map);
 async function showStationFallback(){
  stationLayer.clearLayers();
- try{const r=await fetch('./weather/cwa.json',{cache:'no-cache',signal:AbortSignal.timeout(15000)});if(!r.ok)throw Error('CWA 快照未發布');const j=await r.json();const n=(j.stations||[]).filter(s=>{const age=Date.now()-Date.parse(s.observed_at);return Number.isFinite(age)&&age>=-600000&&age<=10800000&&Number.isFinite(s.lat)&&Number.isFinite(s.lon);}).length;
+ try{const stations=await readCwaSnapshot();const n=stations.length;if(!n)throw Error('CWA unavailable');
  statusEl.textContent+='｜CWA 即時觀測 '+n+' 站可用，但非預報；暫不顯示熱力圖，等待共用預報更新。';
  }catch{statusEl.textContent+='｜CWA 備援暫不可用';}
 }
