@@ -62,3 +62,26 @@ jobs:
           console.log('CWA_DEGRADE_RECOVER_REGRESSION passed');
           console.log('FUSION_REGRESSION passed');
           JS
+      - run: |
+          node <<'JS'
+          const fs=require('fs'),vm=require('vm'),assert=require('assert');
+          const c=fs.readFileSync('frontend/app.js','utf8');
+          const stamp=new Date().toISOString(),station={lat:24,lon:120,humidity_pct:80,observed_at:stamp};
+          const j={generated_at:stamp,stations:[station]},h={status:'healthy',freshness_limit_minutes:180,fresh_stations:1,generated_at:stamp,checked_at:new Date(Date.now()+1000).toISOString()};
+          const live='https://firecloud-cwa-api.asusm6nb.workers.dev/weather/';
+          async function check(mode){
+            const calls=[],ctx=vm.createContext({AbortSignal,fetch:async url=>{
+              calls.push(url);const remote=url.startsWith(live),health=url.endsWith('cwa-health.json');
+              if(remote&&mode==='fallback')return {ok:false,status:503};
+              if(mode==='none')return {ok:false,status:503};
+              const payload=health?(remote?h:{...h,generated_at:undefined,checked_at:stamp}):j;
+              return {ok:true,json:async()=>payload};
+            }});
+            vm.runInContext(c.slice(c.indexOf('async function readCwaSnapshot('),c.indexOf('function cwaHealthLabel(')),ctx);
+            const result=await ctx.readCwaSnapshot();
+            assert.equal(result.length,mode==='none'?0:1);
+            assert(calls[0].startsWith(live));
+            assert.equal(calls.some(x=>x.startsWith('./weather/')),mode!=='live');
+          }
+          (async()=>{for(const mode of ['live','fallback','none'])await check(mode);console.log('CWA_LIVE_FALLBACK_REGRESSION passed');})().catch(e=>{console.error(e);process.exitCode=1;});
+          JS
