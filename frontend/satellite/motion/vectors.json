@@ -1,1 +1,1 @@
-{"observation_at": "2026-12-13T04:10:00+08:00", "verified": false, "vectors": [], "reason": "waiting for eligible distinct frame pair", "interval_seconds": 81600.0, "previous_observation_at": "2026-12-12T05:30:00+08:00"}
+{"observation_at": "2026-12-13T16:30:00+08:00", "verified": false, "vectors": [], "reason": "waiting for eligible distinct frame pair", "interval_seconds": 44400.0, "previous_observation_at": "2026-12-13T04:10:00+08:00"}
