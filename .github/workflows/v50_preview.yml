@@ -55,7 +55,7 @@ jobs:
           python - <<'PY'
           from pathlib import Path
           p=Path('preview-dist/preview/index.html')
-          s=p.read_text().replace('<head>', '<head><meta http-equiv="Content-Security-Policy" content="connect-src \'self\'; form-action \'none\'">').replace('</head>','<style>.map-wrap{display:grid;grid-template-columns:1fr 1fr;gap:8px}.map-wrap>div{min-width:0}#map-v5{height:56vh;min-height:360px}@media(max-width:640px){.map-wrap{grid-template-columns:1fr}#map-v5{height:55vh}}</style></head>').replace('<div id="map" aria-label="台灣預測地圖"></div>','<div><b>V4.9.5 正式演算法</b><div id="map" aria-label="台灣預測地圖"></div></div><div><b>V5.0 指數原型（共用舊版氣象，非獨立預報）</b><div id="map-v5"></div><label><input type="checkbox" id="v5-delta-toggle"> 顯示差值熱力圖（紅：提高／藍：降低）</label><div id="v5-difference" role="status" style="padding:8px;font-size:13px"></div></div>')
+          s=p.read_text().replace('<head>', '<head><meta http-equiv="Content-Security-Policy" content="connect-src \'self\'; form-action \'none\'">').replace('</head>','<style>.map-wrap{display:grid;grid-template-columns:1fr 1fr;gap:8px}.map-wrap>div{min-width:0}#map,#map-v5{height:56vh;min-height:360px}#v5-delta-toggle{width:18px;height:18px;min-height:0;margin:0 6px 0 0;vertical-align:middle}@media(max-width:640px){.map-wrap{grid-template-columns:1fr}#map,#map-v5{height:55vh}}</style></head>').replace('<div id="map" aria-label="台灣預測地圖"></div>','<div><b>V4.9.5 正式演算法</b><div id="map" aria-label="台灣預測地圖"></div></div><div><b>V5.0 指數原型（共用舊版氣象，非獨立預報）</b><div id="map-v5"></div><label><input type="checkbox" id="v5-delta-toggle"> 顯示差值熱力圖（紅：提高／藍：降低；20點達最大色深）</label><div id="v5-difference" role="status" style="padding:8px;font-size:13px"></div></div>')
           assert 'id="map-v5"' in s, 'Dual map insertion failed'
           p.write_text(s)
           p=Path('preview-dist/preview/app.js')
@@ -72,7 +72,7 @@ jobs:
           end=s.index('const points=[];',start)
           original=s[start:end]
           prototype=original.replace('function heat(samples){','function heatV5(samples){').replace('overlay','overlayV5').replace('map.','mapV5.').replace('addTo(map)','addTo(mapV5)').replace('L.imageOverlayV5','L.imageOverlay')
-          prototype=prototype.replace('const a=Math.min(1,Math.max(0,(.60-nearest)/.25))*sum/w/100;', 'const deltaMode=document.getElementById("v5-delta-toggle")?.checked;const a=Math.min(1,Math.max(0,(.60-nearest)/.25))*Math.abs(sum/w)/100;')
+          prototype=prototype.replace('const a=Math.min(1,Math.max(0,(.60-nearest)/.25))*sum/w/100;', 'const deltaMode=document.getElementById("v5-delta-toggle")?.checked;const a=Math.min(1,Math.max(0,(.60-nearest)/.25))*Math.min(1,Math.abs(sum/w)/(deltaMode?20:100));')
           prototype=prototype.replace('image.data[i+3]=Math.round(255*a*opacity.value/100);','if(deltaMode){image.data[i]=sum>=0?220:37;image.data[i+1]=sum>=0?38:99;image.data[i+2]=sum>=0?38:235;}image.data[i+3]=Math.round(255*a*opacity.value/100);')
           prototype='let overlayV5=null;\n'+prototype
           s=s[:start]+prototype+'\n'+s[start:]
