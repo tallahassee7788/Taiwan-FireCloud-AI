@@ -248,12 +248,12 @@ jobs:
             if(!v50Curve||!v50Snapshot||!Number.isFinite(v50Snapshot.fetchedAt)||Date.now()-v50Snapshot.fetchedAt>43200000||v50Snapshot.fetchedAt>Date.now()){el.textContent='攝影時段：獨立氣象快取不足';return;}
             const p=samples.slice().sort((a,b)=>Math.hypot(a.lat-v50Selected.lat,a.lon-v50Selected.lng)-Math.hypot(b.lat-v50Selected.lat,b.lon-v50Selected.lng))[0];
             if(!p||Math.hypot(p.lat-v50Selected.lat,p.lon-v50Selected.lng)>.5){el.textContent='攝影時段：附近無取樣點';return;}
-            const r=v50Snapshot.records.find(r=>r.lat===p.lat&&r.lon===p.lon);
+            const r=(v50Snapshot.records||[]).find(r=>r.lat===p.lat&&r.lon===p.lon);
             const t=Number.isFinite(p.block)?1-p.block*shade.value/100:null;
             const c=v50Curve(r?.models,p.event,t);
             el.textContent=c.best?'附近取樣點 '+p.lat.toFixed(2)+', '+p.lon.toFixed(2)+'｜建議 '+c.best.time.slice(11)+'（每小時資料取樣；固定遮蔽代理）｜'+c.rows.map(x=>x.time.slice(11)+' '+(x.score??'—')).join(' / ')+'｜模型差 '+(c.best.modelDifference??'未知'):'攝影時段：資料不足';
           }
-          map.on('click',e=>{v50Selected=e.latlng;showV50Curve(latest);});
+          map.on('click',e=>{v50Selected=e.latlng;showV50Curve(Array.isArray(latest)?latest:[]);});
           Promise.all([fetch('./weather/v50.json',{cache:'no-store'}).then(r=>{if(!r.ok)throw Error('snapshot unavailable');return r.json();}),import('../backend/weather/preview_samples.mjs'),import('../backend/weather/preview_path_lookup.mjs'),import('../backend/weather/preview_shooting_curve.mjs')]).then(([snapshot,mod,pathMod,curveMod])=>{v50Snapshot=snapshot;v50Adapter=mod.previewSamples;v50Screen=pathMod.cachedSolarScreen;v50Curve=curveMod.shootingCurve;heat(latest);}).catch(e=>console.warn('V5 independent snapshot unavailable',e));
           async function refreshV5Satellite(){
             const el=document.getElementById('v5-satellite-health');
@@ -289,7 +289,7 @@ jobs:
           });
           let independent=false,pathCoverage=null,fullPaths=0;
           if(v50Snapshot&&v50Adapter){
-            const paths=samples.map(p=>v50Screen?v50Screen(v50Snapshot,{lat:p.lat,lon:p.lon,time:p.event,azimuth:p.az,elevation:0}):null);
+            const paths=samples.map(p=>v50Screen&&Number.isFinite(p.az)?v50Screen(v50Snapshot,{lat:p.lat,lon:p.lon,time:p.event,azimuth:p.az,elevation:0}):null);
             pathCoverage=paths.length?paths.reduce((a,p)=>a+(p?.coverage||0),0)/paths.length:null;
             fullPaths=paths.filter(p=>Number.isFinite(p?.transmission)).length;
             const results=v50Adapter(v50Snapshot,samples.map((p,i)=>({lat:p.lat,lon:p.lon,time:p.event,transmission:Number.isFinite(paths[i]?.transmission)?paths[i].transmission:Number.isFinite(p.block)?1-p.block*shade.value/100:null})));
