@@ -589,6 +589,11 @@ jobs:
           s=s.replace("const bs=profiles.map(cloudBands);","const bs=[cloudBands(profiles[0]),ecHeightBands(profiles[1],se?.j,time)];")
           s=s.replace("bs=profiles.map(cloudBands);","bs=[cloudBands(profiles[0]),ecHeightBands(profiles[1],se?.j,time)];")
           assert "key='gfs:'" in s and "Math.min(raw,59)" in s and "chartScroll.append(svg)" in s
+          # Fit complete sounding including altitude and wind columns on mobile.
+          s=s.replace("svg.style.minWidth='600px';","svg.style.cssText='display:block;width:100%;max-width:100%;min-width:0;height:auto';svg.setAttribute('preserveAspectRatio','xMidYMid meet');")
+          s=s.replace("overflow-x:auto;max-width:100%","width:100%;min-width:0;max-width:100%")
+          s=s.replace("V4.9.5：探空與雲海高度","V5.0 Preview：探空與雲海高度").replace("V4.9.5：探空與雲海高度","V5.0 Preview：探空與雲海高度")
+          assert "min-width:0;height:auto" in s
           assert 'const mapV5=' in s
           start=s.index('function heat(samples){')
           end=s.index('const points=[];',start)
