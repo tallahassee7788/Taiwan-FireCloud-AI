@@ -294,7 +294,7 @@ jobs:
           s=s.replace('function queueSounding(){','function queueSounding(){return;')
           s=s.replace('scool=0,sg=null','scool=Number(localStorage.getItem("v50-sounding-cooldown")||0),sg=null')
           s=s.replace('scool=Date.now()+3600000','(scool=Date.now()+86400000,localStorage.setItem("v50-sounding-cooldown",String(scool)))')
-          s=s.replace("mode='both';const scache", "mode='gfs';const scache")
+          assert "mode='both';const scache" in s  # Keep dual-mode default; requests remain manual.
           assert 'function queueSounding(){return;' in s
           # Permit ECMWF as the primary profile when selected, without requiring GFS first.
           s=s.replace("if(!sd||sbusy){compare.value=mode='gfs';ss.textContent='請先取得 GFS 剖面';return;}", "if(sbusy)return;if(!sd){ss.textContent='請按取得探空預報';return;}")
