@@ -556,6 +556,18 @@ jobs:
           new="""const bandStatus=document.createElement('p');bandStatus.style.cssText='font-size:14px;line-height:1.5';for(const [name,profile,bs,d] of [['拍攝點',valid,bands,sd],['鄰近低地',valley,vb,sv?.j]]){const q=document.createElement('div'),low=profile.filter(r=>r.z<=3000&&Number.isFinite(r.rh)),surface=surfacePlotRow(d,time);const points=[...low.map(r=>r.z),...(surface&&surface.z<=3000?[surface.z]:[])].sort((a,b)=>a-b),gap=points.slice(1).some((z,i)=>z-points[i]>500);q.textContent=name+'：'+(bs.length?'已辨識候選雲層 '+bs.map(b=>Math.round(b.base)+'–'+Math.round(b.top)+'m').join('；'):points.length<3||gap?'低空取樣不足或間距過大，雲層高度未知':'未辨識符合條件的連續高濕層（非無雲證明）');bandStatus.append(q);}panel.append(key,svg,bandStatus,therm,coverage,legend,info,extra,p);"""
           s=s.replace(old,new)
           assert '低空取樣不足或間距過大' in s
+          # Compact sounding cards; retain essential uncertainty and numerical diagnostics.
+          old="panel.append(key,svg,bandStatus,therm,coverage,legend,info,extra,p);"
+          assert old in s
+          s=s.replace(old,"panel.append(key,svg,bandStatus,therm,coverage,info);const compact=document.createElement('small');compact.textContent='實線：拍攝點｜虛線：低地｜藍：候選雲層（非實測）';panel.append(compact);")
+          s=s.replace("panel.append(provenance);","")
+          s=s.replace("therm.append(note);","")
+          s=s.replace("低空取樣（海拔0–2000m）：拍攝點 ","低空取樣（0–2000m）：拍攝點 ")
+          s=s.replace(" 層。原生模式層未取得，缺測不外推。"," 層｜缺測不外推")
+          s=s.replace("低空取樣不足或間距過大，雲層高度未知","資料不足，雲高未知")
+          s=s.replace("未辨識符合條件的連續高濕層（非無雲證明）","未辨識候選雲層")
+          s=s.replace("GFS 美國模式","GFS 美國").replace("ECMWF 歐洲模式","ECMWF 歐洲")
+          assert "藍：候選雲層（非實測）" in s
           assert 'const mapV5=' in s
           start=s.index('function heat(samples){')
           end=s.index('const points=[];',start)
