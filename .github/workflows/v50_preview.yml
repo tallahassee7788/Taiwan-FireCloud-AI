@@ -486,6 +486,14 @@ jobs:
           assert old in s
           s=s.replace(old,old+"const provenance=document.createElement('details'),ph=document.createElement('summary');ph.textContent='資料來源與低空解析度';provenance.append(ph);for(const [name,d,profile] of [['拍攝點',sd,valid],['鄰近低地',sv?.j,valley]]){const q=document.createElement('p'),surface=surfacePlotRow(d,time),z=profile.filter(r=>r.z<=5000).map(r=>r.z);if(surface&&surface.z<=5000)z.push(surface.z);z.sort((a,b)=>a-b);const gaps=z.slice(1).map((v,i)=>v-z[i]);q.textContent=name+'｜'+label+'｜有效取樣 '+z.length+' 點｜最低 '+(z.length?Math.round(z[0])+' m':'未知')+'｜最大取樣間隔 '+(gaps.length?Math.round(Math.max(...gaps))+' m':'未知')+'。連線非新增模式層。';provenance.append(q);}const status=document.createElement('p');status.textContent='CWA WRF：尚無已驗證垂直資料。CAMS L137：尚無已驗證即時樣本；不混入 IFS 評分。';provenance.append(status);panel.append(provenance);")
           assert '資料來源與低空解析度' in s
+          # #70: distinguish public IFS pressure data from CAMS composition forecasts.
+          old="CWA WRF：尚無已驗證垂直資料。CAMS L137：尚無已驗證即時樣本；不混入 IFS 評分。"
+          assert old in s
+          s=s.replace(old,"CWA WRF：尚無已驗證垂直資料。CAMS L137：大氣成分模式，未驗證即時氣象欄位；不混入 IFS 評分。ECMWF Open Data 公開氣壓層並非完整 L137。")
+          old="provenance.append(status);panel.append(provenance);"
+          assert old in s
+          s=s.replace(old,"provenance.append(status);for(const [label,url] of [['ECMWF Open Data','https://www.ecmwf.int/en/forecasts/datasets/open-data'],['CAMS 資料文件','https://confluence.ecmwf.int/pages/viewpage.action?pageId=650386413'],['CWA 開放資料','https://opendata.cwa.gov.tw/']]){const a=document.createElement('a');a.href=url;a.target='_blank';a.rel='noopener noreferrer';a.textContent=label;a.style.cssText='display:block;color:#93c5fd';provenance.append(a);}panel.append(provenance);")
+          assert 'ECMWF Open Data 公開氣壓層' in s
           assert 'const mapV5=' in s
           start=s.index('function heat(samples){')
           end=s.index('const points=[];',start)
