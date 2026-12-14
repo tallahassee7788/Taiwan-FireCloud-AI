@@ -261,7 +261,10 @@ jobs:
           }
           map.on('click',e=>{v50Selected=e.latlng;showV50Curve(Array.isArray(latest)?latest:[]);});
           Promise.all([fetch('./weather/v50.json',{cache:'no-store'}).then(r=>{if(!r.ok)throw Error('snapshot unavailable');return r.json();}),import('../backend/weather/preview_samples.mjs'),import('../backend/weather/preview_path_lookup.mjs'),import('../backend/weather/preview_shooting_curve.mjs')]).then(([snapshot,mod,pathMod,curveMod])=>{v50Snapshot=snapshot;v50Adapter=mod.previewSamples;v50Screen=pathMod.cachedSolarScreen;v50Curve=curveMod.shootingCurve;heat(latest);}).catch(e=>console.warn('V5 independent snapshot unavailable',e));
+          let v50SatelliteBusy=false;
           async function refreshV5Satellite(){
+            if(document.hidden||v50SatelliteBusy)return;
+            v50SatelliteBusy=true;
             const el=document.getElementById('v5-satellite-health');
             try{
               const [r,mod]=await Promise.all([fetch('./satellite/motion/vectors.json',{cache:'no-store'}),import('../backend/weather/preview_satellite_motion.mjs')]);
@@ -269,10 +272,11 @@ jobs:
               const raw=await r.json(),result=mod.ingestMotionSnapshot(raw);
               const reasons={'stale-or-invalid-observation':'影像過期或時間無效','unverified-frame-time':'影像時間未驗證','invalid-frame-interval':'雙影像間隔不合格','no-eligible-vectors':'無合格向量','missing-vectors':'缺少向量'};
               el.textContent='衛星光流：'+(result.vectors.length?'合格 '+result.vectors.length+' 個向量（尚未修正指數）':(reasons[result.reason]||result.reason)+'｜不修正指數');
-            }catch(e){el.textContent='衛星光流：資料不可用｜不修正指數';}
+            }catch(e){el.textContent='衛星光流：資料不可用｜不修正指數';}finally{v50SatelliteBusy=false;}
           }
           refreshV5Satellite();
           setInterval(refreshV5Satellite,300000);
+          document.addEventListener('visibilitychange',()=>{if(!document.hidden)refreshV5Satellite();});
           let syncing=false;
           for(const [a,b] of [[map,mapV5],[mapV5,map]])a.on('moveend zoomend',()=>{if(syncing)return;syncing=true;b.setView(a.getCenter(),a.getZoom(),{animate:false});syncing=false;});
           mapV5.on('click',e=>map.fire('click',{latlng:e.latlng}));
