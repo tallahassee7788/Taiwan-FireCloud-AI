@@ -385,6 +385,30 @@ jobs:
           s=s.replace("const scores=profiles.map((p,i)=>cloudPotential(p,bs[i],sg));","const scores=[null,ecCloudFusion(profiles[1],ecHeightBands(profiles[1],se?.j,time),sg,se?.j,time)];")
           s=s.replace("...scores.map(v=>v===null?'資料不足':v===0?'0 / 100（未辨識符合條件雲層）':v+' / 100')","...scores.map((v,i)=>i===0?'僅供比較':v===null?'資料不足':v+' / 100')")
           assert 'v50-last-typed-gps' in s
+          # Thermodynamic diagnostics from existing surface and pressure-level profiles.
+          helper="""function thermoDiagnostics(d,rows,time){
+          const out={lcl:null,ccl:null,tcon:null};if(!d?.hourly||!Number.isFinite(d.elevation))return out;
+          const h=d.hourly,i=h.time.indexOf(time),t=h.temperature_2m?.[i],td=h.dew_point_2m?.[i];
+          if(!Number.isFinite(t)||!Number.isFinite(td)||td>t)return out;
+          const z0=d.elevation+2;out.lcl=z0+125*(t-td);
+          const es=x=>6.112*Math.exp(17.67*x/(x+243.5));
+          const ps=1013.25*Math.pow(1-2.25577e-5*z0,5.25588),e=es(td),mix=e/(ps-e);
+          let prev={z:z0,f:t-td};
+          for(const r of rows.filter(r=>r.z>z0).sort((a,b)=>a.z-b.z)){
+          const p=1013.25*Math.pow(1-2.25577e-5*r.z,5.25588),ev=mix*p/(1+mix),a=Math.log(ev/6.112),dew=243.5*a/(17.67-a),f=r.t-dew;
+          if(prev.f>=0&&f<=0&&r.z-prev.z<=1800){const frac=prev.f===f?0:prev.f/(prev.f-f);out.ccl=prev.z+frac*(r.z-prev.z);const pc=1013.25*Math.pow(1-2.25577e-5*out.ccl,5.25588),ec=mix*pc/(1+mix),ac=Math.log(ec/6.112),tc=243.5*ac/(17.67-ac);out.tcon=(tc+273.15)*Math.pow(ps/pc,0.2854)-273.15;break;}prev={z:r.z,f};
+          }return out;
+          }
+          """
+          s=s.replace("function soundingPanel(",helper+"function soundingPanel(")
+          s=s.replace("[5000,15000]","[5000,10000,15000]")
+          old="panel.append(key,svg,legend,info,extra,p);"
+          assert old in s
+          s=s.replace(old,"const therm=document.createElement('div');for(const [name,d,profile] of [['拍攝點',sd,valid],['鄰近低地',sv?.j,valley]]){const q=thermoDiagnostics(d,profile,time),el=document.createElement('p');el.textContent=name+'｜TCON '+(q.tcon===null?'未知':q.tcon.toFixed(1)+'°C')+'｜CCL '+(q.ccl===null?'未知':Math.round(q.ccl)+' m')+'｜LCL '+(q.lcl===null?'未知':Math.round(q.lcl)+' m');therm.append(el);}const note=document.createElement('small');note.textContent='熱力學近似值；高度為海拔，CCL/TCON 採標準氣壓高度近似；非實測雲底。';therm.append(note);panel.append(key,svg,therm,legend,info,extra,p);")
+          old="const factors=[[25,rh],[25,cover],[20,inv],[10,Number.isFinite(t)&&Number.isFinite(dew)?clamp(100-20*Math.max(0,t-dew)):null],[15,height],[5,Number.isFinite(wind)?clamp(100-Math.max(0,wind-5)*5):null]];"
+          assert old in s
+          s=s.replace(old,"const th=thermoDiagnostics(d,rows,time);const factors=[[20,rh],[20,cover],[15,inv],[15,Number.isFinite(th.lcl)?clamp(100-(th.lcl-d.elevation)/10):null],[10,height],[5,Number.isFinite(t)&&Number.isFinite(dew)?clamp(100-20*Math.max(0,t-dew)):null],[5,Number.isFinite(th.ccl)?clamp(100-(th.ccl-d.elevation)/20):null],[5,Number.isFinite(th.tcon)&&Number.isFinite(t)?clamp(100-Math.max(0,th.tcon-t)*10):null],[5,Number.isFinite(wind)?clamp(100-Math.max(0,wind-5)*5):null]];")
+          assert 'function thermoDiagnostics' in s
           assert 'const mapV5=' in s
           start=s.index('function heat(samples){')
           end=s.index('const points=[];',start)
