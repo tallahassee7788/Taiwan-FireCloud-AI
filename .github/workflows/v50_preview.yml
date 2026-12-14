@@ -602,6 +602,23 @@ jobs:
           assert old in s
           s=s.replace(old,old+"const restoreTypedGps=()=>{try{const v=localStorage.getItem('v50-last-typed-gps');if(v&&parseGps(v))gpsInput.value=v;}catch{}};window.addEventListener('pageshow',restoreTypedGps);")
           assert "restoreTypedGps" in s
+          # Low-level coverage: model-specific request levels, surface wind at its true height.
+          old="levels.flatMap(l=>['temperature','relative_humidity','geopotential_height','wind_speed','wind_direction'].map(k=>k+'_'+l+'hPa'))"
+          assert old in s
+          s=s.replace(old,"(typeof soundingRequestLevels==='undefined'?levels:soundingRequestLevels).flatMap(l=>['temperature','relative_humidity','geopotential_height','wind_speed','wind_direction'].map(k=>k+'_'+l+'hPa'))")
+          old="levels=[1000,975,950,925,900,850,800,700,600,500,400,300,250,200]"
+          assert old in s
+          s=s.replace(old,"levels=[1000,975,950,925,900,875,850,825,800,775,750,725,700,600,500,400,300,250,200],soundingRequestLevels=levels")
+          # ECMWF request only its supported pressure levels; do not treat missing layers as zero.
+          start=s.index("async function ecProfile(")
+          end=s.index("compare.onchange",start)
+          ec=s[start:end].replace("(typeof soundingRequestLevels==='undefined'?levels:soundingRequestLevels).flatMap","[1000,925,850,700,600,500,400,300,250,200].flatMap")
+          s=s[:start]+ec+s[end:]
+          s=s.replace("'wind_speed_10m','surface_pressure'","'wind_speed_10m','wind_direction_10m','surface_pressure'")
+          old="const windRows=profile.filter("
+          assert old in s
+          s=s.replace(old,"const wdData=(name==='拍攝點風'?sd:sv?.j),wh=wdData?.hourly,wi=wh?.time?.indexOf(time)??-1,near={z:wdData?.elevation+10,ws:wh?.wind_speed_10m?.[wi],wd:wh?.wind_direction_10m?.[wi]};const windRows=[...profile,near].filter(")
+          assert "wind_direction_10m" in s and "875,850,825" in s
           assert 'const mapV5=' in s
           start=s.index('function heat(samples){')
           end=s.index('const points=[];',start)
