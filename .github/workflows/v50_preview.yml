@@ -404,3 +404,36 @@ jobs:
           curl --fail --max-time 20 -sS https://taiwan-firecloud-v50-preview.pages.dev/preview/weather/v50.json -o "$RUNNER_TEMP/v50.json"
           node -e 'const x=JSON.parse(require("fs").readFileSync(process.argv[1]));if(!Array.isArray(x.records))process.exit(1);console.log("Live snapshot record count:",x.records.length)' "$RUNNER_TEMP/v50.json"
           echo 'Deployed dual-map script syntax and marker PASS; browser interaction not yet verified'
+
+      - name: Browser acceptance on isolated deployed site
+        run: |
+          npm install --no-save --package-lock=false playwright
+          npx playwright install --with-deps chromium
+          node --input-type=module <<'JS'
+          import {chromium} from 'playwright';
+          import assert from 'node:assert/strict';
+          const browser=await chromium.launch({headless:true});
+          try {
+            for(const viewport of [{width:1280,height:900},{width:390,height:844}]){
+              const page=await browser.newPage({viewport});
+              const errors=[];
+              await page.route('**/*',route=>{
+                const u=new URL(route.request().url());
+                if(u.hostname.includes('open-meteo.com')||u.hostname.endsWith('workers.dev'))return route.abort();
+                return route.continue();
+              });
+              page.on('pageerror',e=>errors.push(e.message));
+              await page.goto('https://taiwan-firecloud-v50-preview.pages.dev/preview/',{waitUntil:'domcontentloaded',timeout:60000});
+              await page.locator('#map .leaflet-map-pane').waitFor({timeout:30000});
+              await page.locator('#map-v5 .leaflet-map-pane').waitFor({timeout:30000});
+              await page.locator('#v5-delta-toggle').check();
+              assert.equal(await page.locator('#v5-delta-toggle').isChecked(),true);
+              await page.locator('#v5-delta-toggle').uncheck();
+              await page.locator('#map-v5').click({position:{x:100,y:100}});
+              await page.waitForTimeout(1500);
+              assert.deepEqual(errors,[]);
+              console.log('Browser dual map, toggle and map click PASS',viewport.width);
+              await page.close();
+            }
+          } finally {await browser.close();}
+          JS
