@@ -2,7 +2,7 @@ name: V5 Preview isolated acceptance
 on:
   push:
     branches: ['test/v5.0-preview']
-    paths: ['backend/weather/preview_model.mjs','.github/workflows/v50_preview.yml']
+    paths: ['backend/weather/preview_model.mjs','.github/workflows/v50_preview.yml','preview/**']
   workflow_dispatch:
 permissions:
   contents: read
@@ -52,3 +52,14 @@ jobs:
           assert(results[0].ok,'9 km candidate lacks required fields or is unavailable');
           assert(results[1].ok,'GFS fallback lacks required fields or is unavailable');
           JS
+
+      - name: Package isolated preview
+        run: |
+          mkdir -p preview-dist/backend/weather preview-dist/preview
+          cp preview/index.html preview-dist/preview/
+          cp backend/weather/preview_model.mjs preview-dist/backend/weather/
+          printf '<meta http-equiv="refresh" content="0;url=preview/">' > preview-dist/index.html
+      - uses: actions/upload-artifact@v4
+        with:
+          name: v50-isolated-preview
+          path: preview-dist
