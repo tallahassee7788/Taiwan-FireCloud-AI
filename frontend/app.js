@@ -614,7 +614,7 @@ map.on('click',e=>inspect(e.latlng));
 
 /* Experimental vertical profile, independent of official forecast and D1. */
 const sounding=document.createElement('details');
-sounding.innerHTML='<summary>V4.9.5 Preview 8：探空與雲海高度</summary><p data-loc>請點選地圖</p><button disabled>取得探空預報</button><select data-hour disabled aria-label="預報時間"></select><p role="status"></p><div data-plot></div>';
+sounding.innerHTML='<summary>V4.9.5：探空與雲海高度</summary><p data-loc>請點選地圖</p><button disabled>取得探空預報</button><select data-hour disabled aria-label="預報時間"></select><p role="status"></p><div data-plot></div>';
 toolsRow.after(sounding);
 const sb=sounding.querySelector('button'),sh=sounding.querySelector('[data-hour]'),ss=sounding.querySelector('[role=status]'),sp=sounding.querySelector('[data-plot]');
 let sl=null,sd=null,sbusy=false,scool=0,sg=null,sv=null,sz=5000,sm=null,se=null,sem=null,mode='gfs';const scache=new Map(),levels=[1000,975,950,925,900,850,800,700,600,500,400,300,250,200];
