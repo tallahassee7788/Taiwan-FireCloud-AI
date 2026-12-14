@@ -318,7 +318,9 @@ jobs:
           const summary=document.getElementById('v5-difference');
           if(summary)summary.textContent=delta.length?(independent?'獨立局地氣象比較｜有效 ':'共用氣象指數比較｜有效 ')+delta.length+'/'+samples.length+' 點｜平均差 '+(delta.reduce((a,b)=>a+b,0)/delta.length).toFixed(1)+'｜最大絕對差 '+Math.max(...delta.map(Math.abs))+'｜提高 '+delta.filter(d=>d>0).length+' 點／降低 '+delta.filter(d=>d<0).length+' 點（非準確率）':'指數比較：無有效配對資料';
           ''',1)
-          s+='\n;document.getElementById("v5-delta-toggle").addEventListener("change",()=>heat(latest));\n' 
+          anchor='let data=null, fetched=0, busy=false, latest=[], selected=null;'
+          assert s.count(anchor)==1
+          s=s.replace(anchor,anchor+'\n document.getElementById("v5-delta-toggle").addEventListener("change",()=>heat(latest));')
           p.write_text(s)
           PY
           node --check preview-dist/preview/app.js
