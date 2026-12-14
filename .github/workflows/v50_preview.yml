@@ -2,7 +2,7 @@ name: V5 Preview isolated acceptance
 on:
   push:
     branches: ['test/v5.0-preview']
-    paths: ['backend/weather/preview_model.mjs','backend/weather/preview_cache.mjs','.github/workflows/v50_preview.yml','preview/**']
+    paths: ['backend/weather/preview_model.mjs','backend/weather/preview_cache.mjs','backend/weather/preview_cloud_ray.mjs','.github/workflows/v50_preview.yml','preview/**']
   workflow_dispatch:
 permissions:
   contents: read
@@ -58,6 +58,13 @@ jobs:
           assert.equal(limited.cooldownUntil,200000000+86400000);
           assert.equal(limited.records.length,0);
           console.log('Offline cache, primary model and 429 cooldown tests PASS');
+          const {cloudRay}=await import('./backend/weather/preview_cloud_ray.mjs');
+          const layer={baseM:100,topM:2000,fraction:.8};
+          assert(Math.abs(cloudRay([{distanceM:100000,layers:[layer]}],0).transmission-.2)<1e-9);
+          assert.equal(cloudRay([{distanceM:800000,layers:[layer]}],0).transmission,1);
+          assert.equal(cloudRay([{distanceM:100000,layers:[]}],0).transmission,null);
+          assert.equal(cloudRay([{distanceM:800001,layers:[layer]}],0).status,'incomplete');
+          console.log('Cloud ray sampled geometry regression PASS');
           JS
 
       - name: Package isolated preview
@@ -109,7 +116,7 @@ jobs:
             if [ -d "frontend/$dir" ]; then cp -r "frontend/$dir" preview-dist/preview/; fi
           done
           echo 'Live model sample deferred: provider HTTP 429; no new API requests during UI deployment'
-          cp backend/weather/preview_model.mjs backend/weather/preview_cache.mjs preview-dist/backend/weather/
+          cp backend/weather/preview_model.mjs backend/weather/preview_cache.mjs backend/weather/preview_cloud_ray.mjs preview-dist/backend/weather/
           printf '<meta http-equiv="refresh" content="0;url=preview/">' > preview-dist/index.html
       - uses: actions/upload-artifact@v4
         with:
