@@ -430,6 +430,14 @@ jobs:
           s=s.replace(old,"for(const [d,profile] of [[sd,valid],[sv?.j,valley]]){const r=surfacePlotRow(d,time);if(!r||r.z>ceiling)continue;const a=Math.log(Math.max(.01,r.rh)/100)+17.625*r.t/(243.04+r.t),td=243.04*a/(17.625-a);for(const [xx,c] of [[x(r.t),'#ff7777'],[x(td),'#6ee7a0'],[430+r.rh*1.15,'#c084fc']])add('circle',{cx:xx,cy:y(r.z),r:4,fill:c,stroke:'white'});const first=profile.find(v=>v.z>r.z);if(first&&first.z-r.z<=500&&first.z<=ceiling){const aa=Math.log(Math.max(.01,first.rh)/100)+17.625*first.t/(243.04+first.t);for(const [x1,x2,c] of [[x(r.t),x(first.t),'#ff7777'],[x(td),x(243.04*aa/(17.625-aa)),'#6ee7a0'],[430+r.rh*1.15,430+first.rh*1.15,'#c084fc']])if(Number.isFinite(x2))add('line',{x1,x2,y1:y(r.z),y2:y(first.z),stroke:c,'stroke-dasharray':'2 5'});}}if(Number.isFinite(g)&&g<=ceiling){")
           s=s.replace("熱力學近似值；高度為海拔","圓點：模式地面2m資料；點線：短距離取樣連接，空白代表缺測。熱力學近似值；高度為海拔")
           assert 'function surfacePlotRow' in s
+          # #66: derive missing surface RH from dew point, and display measured sampling gaps.
+          old="return i>=0&&[z,t,rh].every(Number.isFinite)&&rh>=0&&rh<=100?{z:z+2,t,rh,surface:true}:null;"
+          assert old in s
+          s=s.replace(old,"const td=h?.dew_point_2m?.[i],rr=Number.isFinite(rh)?rh:Number.isFinite(t)&&Number.isFinite(td)&&td<=t?100*Math.exp(17.625*td/(243.04+td)-17.625*t/(243.04+t)):null;return i>=0&&[z,t,rr].every(Number.isFinite)&&rr>=0&&rr<=100?{z:z+2,t,rh:rr,surface:true}:null;")
+          old="panel.append(key,svg,therm,legend,info,extra,p);"
+          assert old in s
+          s=s.replace(old,"const coverage=document.createElement('p');coverage.textContent='低空取樣（海拔0–2000m）：拍攝點 '+valid.filter(r=>r.z<=2000).length+' 層；低地 '+valley.filter(r=>r.z<=2000).length+' 層。原生模式層未取得，缺測不外推。';const winds=document.createElement('div');for(const [name,profile] of [['拍攝點',valid],['鄰近低地',valley]]){const w=document.createElement('p');w.textContent=name+' 低空風向（來向）｜'+(profile.filter(r=>r.z<=4000&&Number.isFinite(r.ws)&&Number.isFinite(r.wd)).map(r=>Math.round(r.z)+'m '+['↓','↙','←','↖','↑','↗','→','↘'][Math.round(r.wd/45)%8]+' '+r.ws.toFixed(1)+' km/h').join('；')||'資料不足');winds.append(w);}panel.append(key,svg,therm,coverage,winds,legend,info,extra,p);")
+          assert '低空取樣（海拔0–2000m）' in s
           assert 'const mapV5=' in s
           start=s.index('function heat(samples){')
           end=s.index('const points=[];',start)
