@@ -200,7 +200,7 @@ jobs:
           python - <<'PY'
           from pathlib import Path
           p=Path('preview-dist/preview/index.html')
-          s=p.read_text().replace('<head>', '<head><meta http-equiv="Content-Security-Policy" content="connect-src \'self\'; form-action \'none\'">').replace('</head>','<style>.map-wrap{display:grid;grid-template-columns:1fr 1fr;gap:8px}.map-wrap>div{min-width:0}#map,#map-v5{height:56vh;min-height:360px}#v5-delta-toggle{width:18px;height:18px;min-height:0;margin:0 6px 0 0;vertical-align:middle}@media(max-width:640px){.map-wrap{grid-template-columns:1fr}#map,#map-v5{height:55vh}}</style></head>').replace('<div id="map" aria-label="台灣預測地圖"></div>','<div><b>V4.9.5 正式演算法</b><div id="map" aria-label="台灣預測地圖"></div></div><div><b id="v5-source">V5.0 指數原型（共用舊版氣象，非獨立預報）</b><div id="map-v5"></div><label><input type="checkbox" id="v5-delta-toggle"> 顯示差值熱力圖（紅：提高／藍：降低；20點達最大色深）</label><div id="v5-weather-health" role="status" style="padding:8px;font-size:13px"></div><div id="v5-difference" role="status" style="padding:8px;font-size:13px"></div></div>')
+          s=p.read_text().replace('<head>', '<head><meta http-equiv="Content-Security-Policy" content="connect-src \'self\'; form-action \'none\'">').replace('</head>','<style>.map-wrap{display:grid;grid-template-columns:1fr 1fr;gap:8px}.map-wrap>div{min-width:0}#map,#map-v5{height:56vh;min-height:360px}#v5-delta-toggle{width:18px;height:18px;min-height:0;margin:0 6px 0 0;vertical-align:middle}@media(max-width:640px){.map-wrap{grid-template-columns:1fr}#map,#map-v5{height:55vh}}</style></head>').replace('<div id="map" aria-label="台灣預測地圖"></div>','<div><b>V4.9.5 正式演算法</b><div id="map" aria-label="台灣預測地圖"></div></div><div><b id="v5-source">V5.0 指數原型（共用舊版氣象，非獨立預報）</b><div id="map-v5"></div><label><input type="checkbox" id="v5-delta-toggle"> 顯示差值熱力圖（紅：提高／藍：降低；20點達最大色深）</label><div id="v5-satellite-health" role="status" style="padding:8px;font-size:13px">衛星資料檢查中</div><div id="v5-weather-health" role="status" style="padding:8px;font-size:13px"></div><div id="v5-difference" role="status" style="padding:8px;font-size:13px"></div></div>')
           assert 'id="map-v5"' in s, 'Dual map insertion failed'
           p.write_text(s)
           p=Path('preview-dist/preview/app.js')
@@ -209,6 +209,18 @@ jobs:
           L.tileLayer('https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png',{attribution:'&copy; OpenStreetMap contributors',maxZoom:18}).addTo(mapV5);
           let v50Snapshot=null,v50Adapter=null,v50Screen=null;
           Promise.all([fetch('./weather/v50.json',{cache:'no-store'}).then(r=>{if(!r.ok)throw Error('snapshot unavailable');return r.json();}),import('../backend/weather/preview_samples.mjs'),import('../backend/weather/preview_path_lookup.mjs')]).then(([snapshot,mod,pathMod])=>{v50Snapshot=snapshot;v50Adapter=mod.previewSamples;v50Screen=pathMod.cachedSolarScreen;heat(latest);}).catch(e=>console.warn('V5 independent snapshot unavailable',e));
+          async function refreshV5Satellite(){
+            const el=document.getElementById('v5-satellite-health');
+            try{
+              const [r,mod]=await Promise.all([fetch('./satellite/motion/vectors.json',{cache:'no-store'}),import('../backend/weather/preview_satellite_motion.mjs')]);
+              if(!r.ok)throw Error('HTTP '+r.status);
+              const raw=await r.json(),result=mod.ingestMotionSnapshot(raw);
+              const reasons={'stale-or-invalid-observation':'影像過期或時間無效','unverified-frame-time':'影像時間未驗證','invalid-frame-interval':'雙影像間隔不合格','no-eligible-vectors':'無合格向量','missing-vectors':'缺少向量'};
+              el.textContent='衛星光流：'+(result.vectors.length?'合格 '+result.vectors.length+' 個向量（尚未修正指數）':(reasons[result.reason]||result.reason)+'｜不修正指數');
+            }catch(e){el.textContent='衛星光流：資料不可用｜不修正指數';}
+          }
+          refreshV5Satellite();
+          setInterval(refreshV5Satellite,300000);
           let syncing=false;
           for(const [a,b] of [[map,mapV5],[mapV5,map]])a.on('moveend zoomend',()=>{if(syncing)return;syncing=true;b.setView(a.getCenter(),a.getZoom(),{animate:false});syncing=false;});
           mapV5.on('click',e=>map.fire('click',{latlng:e.latlng}));
