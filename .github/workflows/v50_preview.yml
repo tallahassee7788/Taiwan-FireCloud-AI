@@ -126,7 +126,7 @@ jobs:
           python - <<'PY'
           from pathlib import Path
           p=Path('preview-dist/preview/index.html')
-          s=p.read_text().replace('<head>', '<head><meta http-equiv="Content-Security-Policy" content="connect-src \'self\'; form-action \'none\'">').replace('</head>','<style>.map-wrap{display:grid;grid-template-columns:1fr 1fr;gap:8px}.map-wrap>div{min-width:0}#map,#map-v5{height:56vh;min-height:360px}#v5-delta-toggle{width:18px;height:18px;min-height:0;margin:0 6px 0 0;vertical-align:middle}@media(max-width:640px){.map-wrap{grid-template-columns:1fr}#map,#map-v5{height:55vh}}</style></head>').replace('<div id="map" aria-label="台灣預測地圖"></div>','<div><b>V4.9.5 正式演算法</b><div id="map" aria-label="台灣預測地圖"></div></div><div><b id="v5-source">V5.0 指數原型（共用舊版氣象，非獨立預報）</b><div id="map-v5"></div><label><input type="checkbox" id="v5-delta-toggle"> 顯示差值熱力圖（紅：提高／藍：降低；20點達最大色深）</label><div id="v5-difference" role="status" style="padding:8px;font-size:13px"></div></div>')
+          s=p.read_text().replace('<head>', '<head><meta http-equiv="Content-Security-Policy" content="connect-src \'self\'; form-action \'none\'">').replace('</head>','<style>.map-wrap{display:grid;grid-template-columns:1fr 1fr;gap:8px}.map-wrap>div{min-width:0}#map,#map-v5{height:56vh;min-height:360px}#v5-delta-toggle{width:18px;height:18px;min-height:0;margin:0 6px 0 0;vertical-align:middle}@media(max-width:640px){.map-wrap{grid-template-columns:1fr}#map,#map-v5{height:55vh}}</style></head>').replace('<div id="map" aria-label="台灣預測地圖"></div>','<div><b>V4.9.5 正式演算法</b><div id="map" aria-label="台灣預測地圖"></div></div><div><b id="v5-source">V5.0 指數原型（共用舊版氣象，非獨立預報）</b><div id="map-v5"></div><label><input type="checkbox" id="v5-delta-toggle"> 顯示差值熱力圖（紅：提高／藍：降低；20點達最大色深）</label><div id="v5-weather-health" role="status" style="padding:8px;font-size:13px"></div><div id="v5-difference" role="status" style="padding:8px;font-size:13px"></div></div>')
           assert 'id="map-v5"' in s, 'Dual map insertion failed'
           p.write_text(s)
           p=Path('preview-dist/preview/app.js')
@@ -161,6 +161,12 @@ jobs:
             const usable=results.filter(r=>Number.isFinite(r.score));
             if(usable.length){independent=true;candidate=usable.map(r=>({...samples.find(p=>p.lat===r.lat&&p.lon===r.lon&&p.event===r.time),s:r.score,model:r.model}));}
           }
+          const health=document.getElementById('v5-weather-health');
+          if(health){
+            const age=Number.isFinite(v50Snapshot?.fetchedAt)?(Date.now()-v50Snapshot.fetchedAt)/3600000:null;
+            const cooldown=v50Snapshot?.cooldownUntil>Date.now();
+            health.textContent='獨立氣象：'+(independent?'ECMWF '+candidate.filter(p=>p.model==='ecmwf_ifs').length+' 點／GFS '+candidate.filter(p=>p.model==='gfs_seamless').length+' 點':age===null?'尚無有效快取':'所選時段無有效獨立資料')+(age===null?'':'｜快取 '+age.toFixed(1)+' 小時')+(cooldown?'｜API 冷卻至 '+new Date(v50Snapshot.cooldownUntil).toLocaleString('zh-TW',{timeZone:'Asia/Taipei'}):'');
+          }
           const heading=document.getElementById('v5-source');
           if(heading)heading.textContent=independent?'V5.0 獨立局地氣象（遠方遮蔽仍共用舊版）':'V5.0 指數原型（共用舊版氣象，非獨立預報）';
           const deltaMode=document.getElementById('v5-delta-toggle')?.checked;
@@ -187,7 +193,7 @@ jobs:
           mkdir -p preview-dist/preview/weather
           target=preview-dist/preview/weather/v50.json
           if ! curl --fail --max-time 20 -sS https://taiwan-firecloud-v50-preview.pages.dev/preview/weather/v50.json -o "$target"; then
-            printf '{"records":[],"cooldownUntil":1797339600000}' > "$target"
+            node -e 'process.stdout.write(JSON.stringify({records:[],cooldownUntil:Date.now()+86400000,lastError:"Snapshot unavailable"}))' > "$target"
           fi
           node --input-type=module <<'JS'
           import fs from 'node:fs';
