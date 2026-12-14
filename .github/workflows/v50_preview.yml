@@ -241,6 +241,7 @@ jobs:
           node --input-type=module <<'JS'
           import fs from 'node:fs';
           import {collectPreview} from './backend/weather/preview_cache.mjs';
+          import {offshoreGrid} from './backend/weather/preview_offshore_grid.mjs';
           const target='preview-dist/preview/weather/v50.json';
           let previous;
           try {previous=JSON.parse(fs.readFileSync(target,'utf8'));if(!Array.isArray(previous.records))throw Error('invalid');}
@@ -251,7 +252,11 @@ jobs:
             const end=source.indexOf('const localCount=points.length;',start);
             if(start<0||end<0)throw Error('Point list missing');
             const points=Function(source.slice(start,end)+';return points;')();
-            previous=await collectPreview(points,{previous});
+            const extra=offshoreGrid(points,{limit:Math.max(0,Math.min(24,80-points.length))});
+            const bounded=points.concat(extra);
+            if(bounded.length>80)throw Error('Point budget exceeded');
+            console.log('Local points:',points.length,'Offshore points:',extra.length,'Total:',bounded.length);
+            previous=await collectPreview(bounded,{previous});
           }
           fs.writeFileSync(target,JSON.stringify(previous));
           console.log('Independent snapshot records:',previous.records.length,'cooldown:',previous.cooldownUntil||0);
