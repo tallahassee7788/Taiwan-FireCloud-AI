@@ -11,3 +11,16 @@ export function extrapolateCloudMotion(vector,targetAt,{now=Date.now(),maxAgeMs=
  const q=b+Math.atan2(Math.sin(z)*Math.sin(d)*Math.cos(a),Math.cos(d)-Math.sin(a)*Math.sin(p));
  return {status:'motion-proxy',lat:p/rad,lon:((q/rad+540)%360)-180,leadMinutes:lead/60000,quality:vector.quality};
 }
+
+export function ingestMotionSnapshot(snapshot,{now=Date.now()}={}){
+ const observedAt=Date.parse(snapshot?.observation_at);
+ const empty=reason=>({status:'unknown',reason,vectors:[]});
+ if(!Number.isFinite(observedAt)||observedAt>now||now-observedAt>3600000)return empty('stale-or-invalid-observation');
+ if(snapshot.verified!==true)return empty('unverified-frame-time');
+ const previous=Date.parse(snapshot.previous_observation_at);
+ const interval=(observedAt-previous)/1000;
+ if(!Number.isFinite(interval)||interval<60||interval>1800||Math.abs(interval-snapshot.interval_seconds)>1||!Number.isFinite(snapshot.interval_seconds))return empty('invalid-frame-interval');
+ if(!Array.isArray(snapshot.vectors))return empty('missing-vectors');
+ const vectors=snapshot.vectors.slice(0,1000).filter(v=>[v.lat,v.lon,v.speed_kmh,v.direction_deg,v.quality].every(Number.isFinite)&&v.lat>=20&&v.lat<=29&&v.lon>=114&&v.lon<=127&&v.speed_kmh>=1&&v.speed_kmh<=200&&v.direction_deg>=0&&v.direction_deg<360&&v.quality>=.6&&v.quality<=1).map(v=>({...v,observedAt,eastMps:v.speed_kmh/3.6*Math.sin(v.direction_deg*Math.PI/180),northMps:v.speed_kmh/3.6*Math.cos(v.direction_deg*Math.PI/180)}));
+ return {status:vectors.length?'verified-motion-input':'unknown',reason:vectors.length?null:'no-eligible-vectors',vectors};
+}
