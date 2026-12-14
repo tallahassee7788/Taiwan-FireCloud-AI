@@ -438,6 +438,29 @@ jobs:
           assert old in s
           s=s.replace(old,"const coverage=document.createElement('p');coverage.textContent='低空取樣（海拔0–2000m）：拍攝點 '+valid.filter(r=>r.z<=2000).length+' 層；低地 '+valley.filter(r=>r.z<=2000).length+' 層。原生模式層未取得，缺測不外推。';const winds=document.createElement('div');for(const [name,profile] of [['拍攝點',valid],['鄰近低地',valley]]){const w=document.createElement('p');w.textContent=name+' 低空風向（來向）｜'+(profile.filter(r=>r.z<=4000&&Number.isFinite(r.ws)&&Number.isFinite(r.wd)).map(r=>Math.round(r.z)+'m '+['↓','↙','←','↖','↑','↗','→','↘'][Math.round(r.wd/45)%8]+' '+r.ws.toFixed(1)+' km/h').join('；')||'資料不足');winds.append(w);}panel.append(key,svg,therm,coverage,winds,legend,info,extra,p);")
           assert '低空取樣（海拔0–2000m）' in s
+          # #67: pressure-coordinate Skew-T profile using existing samples only.
+          helper="""function skewProfile(d,time){
+          const h=d?.hourly,i=h?.time?.indexOf(time)??-1;
+          if(i<0||!Number.isFinite(d.elevation))return [];
+          return levels.map(p=>({p,z:h['geopotential_height_'+p+'hPa']?.[i],t:h['temperature_'+p+'hPa']?.[i],rh:h['relative_humidity_'+p+'hPa']?.[i],ws:h['wind_speed_'+p+'hPa']?.[i],wd:h['wind_direction_'+p+'hPa']?.[i]})).filter(r=>Number.isFinite(r.z)&&r.z>=d.elevation&&Number.isFinite(r.t)).sort((a,b)=>b.p-a.p);
+          }
+          function skewPanel(d,time,name){
+          const detail=document.createElement('details'),head=document.createElement('summary');head.textContent=name+'｜Skew-T log-P 與風羽';detail.append(head);
+          const rows=skewProfile(d,time),ns='http://www.w3.org/2000/svg',svg=document.createElementNS(ns,'svg');svg.setAttribute('viewBox','0 0 420 440');svg.style.cssText='width:100%;background:#142338';
+          const add=(tag,a,t)=>{const n=document.createElementNS(ns,tag);for(const [k,v] of Object.entries(a))n.setAttribute(k,v);if(t!==undefined)n.textContent=t;svg.append(n);};
+          const y=p=>400-365*Math.log(1050/p)/Math.log(1050/200),x=(t,p)=>45+(t+100)*2+0.32*(400-y(p));
+          for(const p of [1000,925,850,700,500,300,200]){add('line',{x1:40,x2:350,y1:y(p),y2:y(p),stroke:'#52647a'});add('text',{x:35,y:y(p)+4,fill:'white','text-anchor':'end','font-size':10},p);}
+          for(let t=-80;t<=40;t+=20){add('line',{x1:x(t,1050),x2:x(t,200),y1:y(1050),y2:y(200),stroke:'#52647a',opacity:.5});add('text',{x:x(t,1050),y:418,fill:'white','font-size':9},t+'°');}
+          for(const [kind,c] of [['t','#ff7777'],['td','#6ee7a0']]){let seg=[];const flush=()=>{if(seg.length>1)add('polyline',{points:seg.join(' '),stroke:c,fill:'none','stroke-width':2});seg=[];};for(const r of rows){let t=r.t;if(kind==='td'){if(!(r.rh>0&&r.rh<=100)){flush();continue;}const a=Math.log(r.rh/100)+17.625*t/(243.04+t);t=243.04*a/(17.625-a);}const xx=x(t,r.p),yy=y(r.p);seg.push(xx+','+yy);add('circle',{cx:xx,cy:yy,r:2,fill:c});}flush();}
+          for(const r of rows){if(!Number.isFinite(r.ws)||r.ws<0||!Number.isFinite(r.wd)||r.wd<0||r.wd>360)continue;const yy=y(r.p),xx=380,k=Math.round(r.ws/1.852/5)*5;if(k===0){add('circle',{cx:xx,cy:yy,r:3,stroke:'white',fill:'none'});continue;}const a=r.wd*Math.PI/180,dx=Math.sin(a),dy=-Math.cos(a),px=-dy,py=dx;add('line',{x1:xx,y1:yy,x2:xx+dx*25,y2:yy+dy*25,stroke:'white'});let pos=25,n=k;while(n>=50&&pos>=5){add('polygon',{points:[[xx+dx*pos,yy+dy*pos],[xx+dx*pos+px*9,yy+dy*pos+py*9],[xx+dx*(pos-5),yy+dy*(pos-5)]].map(v=>v.join(',')).join(' '),fill:'white'});pos-=6;n-=50;}while(n>=5&&pos>=3){const len=n>=10?9:4;add('line',{x1:xx+dx*pos,y1:yy+dy*pos,x2:xx+dx*(pos+3)+px*len,y2:yy+dy*(pos+3)+py*len,stroke:'white'});pos-=4;n-=n>=10?10:5;}}
+          const note=document.createElement('p');note.textContent='簡化 Skew-T log-P：紅溫度、綠推估露點、風羽以節為單位（5節半羽、10節全羽、50節旗）。僅模式地形以上有效氣壓層；無原生模式層或乾濕絕熱線。有效 '+rows.length+' 層。';detail.append(svg,note);return detail;
+          }
+          """
+          s=s.replace("function soundingPanel(",helper+"function soundingPanel(")
+          old="panel.append(key,svg,therm,coverage,winds,legend,info,extra,p);"
+          assert old in s
+          s=s.replace(old,old+"panel.append(skewPanel(sd,time,'拍攝點'));if(sv?.j)panel.append(skewPanel(sv.j,time,'鄰近低地'));")
+          assert 'function skewPanel' in s
           assert 'const mapV5=' in s
           start=s.index('function heat(samples){')
           end=s.index('const points=[];',start)
