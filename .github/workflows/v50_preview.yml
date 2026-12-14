@@ -594,6 +594,14 @@ jobs:
           s=s.replace("overflow-x:auto;max-width:100%","width:100%;min-width:0;max-width:100%")
           s=s.replace("V4.9.5：探空與雲海高度","V5.0 Preview：探空與雲海高度").replace("V4.9.5：探空與雲海高度","V5.0 Preview：探空與雲海高度")
           assert "min-width:0;height:auto" in s
+          # Restore manually entered GPS after startup map events; never overwrite it on map clicks.
+          old="gpsInput.value=ll.lat.toFixed(6)+', '+ll.lng.toFixed(6);"
+          assert old in s
+          s=s.replace(old,"try{if(!localStorage.getItem('v50-last-typed-gps'))gpsInput.value=ll.lat.toFixed(6)+', '+ll.lng.toFixed(6);}catch{}")
+          old="const gpsInput=gps.querySelector('input');"
+          assert old in s
+          s=s.replace(old,old+"const restoreTypedGps=()=>{try{const v=localStorage.getItem('v50-last-typed-gps');if(v&&parseGps(v))gpsInput.value=v;}catch{}};window.addEventListener('pageshow',restoreTypedGps);")
+          assert "restoreTypedGps" in s
           assert 'const mapV5=' in s
           start=s.index('function heat(samples){')
           end=s.index('const points=[];',start)
