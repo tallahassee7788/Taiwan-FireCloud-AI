@@ -3,3 +3,24 @@ export const fields=['cloud_cover_low','cloud_cover_mid','cloud_cover_high','vis
 export function validate(record, required=fields){const h=record?.hourly;return !!h?.time?.length&&required.every(f=>Array.isArray(h[f])&&h[f].length===h.time.length&&h[f].some(Number.isFinite));}
 export function score({low,mid,high,transmission,visibility,rain}){const v=[low,mid,high,transmission,visibility,rain];if(!v.every(Number.isFinite)||[low,mid,high].some(x=>x<0||x>100)||transmission<0||transmission>1||visibility<0||rain<0)return null;const cloud=1-Math.exp(-(high+0.65*mid)/35);return Math.round(100*cloud*transmission*Math.pow(1-low/100,0.7)*(.35+.65*Math.min(1,visibility/20000))*Math.exp(-rain));}
 export async function probe(model){const q=new URLSearchParams({latitude:'24.15',longitude:'120.65',models:model,hourly:fields.join(','),forecast_days:'1',timezone:'Asia/Taipei'});const r=await fetch('https://api.open-meteo.com/v1/forecast?'+q,{signal:AbortSignal.timeout(25000)});if(r.status===429)throw Error('429: stop all probes');if(!r.ok)return {model,ok:false,status:r.status,reason:(await r.text()).slice(0,400)};const j=await r.json();return {model,ok:validate(j),fields:Object.fromEntries(fields.map(f=>[f,j.hourly?.[f]?.filter(Number.isFinite).length||0]))};}
+
+export const preferredModels=['ecmwf_ifs','gfs_seamless'];
+// No network calls here: consume existing shared-cache records only.
+export function selectForecast(records,time){
+ for(const model of preferredModels){
+  const h=records?.[model]?.hourly;
+  const i=h?.time?.indexOf(time)??-1;
+  if(i<0)continue;
+  const v=Object.fromEntries(fields.map(k=>[k,h[k]?.[i]]));
+  if(!fields.every(k=>Number.isFinite(v[k])))continue;
+  if(fields.filter(k=>k.startsWith('cloud_cover')||k==='relative_humidity_2m').some(k=>v[k]<0||v[k]>100)||v.visibility<0||v.precipitation<0)continue;
+  return {model,time,values:v,fallback:model!==preferredModels[0]};
+ }
+ return null;
+}
+// Geometric ray altitude relative to a spherical Earth, excluding refraction.
+export function rayAltitude(distanceM,elevationDeg,observerAltitudeM=0){
+ if(![distanceM,elevationDeg,observerAltitudeM].every(Number.isFinite)||distanceM<0||distanceM>800000||Math.abs(elevationDeg)>90||observerAltitudeM<0)return null;
+ const R=6371000,r=R+observerAltitudeM;
+ return Math.hypot(r+distanceM*Math.sin(elevationDeg*Math.PI/180),distanceM*Math.cos(elevationDeg*Math.PI/180))-R;
+}
