@@ -2,7 +2,7 @@ name: V5 Preview isolated acceptance
 on:
   push:
     branches: ['test/v5.0-preview']
-    paths: ['backend/weather/preview_model.mjs','.github/workflows/v50_preview.yml','preview/**']
+    paths: ['backend/weather/preview_model.mjs','backend/weather/preview_cache.mjs','.github/workflows/v50_preview.yml','preview/**']
   workflow_dispatch:
 permissions:
   contents: read
@@ -46,6 +46,18 @@ jobs:
           assert.equal(terrainScreen([{distanceM:1000,terrainM:0}],0,100).status,'clear-at-samples');
           assert.equal(terrainScreen([{distanceM:1000,terrainM:null}],0,100).status,'unknown');
           console.log('Matched difference and sampled terrain unit tests PASS');
+          const {collectPreview}=await import('./backend/weather/preview_cache.mjs');
+          let calls=0;
+          const mock=async()=>{calls++;return {ok:true,status:200,json:async()=>({...valid,latitude:24,longitude:121})}};
+          const cache=await collectPreview([[24,121]],{now:100000000,fetcher:mock});
+          assert.equal(cache.records[0].models.ecmwf_ifs.hourly.time[0],time);
+          assert.equal(calls,1);
+          await collectPreview([[24,121]],{previous:cache,now:100000001,fetcher:mock});
+          assert.equal(calls,1);
+          const limited=await collectPreview([[24,121]],{now:200000000,fetcher:async()=>({status:429})});
+          assert.equal(limited.cooldownUntil,200000000+86400000);
+          assert.equal(limited.records.length,0);
+          console.log('Offline cache, primary model and 429 cooldown tests PASS');
           JS
 
       - name: Package isolated preview
@@ -97,7 +109,7 @@ jobs:
             if [ -d "frontend/$dir" ]; then cp -r "frontend/$dir" preview-dist/preview/; fi
           done
           echo 'Live model sample deferred: provider HTTP 429; no new API requests during UI deployment'
-          cp backend/weather/preview_model.mjs preview-dist/backend/weather/
+          cp backend/weather/preview_model.mjs backend/weather/preview_cache.mjs preview-dist/backend/weather/
           printf '<meta http-equiv="refresh" content="0;url=preview/">' > preview-dist/index.html
       - uses: actions/upload-artifact@v4
         with:
