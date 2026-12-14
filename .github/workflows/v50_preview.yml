@@ -191,6 +191,16 @@ jobs:
           assert.equal(ingest({...satFixture,vectors:[]}).reason,'no-eligible-vectors');
           assert.equal(ingest({...satFixture,vectors:[{...satFixture.vectors[0],quality:.4}]}).vectors.length,0);
           console.log('Satellite snapshot schema and quality regression PASS');
+          const {shootingCurve}=await import('./backend/weather/preview_shooting_curve.mjs');
+          const curve=shootingCurve({ecmwf_ifs:valid,gfs_seamless:valid},time,.8);
+          assert.equal(curve.rows.length,9);
+          assert.equal(curve.best.offset,0);
+          assert.equal(curve.best.model,'ecmwf_ifs');
+          assert.equal(curve.best.modelDifference,0);
+          assert.equal(shootingCurve({gfs_seamless:valid},time,.8).best.model,'gfs_seamless');
+          assert.equal(shootingCurve({},time,.8).best,null);
+          assert.equal(shootingCurve({ecmwf_ifs:valid},time,null).best,null);
+          console.log('Shooting window and model agreement regression PASS');
           JS
 
       - name: Package isolated preview
@@ -273,7 +283,7 @@ jobs:
             if [ -d "frontend/$dir" ]; then cp -r "frontend/$dir" preview-dist/preview/; fi
           done
           echo 'Live model sample deferred: provider HTTP 429; no new API requests during UI deployment'
-          cp backend/weather/preview_model.mjs backend/weather/preview_cache.mjs backend/weather/preview_cloud_ray.mjs backend/weather/preview_samples.mjs backend/weather/preview_archive.mjs backend/weather/preview_solar_path.mjs backend/weather/preview_path_lookup.mjs backend/weather/preview_offshore_grid.mjs backend/weather/preview_satellite_motion.mjs preview-dist/backend/weather/
+          cp backend/weather/preview_model.mjs backend/weather/preview_cache.mjs backend/weather/preview_cloud_ray.mjs backend/weather/preview_samples.mjs backend/weather/preview_archive.mjs backend/weather/preview_solar_path.mjs backend/weather/preview_path_lookup.mjs backend/weather/preview_offshore_grid.mjs backend/weather/preview_satellite_motion.mjs backend/weather/preview_shooting_curve.mjs preview-dist/backend/weather/
           printf '<meta http-equiv="refresh" content="0;url=preview/">' > preview-dist/index.html
       - name: Preserve isolated weather snapshot
         env:
