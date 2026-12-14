@@ -2,7 +2,7 @@ name: V5 Preview isolated acceptance
 on:
   push:
     branches: ['test/v5.0-preview']
-    paths: ['backend/weather/preview_model.mjs','backend/weather/preview_cache.mjs','backend/weather/preview_cloud_ray.mjs','.github/workflows/v50_preview.yml','preview/**']
+    paths: ['backend/weather/preview_model.mjs','backend/weather/preview_cache.mjs','backend/weather/preview_cloud_ray.mjs','backend/weather/preview_samples.mjs','.github/workflows/v50_preview.yml','preview/**']
   workflow_dispatch:
 permissions:
   contents: read
@@ -65,6 +65,19 @@ jobs:
           assert.equal(cloudRay([{distanceM:100000,layers:[]}],0).transmission,null);
           assert.equal(cloudRay([{distanceM:800001,layers:[layer]}],0).status,'incomplete');
           console.log('Cloud ray sampled geometry regression PASS');
+          const {previewSamples}=await import('./backend/weather/preview_samples.mjs');
+          const event={lat:24,lon:121,time:'2026-12-14T17:15',transmission:.8};
+          const snapshot={fetchedAt:100000000,records:[{lat:24,lon:121,models:{ecmwf_ifs:valid,gfs_seamless:valid}}]};
+          const result=previewSamples(snapshot,[event],{now:100000001})[0];
+          assert.equal(result.model,'ecmwf_ifs');
+          assert.equal(result.forecastTime,time);
+          assert(Number.isFinite(result.score));
+          assert.equal(previewSamples(snapshot,[{...event,transmission:null}],{now:100000001})[0].score,null);
+          assert.equal(previewSamples(snapshot,[event],{now:200000000})[0].reason,'stale-or-missing-cache');
+          assert.equal(previewSamples(snapshot,[{...event,lat:25}],{now:100000001})[0].reason,'missing-model-data');
+          const fallbackSnapshot={...snapshot,records:[{lat:24,lon:121,models:{ecmwf_ifs:bad,gfs_seamless:valid}}]};
+          assert.equal(previewSamples(fallbackSnapshot,[event],{now:100000001})[0].model,'gfs_seamless');
+          console.log('Independent event score and provenance regression PASS');
           JS
 
       - name: Package isolated preview
@@ -116,7 +129,7 @@ jobs:
             if [ -d "frontend/$dir" ]; then cp -r "frontend/$dir" preview-dist/preview/; fi
           done
           echo 'Live model sample deferred: provider HTTP 429; no new API requests during UI deployment'
-          cp backend/weather/preview_model.mjs backend/weather/preview_cache.mjs backend/weather/preview_cloud_ray.mjs preview-dist/backend/weather/
+          cp backend/weather/preview_model.mjs backend/weather/preview_cache.mjs backend/weather/preview_cloud_ray.mjs backend/weather/preview_samples.mjs preview-dist/backend/weather/
           printf '<meta http-equiv="refresh" content="0;url=preview/">' > preview-dist/index.html
       - uses: actions/upload-artifact@v4
         with:
