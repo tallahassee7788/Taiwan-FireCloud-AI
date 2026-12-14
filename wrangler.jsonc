@@ -1,0 +1,8 @@
+{
+  "name": "taiwan-firecloud-ai",
+  "compatibility_date": "2026-12-14",
+  "assets": {
+    "directory": "./frontend"
+  },
+  "previews": {}
+}
