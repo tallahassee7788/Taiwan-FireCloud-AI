@@ -72,9 +72,12 @@ jobs:
           let changedCalls=0;
           await collectPreview([[25,121]],{previous:cache,now:100000001,fetcher:async()=>{changedCalls++;return {status:429};}});
           assert.equal(changedCalls,1);
+          const partialValid={hourly:{time:[time,'2026-12-14T18:00'],...Object.fromEntries(fields.map(k=>[k,[valid.hourly[k][0],k==='visibility'?null:valid.hourly[k][0]]]))}};
           let partialCalls=0;
-          const partial=await collectPreview([[24,121]],{now:200000000,fetcher:async()=>++partialCalls===1?{ok:true,status:200,json:async()=>({...bad,latitude:24,longitude:121})}:{status:429}});
+          const partial=await collectPreview([[24,121]],{now:200000000,fetcher:async()=>++partialCalls===1?{ok:true,status:200,json:async()=>({...partialValid,latitude:24,longitude:121})}:{status:429}});
           assert.equal(partial.records.length,1);
+          assert.equal(selectForecast(partial.records[0].models,time).model,'ecmwf_ifs');
+          assert.equal(selectForecast(partial.records[0].models,'2026-12-14T18:00'),null);
           assert.equal(partial.cooldownUntil,286400000);
           console.log('Network recovery, grid identity and partial cache retention PASS');
           console.log('Offline cache, primary model and 429 cooldown tests PASS');
