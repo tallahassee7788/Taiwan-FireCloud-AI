@@ -2,7 +2,7 @@ name: V5 Preview isolated acceptance
 on:
   push:
     branches: ['test/v5.0-preview']
-    paths: ['backend/weather/preview_model.mjs','backend/weather/preview_cache.mjs','backend/weather/preview_cloud_ray.mjs','backend/weather/preview_samples.mjs','.github/workflows/v50_preview.yml','preview/**']
+    paths: ['backend/weather/preview_model.mjs','backend/weather/preview_cache.mjs','backend/weather/preview_cloud_ray.mjs','backend/weather/preview_samples.mjs','backend/weather/preview_archive.mjs','.github/workflows/v50_preview.yml','preview/**']
   workflow_dispatch:
     inputs:
       refresh_weather:
@@ -101,6 +101,22 @@ jobs:
           const fallbackSnapshot={...snapshot,records:[{lat:24,lon:121,models:{ecmwf_ifs:bad,gfs_seamless:valid}}]};
           assert.equal(previewSamples(fallbackSnapshot,[event],{now:100000001})[0].model,'gfs_seamless');
           console.log('Independent event score and provenance regression PASS');
+          const {archiveForecast,evaluatePaired}=await import('./backend/weather/preview_archive.mjs');
+          const issuedAt=Date.parse(time+'+08:00')-7200000;
+          const row={lat:24,lon:121,time,baseline:40,score:60,model:'ecmwf_ifs',fetchedAt:issuedAt-1000};
+          const archived=archiveForecast([row],issuedAt);
+          assert.equal(archived.length,1);
+          assert.equal(archived[0].leadMinutes,120);
+          assert.equal(archiveForecast([row],issuedAt+5400000).length,0);
+          assert.equal(archiveForecast([{...row,fetchedAt:issuedAt+1}],issuedAt).length,0);
+          const observed={lat:24,lon:121,time,observed:70,observedAt:Date.parse(time+'+08:00')};
+          const stats=evaluatePaired([...archived,...archived],[observed]);
+          assert.equal(stats.count,1);
+          assert.equal(stats.baselineMAE,30);
+          assert.equal(stats.previewMAE,10);
+          assert.equal(stats.status,'insufficient-observation-days');
+          assert.equal(evaluatePaired(archived,[{...observed,observedAt:observed.observedAt+7200000}]).count,0);
+          console.log('Prospective archive and paired evaluation regression PASS');
           JS
 
       - name: Package isolated preview
@@ -162,7 +178,7 @@ jobs:
             if [ -d "frontend/$dir" ]; then cp -r "frontend/$dir" preview-dist/preview/; fi
           done
           echo 'Live model sample deferred: provider HTTP 429; no new API requests during UI deployment'
-          cp backend/weather/preview_model.mjs backend/weather/preview_cache.mjs backend/weather/preview_cloud_ray.mjs backend/weather/preview_samples.mjs preview-dist/backend/weather/
+          cp backend/weather/preview_model.mjs backend/weather/preview_cache.mjs backend/weather/preview_cloud_ray.mjs backend/weather/preview_samples.mjs backend/weather/preview_archive.mjs preview-dist/backend/weather/
           printf '<meta http-equiv="refresh" content="0;url=preview/">' > preview-dist/index.html
       - name: Preserve isolated weather snapshot
         env:
