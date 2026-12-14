@@ -343,6 +343,32 @@ jobs:
           s=s.replace("function cloudBrief(time){",helper+"function cloudBrief(time){")
           s=s.replace("const p=cloudPotential(valley,cloudBands(valley),sg)!==null?valley:local;", "const p=low&&Number.isFinite(low.elevation)&&low.elevation<sg?valley:local;")
           s=s.replace("僅以 ECMWF 判斷；GFS 僅供探空比較，不作備援評分。", "僅以 ECMWF 多因子判斷；缺少因子按有效權重計算（至少60%），高度未辨識時不推造高度。GFS 僅供比較。")
+          # Shared ECMWF candidate height estimator: surface LCL plus a bracketed humid layer.
+          helper="""function ecHeightBands(rows,d,time){
+          const direct=cloudBands(rows);if(direct.length)return direct;
+          if(!d||!Number.isFinite(d.elevation))return [];
+          const h=d.hourly,i=h.time.indexOf(time),v=k=>h[k]?.[i];
+          const t=v('temperature_2m'),td=v('dew_point_2m'),rh=v('relative_humidity_2m'),cover=v('cloud_cover_low');
+          if(i<0||![t,td,rh,cover].every(Number.isFinite)||rh<80||cover<50||td>t)return [];
+          const base=d.elevation+125*(t-td);
+          const p=rows.filter(r=>r.z>=base&&r.z<=4000&&Number.isFinite(r.rh)).sort((a,b)=>a.z-b.z);
+          if(p.length<2||p[0].z-base>500||p[0].rh<85)return [];
+          for(let j=1;j<p.length;j++){const a=p[j-1],b=p[j];if(b.z-a.z>500)return [];if(b.rh<80){const top=a.z+(b.z-a.z)*(a.rh-80)/(a.rh-b.rh);return top>base?[{base,top,n:j,estimated:true}]:[];}}
+          return [];
+          }
+          """
+          s=s.replace("function cloudBrief(time){",helper+"function cloudBrief(time){")
+          old="const bands=cloudBands(p),score=ecCloudFusion(p,bands,sg,p===valley?low:main,time);"
+          assert old in s
+          s=s.replace(old,"const bands=ecHeightBands(p,p===valley?low:main,time),score=ecCloudFusion(p,bands,sg,p===valley?low:main,time);")
+          s=s.replace("vb=cloudBands(valley);","vb=label.startsWith('ECMWF')?ecHeightBands(valley,sv?.j,time):cloudBands(valley);")
+          s=s.replace("bands=modelGround===null?[]:cloudBands(valid)","bands=modelGround===null?[]:label.startsWith('ECMWF')?ecHeightBands(valid,sd,time):cloudBands(valid)")
+          s=s.replace("fill:'#60a5fa',opacity:.4","fill:'#60a5fa',opacity:b.estimated?.22:.4,stroke:'#60a5fa','stroke-dasharray':b.estimated?'5 4':'none'")
+          s=s.replace("'雲頂 '+Math.round(b.top)","(b.estimated?'推估雲頂 ':'候選雲頂 ')+Math.round(b.top)")
+          s=s.replace("'雲底 '+Math.round(b.base)","(b.estimated?'推估雲底 ':'候選雲底 ')+Math.round(b.base)")
+          s=s.replace("!same?'兩模式有差異，先觀望':advice[grade(known[0].score)]","!same?'兩模式有差異，先觀望':!known[0].bands.length?'高度未知，先確認即時雲況，不建議僅憑指數出發':known[0].bands.some(b=>b.estimated)?'低可信度高度推估，先確認即時雲況':advice[grade(known[0].score)]")
+          s=s.replace("line('拍攝點高於候選雲頂：'", "line('高度可信度：'+(r.bands.length?(r.bands.some(b=>b.estimated)?'低（地面露點及濕層界線推估）':'候選濕層，未經實況驗證'):'未知'));line('雲海厚度：'+(r.bands.length?r.bands.map(b=>Math.round(b.top-b.base)+' m').join('；'):'未知'));line('拍攝點高於候選雲頂：'")
+          assert 'function ecHeightBands' in s
           assert 'const mapV5=' in s
           start=s.index('function heat(samples){')
           end=s.index('const points=[];',start)
