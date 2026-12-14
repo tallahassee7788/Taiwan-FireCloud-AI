@@ -550,6 +550,12 @@ jobs:
           s=s.replace("panel.append(key,svg,therm,coverage,winds,legend,info,extra,p);","panel.append(key,svg,therm,coverage,legend,info,extra,p);")
           s=s.replace("const detail=document.createElement('details');const heading=document.createElement('summary');","const detail=document.createElement('div');const heading=document.createElement('strong');")
           assert "拍攝點風" in s and "低地風" in s
+          # Explain missing blue bands using the actual plotted profiles, not a fabricated cloud height.
+          old="panel.append(key,svg,therm,coverage,legend,info,extra,p);"
+          assert old in s
+          new="""const bandStatus=document.createElement('p');bandStatus.style.cssText='font-size:14px;line-height:1.5';for(const [name,profile,bs,d] of [['拍攝點',valid,bands,sd],['鄰近低地',valley,vb,sv?.j]]){const q=document.createElement('div'),low=profile.filter(r=>r.z<=3000&&Number.isFinite(r.rh)),surface=surfacePlotRow(d,time);const points=[...low.map(r=>r.z),...(surface&&surface.z<=3000?[surface.z]:[])].sort((a,b)=>a-b),gap=points.slice(1).some((z,i)=>z-points[i]>500);q.textContent=name+'：'+(bs.length?'已辨識候選雲層 '+bs.map(b=>Math.round(b.base)+'–'+Math.round(b.top)+'m').join('；'):points.length<3||gap?'低空取樣不足或間距過大，雲層高度未知':'未辨識符合條件的連續高濕層（非無雲證明）');bandStatus.append(q);}panel.append(key,svg,bandStatus,therm,coverage,legend,info,extra,p);"""
+          s=s.replace(old,new)
+          assert '低空取樣不足或間距過大' in s
           assert 'const mapV5=' in s
           start=s.index('function heat(samples){')
           end=s.index('const points=[];',start)
