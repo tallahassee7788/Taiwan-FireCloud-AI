@@ -65,6 +65,18 @@ jobs:
           const limited=await collectPreview([[24,121]],{now:200000000,fetcher:async()=>({status:429})});
           assert.equal(limited.cooldownUntil,200000000+86400000);
           assert.equal(limited.records.length,0);
+          let attempts=0;
+          const recovered=await collectPreview([[24,121]],{now:200000000,fetcher:async()=>{if(++attempts===1)throw Error('network');return {ok:true,status:200,json:async()=>({...valid,latitude:24,longitude:121})};}});
+          assert.equal(attempts,2);
+          assert.equal(Object.keys(recovered.records[0].models).length,1);
+          let changedCalls=0;
+          await collectPreview([[25,121]],{previous:cache,now:100000001,fetcher:async()=>{changedCalls++;return {status:429};}});
+          assert.equal(changedCalls,1);
+          let partialCalls=0;
+          const partial=await collectPreview([[24,121]],{now:200000000,fetcher:async()=>++partialCalls===1?{ok:true,status:200,json:async()=>({...bad,latitude:24,longitude:121})}:{status:429}});
+          assert.equal(partial.records.length,1);
+          assert.equal(partial.cooldownUntil,286400000);
+          console.log('Network recovery, grid identity and partial cache retention PASS');
           console.log('Offline cache, primary model and 429 cooldown tests PASS');
           const {cloudRay}=await import('./backend/weather/preview_cloud_ray.mjs');
           const layer={baseM:100,topM:2000,fraction:.8};
