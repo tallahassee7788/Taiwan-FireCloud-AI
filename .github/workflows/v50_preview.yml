@@ -366,4 +366,11 @@ jobs:
           curl --fail --max-time 20 -sS https://taiwan-firecloud-v50-preview.pages.dev/preview/app.js -o "$RUNNER_TEMP/deployed-app.js"
           node --check "$RUNNER_TEMP/deployed-app.js"
           grep -qF 'mapV5' "$RUNNER_TEMP/deployed-app.js"
+          for marker in showV50Curve refreshV5Satellite v50Screen; do grep -qF "$marker" "$RUNNER_TEMP/deployed-app.js"; done
+          for module in preview_shooting_curve preview_satellite_motion preview_path_lookup preview_archive; do
+            curl --fail --max-time 20 -sS "https://taiwan-firecloud-v50-preview.pages.dev/backend/weather/$module.mjs" -o "$RUNNER_TEMP/$module.mjs"
+            node --check "$RUNNER_TEMP/$module.mjs"
+          done
+          curl --fail --max-time 20 -sS https://taiwan-firecloud-v50-preview.pages.dev/preview/weather/v50.json -o "$RUNNER_TEMP/v50.json"
+          node -e 'const x=JSON.parse(require("fs").readFileSync(process.argv[1]));if(!Array.isArray(x.records))process.exit(1);console.log("Live snapshot record count:",x.records.length)' "$RUNNER_TEMP/v50.json"
           echo 'Deployed dual-map script syntax and marker PASS; browser interaction not yet verified'
