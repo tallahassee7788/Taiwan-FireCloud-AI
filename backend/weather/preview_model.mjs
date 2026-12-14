@@ -24,3 +24,24 @@ export function rayAltitude(distanceM,elevationDeg,observerAltitudeM=0){
  const R=6371000,r=R+observerAltitudeM;
  return Math.hypot(r+distanceM*Math.sin(elevationDeg*Math.PI/180),distanceM*Math.cos(elevationDeg*Math.PI/180))-R;
 }
+
+ // Compare only matching coordinates and valid times; unknown stays unknown.
+export function compareScores(baseline,preview){
+ const key=p=>JSON.stringify([p.lat,p.lon,p.time]);
+ const old=new Map(baseline.map(p=>[key(p),p]));
+ return preview.map(p=>{const b=old.get(key(p));const valid=x=>Number.isFinite(x)&&x>=0&&x<=100;return {...p,baseline:valid(b?.score)?b.score:null,delta:valid(b?.score)&&valid(p.score)?p.score-b.score:null};});
+}
+ // Pure terrain screening; sample distance is horizontal tangent distance.
+export function terrainScreen(samples,elevationDeg,observerAltitudeM){
+ if(!Array.isArray(samples)||!samples.length)return {status:'unknown'};
+ let unknown=false;
+ for(const s of samples){
+  if(!Number.isFinite(s?.distanceM)||s.distanceM<=0||s.distanceM>800000||!Number.isFinite(s?.terrainM)){unknown=true;continue;}
+  const angle=elevationDeg*Math.PI/180;
+  if(!Number.isFinite(angle)||Math.abs(elevationDeg)>=90){unknown=true;continue;}
+  const h=rayAltitude(s.distanceM/Math.cos(angle),elevationDeg,observerAltitudeM);
+  if(h===null){unknown=true;continue;}
+  if(s.terrainM>=h)return {status:'blocked',distanceM:s.distanceM};
+ }
+ return {status:unknown?'unknown':'clear-at-samples'};
+}
