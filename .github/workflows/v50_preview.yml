@@ -409,6 +409,27 @@ jobs:
           assert old in s
           s=s.replace(old,"const th=thermoDiagnostics(d,rows,time);const factors=[[20,rh],[20,cover],[15,inv],[15,Number.isFinite(th.lcl)?clamp(100-(th.lcl-d.elevation)/10):null],[10,height],[5,Number.isFinite(t)&&Number.isFinite(dew)?clamp(100-20*Math.max(0,t-dew)):null],[5,Number.isFinite(th.ccl)?clamp(100-(th.ccl-d.elevation)/20):null],[5,Number.isFinite(th.tcon)&&Number.isFinite(t)?clamp(100-Math.max(0,th.tcon-t)*10):null],[5,Number.isFinite(wind)?clamp(100-Math.max(0,wind-5)*5):null]];")
           assert 'function thermoDiagnostics' in s
+          # Plot actual model surface samples separately; never extrapolate underground.
+          helper="""function surfacePlotRow(d,time){
+          const h=d?.hourly,i=h?.time?.indexOf(time)??-1,z=d?.elevation,t=h?.temperature_2m?.[i],rh=h?.relative_humidity_2m?.[i];
+          return i>=0&&[z,t,rh].every(Number.isFinite)&&rh>=0&&rh<=100?{z:z+2,t,rh,surface:true}:null;
+          }
+          """
+          s=s.replace("function soundingPanel(",helper+"function soundingPanel(")
+          old="for(const [profile,dash] of [[valid,'none'],[valley,'5 4']])"
+          assert s.count(old)==2
+          s=s.replace(old,"for(const [profile,dash] of [[valid,'none'],[valley,'5 4']])")
+          old="if(!rows.length){panel.append('此時段缺少有效剖面');return panel;}"
+          assert old in s
+          s=s.replace(old,"if(!rows.length&&!surfacePlotRow(sd,time)&&!sv){panel.append('此時段缺少有效剖面');return panel;}")
+          old="for(const b of [...bands,...vb]){"
+          assert old in s
+          s=s.replace(old,"for(const b of [...bands,...vb].filter(b=>b.base<ceiling&&b.top>0).map(b=>({...b,base:Math.max(0,b.base),top:Math.min(ceiling,b.top)}))){")
+          old="if(Number.isFinite(g)&&g<=ceiling){"
+          assert old in s
+          s=s.replace(old,"for(const [d,profile] of [[sd,valid],[sv?.j,valley]]){const r=surfacePlotRow(d,time);if(!r||r.z>ceiling)continue;const a=Math.log(Math.max(.01,r.rh)/100)+17.625*r.t/(243.04+r.t),td=243.04*a/(17.625-a);for(const [xx,c] of [[x(r.t),'#ff7777'],[x(td),'#6ee7a0'],[430+r.rh*1.15,'#c084fc']])add('circle',{cx:xx,cy:y(r.z),r:4,fill:c,stroke:'white'});const first=profile.find(v=>v.z>r.z);if(first&&first.z-r.z<=500&&first.z<=ceiling){const aa=Math.log(Math.max(.01,first.rh)/100)+17.625*first.t/(243.04+first.t);for(const [x1,x2,c] of [[x(r.t),x(first.t),'#ff7777'],[x(td),x(243.04*aa/(17.625-aa)),'#6ee7a0'],[430+r.rh*1.15,430+first.rh*1.15,'#c084fc']])if(Number.isFinite(x2))add('line',{x1,x2,y1:y(r.z),y2:y(first.z),stroke:c,'stroke-dasharray':'2 5'});}}if(Number.isFinite(g)&&g<=ceiling){")
+          s=s.replace("熱力學近似值；高度為海拔","圓點：模式地面2m資料；點線：短距離取樣連接，空白代表缺測。熱力學近似值；高度為海拔")
+          assert 'function surfacePlotRow' in s
           assert 'const mapV5=' in s
           start=s.index('function heat(samples){')
           end=s.index('const points=[];',start)
