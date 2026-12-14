@@ -568,6 +568,19 @@ jobs:
           s=s.replace("未辨識符合條件的連續高濕層（非無雲證明）","未辨識候選雲層")
           s=s.replace("GFS 美國模式","GFS 美國").replace("ECMWF 歐洲模式","ECMWF 歐洲")
           assert "藍：候選雲層（非實測）" in s
+          # Integrated corrections: model isolation, conservative confidence, compact readable chart.
+          s=s.replace("const p=sl,key=p.lat.toFixed(4)+','+p.lng.toFixed(4);","const p=sl,key='gfs:'+p.lat.toFixed(4)+','+p.lng.toFixed(4);")
+          s=s.replace("models:compare.value==='ec'?'ecmwf_ifs025':'gfs_seamless'","models:'gfs_seamless'")
+          s=s.replace("if(mode==='ec'){sem={j:sd};if(sv)se={j:sv.j};}","")
+          s=s.replace("if(mode!=='gfs'){ss.textContent='讀取 ECMWF 模式剖面…';","if(true){ss.textContent='讀取 ECMWF 模式剖面…';")
+          s=s.replace("V4.9.5：探空與雲海高度","V5.0 Preview：探空與雲海高度")
+          s=s.replace("return Math.round(valid.reduce((a,x)=>a+x[0]*clamp(x[1]),0)/weight);","const raw=Math.round(valid.reduce((a,x)=>a+x[0]*clamp(x[1]),0)/weight);return eligible.length?raw:Math.min(raw,59);")
+          s=s.replace("const direct=cloudBands(rows);if(direct.length)return direct;","const direct=cloudBands(rows);if(direct.length)return direct;")
+          s=s.replace("svg.setAttribute('viewBox','0 0 730 460');","svg.setAttribute('viewBox','0 0 730 460');svg.style.minWidth='600px';")
+          s=s.replace("panel.append(key,svg,bandStatus,therm,coverage,info);","const chartScroll=document.createElement('div');chartScroll.style.cssText='overflow-x:auto;max-width:100%';chartScroll.append(svg);panel.append(key,chartScroll,bandStatus,therm,coverage,info);")
+          s=s.replace("const bs=profiles.map(cloudBands);","const bs=[cloudBands(profiles[0]),ecHeightBands(profiles[1],se?.j,time)];")
+          s=s.replace("bs=profiles.map(cloudBands);","bs=[cloudBands(profiles[0]),ecHeightBands(profiles[1],se?.j,time)];")
+          assert "key='gfs:'" in s and "Math.min(raw,59)" in s and "chartScroll.append(svg)" in s
           assert 'const mapV5=' in s
           start=s.index('function heat(samples){')
           end=s.index('const points=[];',start)
