@@ -71,7 +71,15 @@ jobs:
           assert.equal(Object.keys(recovered.records[0].models).length,1);
           let changedCalls=0;
           await collectPreview([[25,121]],{previous:cache,now:100000001,fetcher:async()=>{changedCalls++;return {status:429};}});
+          assert.equal(changedCalls,0);
+          await collectPreview([[25,121]],{previous:cache,now:100000000+21600000,fetcher:async()=>{changedCalls++;return {status:429};}});
           assert.equal(changedCalls,1);
+          let failedCalls=0;
+          const failed=await collectPreview([[24,121]],{now:300000000,fetcher:async()=>{failedCalls++;throw Error('offline');}});
+          const beforeRetry=failedCalls;
+          assert.equal(failed.lastAttemptAt,300000000);
+          await collectPreview([[24,121]],{previous:failed,now:300000001,fetcher:async()=>{failedCalls++;throw Error('offline');}});
+          assert.equal(failedCalls,beforeRetry);
           const partialValid={hourly:{time:[time,'2026-12-14T18:00'],...Object.fromEntries(fields.map(k=>[k,[valid.hourly[k][0],k==='visibility'?null:valid.hourly[k][0]]]))}};
           let partialCalls=0;
           const partial=await collectPreview([[24,121]],{now:200000000,fetcher:async()=>++partialCalls===1?{ok:true,status:200,json:async()=>({...partialValid,latitude:24,longitude:121})}:{status:429}});
