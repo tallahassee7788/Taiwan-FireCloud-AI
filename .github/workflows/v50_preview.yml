@@ -318,6 +318,31 @@ jobs:
           old="gpsInput.value=ll.lat.toFixed(6)+', '+ll.lng.toFixed(6);"
           assert old in s
           s=s.replace(old,old+"try{localStorage.setItem('v50-last-gps',gpsInput.value);}catch{}")
+          # ECMWF surface and pressure-level fusion, with explicit coverage.
+          s=s.replace("hourly:levels.flatMap", "hourly:['cloud_cover_low','relative_humidity_2m','temperature_2m','dew_point_2m','wind_speed_10m',...levels.flatMap")
+          s=s.replace("k+'_'+l+'hPa')).join(',')", "k+'_'+l+'hPa'))].join(',')")
+          old="const bands=cloudBands(p),score=cloudPotential(p,bands,sg);"
+          assert old in s
+          s=s.replace(old,"const bands=cloudBands(p),score=ecCloudFusion(p,bands,sg,p===valley?low:main,time);")
+          helper="""function ecCloudFusion(rows,bands,g,d,time){
+          if(!d||!Number.isFinite(g)||!Number.isFinite(d.elevation)||d.elevation>=g)return null;
+          const h=d.hourly,i=h.time.indexOf(time);if(i<0)return null;
+          const v=k=>h[k]?.[i], clamp=x=>Math.max(0,Math.min(100,x));
+          const low=rows.filter(r=>r.z<g&&Number.isFinite(r.rh));
+          const rh=low.length?Math.max(...low.map(r=>r.rh)):v('relative_humidity_2m');
+          const cover=v('cloud_cover_low'), t=v('temperature_2m'), dew=v('dew_point_2m'), wind=v('wind_speed_10m');
+          const inv=low.length>=2?clamp(Math.max(0,...inversionBands(low).map(x=>x.delta))*25):null;
+          const eligible=bands.filter(b=>b.top<g);
+          const height=eligible.length?clamp((g-Math.max(...eligible.map(b=>b.top)))/3):null;
+          const factors=[[25,rh],[25,cover],[20,inv],[10,Number.isFinite(t)&&Number.isFinite(dew)?clamp(100-20*Math.max(0,t-dew)):null],[15,height],[5,Number.isFinite(wind)?clamp(100-Math.max(0,wind-5)*5):null]];
+          const valid=factors.filter(x=>Number.isFinite(x[1])),weight=valid.reduce((a,x)=>a+x[0],0);
+          if(weight<60||!Number.isFinite(rh)||!Number.isFinite(cover))return null;
+          return Math.round(valid.reduce((a,x)=>a+x[0]*clamp(x[1]),0)/weight);
+          }
+          """
+          s=s.replace("function cloudBrief(time){",helper+"function cloudBrief(time){")
+          s=s.replace("const p=cloudPotential(valley,cloudBands(valley),sg)!==null?valley:local;", "const p=low&&Number.isFinite(low.elevation)&&low.elevation<sg?valley:local;")
+          s=s.replace("僅以 ECMWF 判斷；GFS 僅供探空比較，不作備援評分。", "僅以 ECMWF 多因子判斷；缺少因子按有效權重計算（至少60%），高度未辨識時不推造高度。GFS 僅供比較。")
           assert 'const mapV5=' in s
           start=s.index('function heat(samples){')
           end=s.index('const points=[];',start)
