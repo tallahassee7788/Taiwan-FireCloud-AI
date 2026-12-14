@@ -2,7 +2,7 @@ name: V5 Preview isolated acceptance
 on:
   push:
     branches: ['test/v5.0-preview']
-    paths: ['backend/weather/preview_model.mjs','backend/weather/preview_cache.mjs','backend/weather/preview_cloud_ray.mjs','backend/weather/preview_samples.mjs','backend/weather/preview_archive.mjs','.github/workflows/v50_preview.yml','preview/**']
+    paths: ['backend/weather/preview_model.mjs','backend/weather/preview_cache.mjs','backend/weather/preview_cloud_ray.mjs','backend/weather/preview_samples.mjs','backend/weather/preview_archive.mjs','.github/workflows/v50_preview.yml','preview/**','backend/weather/preview_storage_guard.mjs','tests/preview_storage_guard.test.mjs']
   workflow_dispatch:
     inputs:
       refresh_weather:
@@ -23,6 +23,8 @@ jobs:
       - uses: actions/setup-node@v4
         with:
           node-version: '22'
+      - name: Preview storage policy regression (offline)
+        run: node --test tests/preview_storage_guard.test.mjs
       - name: Score regression (offline; live capability separately gated)
         run: |
           node --input-type=module <<'JS'
