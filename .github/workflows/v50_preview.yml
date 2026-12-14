@@ -27,14 +27,21 @@ jobs:
         continue-on-error: true
         run: |
           python - <<'PY'
-          import urllib.request, struct
+          import urllib.request, urllib.error, struct
           url='https://cwaopendata.s3.ap-northeast-1.amazonaws.com/Model/M-A0064-000.grb2'
           offset=0
           for i in range(120):
               req=urllib.request.Request(url,headers={'Range':f'bytes={offset}-{offset+511}'})
-              with urllib.request.urlopen(req,timeout=12) as res:
-                  if res.status!=206: raise RuntimeError('Range unavailable; full download prohibited')
-                  b=res.read(512)
+              try:
+                  with urllib.request.urlopen(req,timeout=12) as res:
+                      if res.status!=206: raise RuntimeError('Range unavailable; full download prohibited')
+                      b=res.read(512)
+                      total=int(res.headers.get('Content-Range','/0').split('/')[-1])
+              except urllib.error.HTTPError as e:
+                  if e.code==416 and i>0:
+                      print('Range exhausted; scan ended without claiming complete coverage')
+                      break
+                  raise
               if b[:4]!=b'GRIB' or b[7]!=2: raise RuntimeError('Invalid GRIB2 header')
               size=int.from_bytes(b[8:16],'big')
               if size<20: raise RuntimeError('Invalid message length')
@@ -47,6 +54,7 @@ jobs:
                       break
                   pos+=n
               offset+=size
+              if total and offset>=total: break
           PY
       - name: Preview storage policy regression (offline)
         run: node --test tests/preview_storage_guard.test.mjs
@@ -569,7 +577,7 @@ jobs:
           s=s.replace("GFS 美國模式","GFS 美國").replace("ECMWF 歐洲模式","ECMWF 歐洲")
           assert "藍：候選雲層（非實測）" in s
           # Integrated corrections: model isolation, conservative confidence, compact readable chart.
-          s=s.replace("const p=sl,key=p.lat.toFixed(4)+','+p.lng.toFixed(4);","const p=sl,key='gfs:'+p.lat.toFixed(4)+','+p.lng.toFixed(4);")
+          s=s.replace("key=compare.value+':'+p.lat.toFixed(4)+','+p.lng.toFixed(4);sbusy=true","key='gfs:'+p.lat.toFixed(4)+','+p.lng.toFixed(4);sbusy=true")
           s=s.replace("models:compare.value==='ec'?'ecmwf_ifs025':'gfs_seamless'","models:'gfs_seamless'")
           s=s.replace("if(mode==='ec'){sem={j:sd};if(sv)se={j:sv.j};}","")
           s=s.replace("if(mode!=='gfs'){ss.textContent='讀取 ECMWF 模式剖面…';","if(true){ss.textContent='讀取 ECMWF 模式剖面…';")
