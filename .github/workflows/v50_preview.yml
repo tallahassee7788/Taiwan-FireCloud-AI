@@ -146,6 +146,17 @@ jobs:
           const gfsPath={...pathCache,records:pathCache.records.map(p=>({...p,models:{gfs_seamless:valid}}))};
           assert(cachedSolarScreen(gfsPath,pathEvent,{now:100000001}).used.every(p=>p.model==='gfs_seamless'));
           console.log('Cached offshore path coverage regression PASS');
+          const {offshoreGrid}=await import('./backend/weather/preview_offshore_grid.mjs');
+          const seedGrid=[[24,121],[23,120]];
+          const extra=offshoreGrid(seedGrid);
+          assert.equal(extra.length,24);
+          assert.deepEqual(extra,offshoreGrid(seedGrid));
+          assert.equal(new Set(extra.map(p=>p.join(','))).size,extra.length);
+          assert(extra.every(p=>p.every(Number.isFinite)));
+          assert(extra.every((p,i)=>seedGrid.concat(extra.slice(0,i)).every(q=>distanceKm({lat:p[0],lon:p[1]},{lat:q[0],lon:q[1]})>=64.8)));
+          assert.deepEqual(offshoreGrid(seedGrid,{limit:0}),[]);
+          assert.throws(()=>offshoreGrid(seedGrid,{limit:25}));
+          console.log('Bounded offshore grid regression PASS');
           JS
 
       - name: Package isolated preview
@@ -216,7 +227,7 @@ jobs:
             if [ -d "frontend/$dir" ]; then cp -r "frontend/$dir" preview-dist/preview/; fi
           done
           echo 'Live model sample deferred: provider HTTP 429; no new API requests during UI deployment'
-          cp backend/weather/preview_model.mjs backend/weather/preview_cache.mjs backend/weather/preview_cloud_ray.mjs backend/weather/preview_samples.mjs backend/weather/preview_archive.mjs backend/weather/preview_solar_path.mjs backend/weather/preview_path_lookup.mjs preview-dist/backend/weather/
+          cp backend/weather/preview_model.mjs backend/weather/preview_cache.mjs backend/weather/preview_cloud_ray.mjs backend/weather/preview_samples.mjs backend/weather/preview_archive.mjs backend/weather/preview_solar_path.mjs backend/weather/preview_path_lookup.mjs backend/weather/preview_offshore_grid.mjs preview-dist/backend/weather/
           printf '<meta http-equiv="refresh" content="0;url=preview/">' > preview-dist/index.html
       - name: Preserve isolated weather snapshot
         env:
