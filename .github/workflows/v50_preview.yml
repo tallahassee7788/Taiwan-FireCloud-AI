@@ -19,7 +19,7 @@ jobs:
         run: |
           node --input-type=module <<'JS'
           import assert from 'node:assert/strict';
-          import {score,models,probe} from './backend/weather/preview_model.mjs';
+          import {score,models,probe,fields,selectForecast,rayAltitude} from './backend/weather/preview_model.mjs';
           const x={low:0,mid:30,high:50,transmission:1,visibility:20000,rain:0};
           assert(score(x)>70);
           assert.equal(score({...x,transmission:0}),0);
@@ -27,8 +27,20 @@ jobs:
           assert.equal(score({...x,low:100}),0);
           assert(score({...x,rain:2})<score(x));
           console.log('Score regression PASS');
+          const time='2026-12-14T17:00';
+          const valid={hourly:{time:[time],...Object.fromEntries(fields.map(k=>[k,[k==='visibility'?20000:20]]))}};
+          const bad={hourly:{...valid.hourly,visibility:[null]}};
+          assert.equal(selectForecast({ecmwf_ifs:valid,gfs_seamless:valid},time).model,'ecmwf_ifs');
+          assert.equal(selectForecast({ecmwf_ifs:bad,gfs_seamless:valid},time).model,'gfs_seamless');
+          assert.equal(selectForecast({ecmwf_ifs:bad},time),null);
+          assert.equal(selectForecast({ecmwf_ifs:valid},'missing'),null);
+          assert.equal(rayAltitude(0,0,100),100);
+          assert(rayAltitude(800000,0)>49000 && rayAltitude(800000,0)<51000);
+          assert.equal(rayAltitude(800001,0),null);
+          console.log('Cached model selection and spherical geometry unit tests PASS');
           const results=[];
-          for(const model of models){results.push(await probe(model));}
+          for(const model of [models[0],models[2]]){results.push(await probe(model));}
           console.log(JSON.stringify(results,null,2));
           assert(results[0].ok,'9 km candidate lacks required fields or is unavailable');
+          assert(results[1].ok,'GFS fallback lacks required fields or is unavailable');
           JS
