@@ -131,6 +131,21 @@ jobs:
           assert.equal(screenSolarPath(route,()=>null,0).transmission,null);
           assert.equal(screenSolarPath(solarPath(24,121,90,[25]),()=>({...clear,cloud_cover_low:100}),0).transmission,0);
           console.log('Solar path and cloud-height proxy regression PASS');
+          const {cachedSolarScreen,distanceKm}=await import('./backend/weather/preview_path_lookup.mjs');
+          const pathEvent={lat:24,lon:121,azimuth:90,elevation:0,time};
+          const pathCache={fetchedAt:100000000,records:route.map(p=>({lat:p.lat,lon:p.lon,models:{ecmwf_ifs:valid}}))};
+          const pathResult=cachedSolarScreen(pathCache,pathEvent,{now:100000001});
+          assert.equal(pathResult.coverage,1);
+          assert.equal(pathResult.used.length,11);
+          assert(Number.isFinite(pathResult.transmission));
+          assert.equal(distanceKm(route[0],route[0]),0);
+          assert.equal(cachedSolarScreen(pathCache,pathEvent,{now:200000000}).transmission,null);
+          const sparse=cachedSolarScreen({...pathCache,records:pathCache.records.slice(0,1)},pathEvent,{now:100000001});
+          assert(sparse.coverage>0&&sparse.coverage<1);
+          assert.equal(sparse.transmission,null);
+          const gfsPath={...pathCache,records:pathCache.records.map(p=>({...p,models:{gfs_seamless:valid}}))};
+          assert(cachedSolarScreen(gfsPath,pathEvent,{now:100000001}).used.every(p=>p.model==='gfs_seamless'));
+          console.log('Cached offshore path coverage regression PASS');
           JS
 
       - name: Package isolated preview
@@ -198,7 +213,7 @@ jobs:
             if [ -d "frontend/$dir" ]; then cp -r "frontend/$dir" preview-dist/preview/; fi
           done
           echo 'Live model sample deferred: provider HTTP 429; no new API requests during UI deployment'
-          cp backend/weather/preview_model.mjs backend/weather/preview_cache.mjs backend/weather/preview_cloud_ray.mjs backend/weather/preview_samples.mjs backend/weather/preview_archive.mjs backend/weather/preview_solar_path.mjs preview-dist/backend/weather/
+          cp backend/weather/preview_model.mjs backend/weather/preview_cache.mjs backend/weather/preview_cloud_ray.mjs backend/weather/preview_samples.mjs backend/weather/preview_archive.mjs backend/weather/preview_solar_path.mjs backend/weather/preview_path_lookup.mjs preview-dist/backend/weather/
           printf '<meta http-equiv="refresh" content="0;url=preview/">' > preview-dist/index.html
       - name: Preserve isolated weather snapshot
         env:
