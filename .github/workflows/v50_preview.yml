@@ -315,7 +315,7 @@ jobs:
           let previous;
           try {previous=JSON.parse(fs.readFileSync(target,'utf8'));if(!Array.isArray(previous.records))throw Error('invalid');}
           catch {previous={records:[],cooldownUntil:Date.now()+86400000};}
-          if(process.env.REFRESH==='true'){
+          if(process.env.REFRESH==='true' || (previous.records.length===0 && Number.isFinite(previous.cooldownUntil) && previous.cooldownUntil>0 && previous.cooldownUntil<=Date.now())){
             const source=fs.readFileSync('frontend/app.js','utf8');
             const start=source.indexOf('const points=[];');
             const end=source.indexOf('const localCount=points.length;',start);
@@ -328,7 +328,7 @@ jobs:
             previous=await collectPreview(bounded,{previous});
           }
           fs.writeFileSync(target,JSON.stringify(previous));
-          console.log('Independent snapshot records:',previous.records.length,'cooldown:',previous.cooldownUntil||0);
+          console.log('Independent snapshot records:',previous.records.length,'cooldown:',previous.cooldownUntil||0,'last attempt:',previous.lastAttemptAt||0,'error:',previous.lastError||'none');
           JS
       - uses: actions/upload-artifact@v4
         with:
