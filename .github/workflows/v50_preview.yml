@@ -179,6 +179,18 @@ jobs:
           assert.equal(motion(vector,99999999).status,'unknown');
           assert.equal(motion(null).status,'unknown');
           console.log('Satellite motion extrapolation regression PASS');
+          const {ingestMotionSnapshot}=await import('./backend/weather/preview_satellite_motion.mjs');
+          const satNow=Date.parse('2026-12-14T17:30:00+08:00');
+          const satFixture={observation_at:'2026-12-14T17:20:00+08:00',previous_observation_at:'2026-12-14T17:10:00+08:00',interval_seconds:600,verified:true,vectors:[{lat:24,lon:121,speed_kmh:36,direction_deg:90,quality:.9}]};
+          const ingest=x=>ingestMotionSnapshot(x,{now:satNow});
+          assert.equal(ingest(satFixture).vectors.length,1);
+          assert.equal(ingest(satFixture).vectors[0].eastMps,10);
+          assert(Math.abs(ingest(satFixture).vectors[0].northMps)<1e-9);
+          assert.equal(ingest({...satFixture,verified:false}).reason,'unverified-frame-time');
+          assert.equal(ingest({...satFixture,interval_seconds:36600}).reason,'invalid-frame-interval');
+          assert.equal(ingest({...satFixture,vectors:[]}).reason,'no-eligible-vectors');
+          assert.equal(ingest({...satFixture,vectors:[{...satFixture.vectors[0],quality:.4}]}).vectors.length,0);
+          console.log('Satellite snapshot schema and quality regression PASS');
           JS
 
       - name: Package isolated preview
