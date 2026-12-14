@@ -61,6 +61,7 @@ jobs:
           from pathlib import Path
           p=Path('preview-dist/preview/index.html')
           s=p.read_text().replace('<head>', '<head><meta http-equiv="Content-Security-Policy" content="connect-src \'self\'; form-action \'none\'">').replace('</head>','<style>.map-wrap{display:grid;grid-template-columns:1fr 1fr;gap:8px}.map-wrap>div{min-width:0}#map-v5{height:56vh;min-height:360px}@media(max-width:640px){.map-wrap{grid-template-columns:1fr}#map-v5{height:55vh}}</style></head>').replace('<div id="map" aria-label="台灣預測地圖"></div>','<div><b>V4.9.5 正式演算法</b><div id="map" aria-label="台灣預測地圖"></div></div><div><b>V5.0 新演算法（資料待整合）</b><div id="map-v5"></div></div>')
+          assert 'id="map-v5"' in s, 'Dual map insertion failed'
           p.write_text(s)
           p=Path('preview-dist/preview/app.js')
           s=p.read_text().replace("const map=L.map('map').setView([23.7,120.8],7);","""const map=L.map('map').setView([23.7,120.8],7);
@@ -113,5 +114,9 @@ jobs:
             echo "Pages project lookup failed: HTTP $status"; exit 1
           fi
           npx --yes wrangler@4 pages deploy preview-dist --project-name="$project" --branch=test/v5.0-preview
-          curl --fail --retry 5 --retry-all-errors --retry-delay 5 -sS "https://$project.pages.dev/preview/" | grep -F 'map-v5'
+          for attempt in $(seq 1 12); do
+            if curl --fail --max-time 15 -sS "https://$project.pages.dev/preview/?build=$GITHUB_SHA" -o "$RUNNER_TEMP/preview.html" && grep -qF 'map-v5' "$RUNNER_TEMP/preview.html"; then break; fi
+            if [ "$attempt" = 12 ]; then echo "Deployed alias content mismatch"; exit 1; fi
+            sleep 5
+          done
           echo "Preview HTTP smoke test PASS: https://$project.pages.dev/preview/"
