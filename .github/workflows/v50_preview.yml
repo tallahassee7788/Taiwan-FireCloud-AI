@@ -461,6 +461,18 @@ jobs:
           assert old in s
           s=s.replace(old,old+"panel.append(skewPanel(sd,time,'拍攝點'));if(sv?.j)panel.append(skewPanel(sv.j,time,'鄰近低地'));")
           assert 'function skewPanel' in s
+          # #68: thermodynamic reference curves, not synthetic forecast observations.
+          old="for(const [kind,c] of [['t','#ff7777'],['td','#6ee7a0']]){let seg=[];const flush=()=>{if(seg.length>1)add('polyline',{points:seg.join(' '),stroke:c,fill:'none','stroke-width':2});seg=[];};"
+          assert old in s
+          grid="""const es=t=>6.112*Math.exp(17.67*t/(t+243.5));const pressures=Array.from({length:86},(_,i)=>1050-i*10);
+          const guide=(pts,c)=>{let seg=[];const flush=()=>{if(seg.length>1)add('polyline',{points:seg.join(' '),stroke:c,fill:'none',opacity:.35,'stroke-width':.7});seg=[];};for(const [t,p] of pts){const xx=x(t,p);if(!Number.isFinite(xx)||xx<40||xx>350){flush();continue;}seg.push(xx+','+y(p));}flush();};
+          for(let th=250;th<=450;th+=20)guide(pressures.map(p=>[th*Math.pow(p/1000,.2854)-273.15,p]),'#fbbf24');
+          for(const w of [.0004,.001,.002,.004,.008,.016,.024])guide(pressures.map(p=>{const e=w*p/(.622+w),a=Math.log(e/6.112);return [243.5*a/(17.67-a),p];}),'#a78bfa');
+          for(let t0=-10;t0<=40;t0+=10){let T=t0+273.15,prev=1050;const pts=[];for(const p of pressures){const e=es(T-273.15),q=.622*e/Math.max(1,prev-e),L=2.5e6,R=287.05,cp=1004;const slope=(R*T+L*q)/(cp+L*L*q*.622/(R*T*T));T+=slope*Math.log(p/prev);pts.push([T-273.15,p]);prev=p;}guide(pts,'#38bdf8');}
+          """
+          s=s.replace(old,grid+old)
+          s=s.replace("無原生模式層或乾濕絕熱線。","原生模式層尚未取得。黃：乾絕熱線；藍：近似濕絕熱線；紫：等混合比線。參考線不參與雲海評分。")
+          assert 'const pressures=Array.from' in s
           assert 'const mapV5=' in s
           start=s.index('function heat(samples){')
           end=s.index('const points=[];',start)
