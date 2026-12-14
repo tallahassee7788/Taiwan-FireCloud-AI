@@ -57,6 +57,15 @@ jobs:
         run: |
           mkdir -p preview-dist/backend/weather preview-dist/preview
           cp preview/index.html preview-dist/preview/
+          node --input-type=module <<'JS'
+          import {writeFileSync} from 'node:fs';
+          import {fields,validate} from './backend/weather/preview_model.mjs';
+          const q=new URLSearchParams({latitude:'24.15',longitude:'120.65',models:'ecmwf_ifs',hourly:fields.join(','),forecast_days:'1',timezone:'Asia/Taipei'});
+          const r=await fetch('https://api.open-meteo.com/v1/forecast?'+q,{signal:AbortSignal.timeout(25000)});
+          if(!r.ok)throw Error('Sample HTTP '+r.status);
+          const j=await r.json();if(!validate(j))throw Error('Invalid sample');
+          writeFileSync('preview-dist/preview/weather-sample.json',JSON.stringify({...j,fetchedAt:new Date().toISOString()}));
+          JS
           cp backend/weather/preview_model.mjs preview-dist/backend/weather/
           printf '<meta http-equiv="refresh" content="0;url=preview/">' > preview-dist/index.html
       - uses: actions/upload-artifact@v4
