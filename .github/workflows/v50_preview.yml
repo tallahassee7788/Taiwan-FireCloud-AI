@@ -88,6 +88,23 @@ jobs:
           assert.equal(selectForecast(partial.records[0].models,'2026-12-14T18:00'),null);
           assert.equal(partial.cooldownUntil,286400000);
           console.log('Network recovery, grid identity and partial cache retention PASS');
+          const grid=Array.from({length:23},(_,i)=>[23+i*.02,121]);
+          const sizes=[];
+          const batched=await collectPreview(grid,{now:400000000,fetcher:async url=>{
+            const q=new URL(url).searchParams;
+            const lat=q.get('latitude').split(',').map(Number);
+            sizes.push(lat.length);
+            return {ok:true,status:200,json:async()=>lat.map(latitude=>({...valid,latitude,longitude:121}))};
+          }});
+          assert.deepEqual(sizes,[1,10,10,2]);
+          assert.equal(batched.records.filter(p=>p.models.ecmwf_ifs).length,23);
+          assert.equal(batched.locations,23);
+          let stopCalls=0;
+          const stopped=await collectPreview(grid,{now:400000000,fetcher:async()=>++stopCalls===1?{ok:true,status:200,json:async()=>({...valid,latitude:23,longitude:121})}:{status:429}});
+          assert.equal(stopCalls,2);
+          assert.equal(stopped.records.filter(p=>p.models.ecmwf_ifs).length,1);
+          assert.equal(stopped.cooldownUntil,486400000);
+          console.log('Bounded batch and partial recovery regression PASS');
           console.log('Offline cache, primary model and 429 cooldown tests PASS');
           const {cloudRay}=await import('./backend/weather/preview_cloud_ray.mjs');
           const layer={baseM:100,topM:2000,fraction:.8};
