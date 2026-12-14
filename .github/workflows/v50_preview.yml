@@ -4,6 +4,14 @@ on:
     branches: ['test/v5.0-preview']
     paths: ['backend/weather/preview_model.mjs','backend/weather/preview_cache.mjs','backend/weather/preview_cloud_ray.mjs','backend/weather/preview_samples.mjs','.github/workflows/v50_preview.yml','preview/**']
   workflow_dispatch:
+    inputs:
+      refresh_weather:
+        description: 'Explicit free API refresh (cooldown enforced)'
+        type: boolean
+        default: false
+concurrency:
+  group: v50-isolated-preview
+  cancel-in-progress: false
 permissions:
   contents: read
 jobs:
@@ -131,6 +139,33 @@ jobs:
           echo 'Live model sample deferred: provider HTTP 429; no new API requests during UI deployment'
           cp backend/weather/preview_model.mjs backend/weather/preview_cache.mjs backend/weather/preview_cloud_ray.mjs backend/weather/preview_samples.mjs preview-dist/backend/weather/
           printf '<meta http-equiv="refresh" content="0;url=preview/">' > preview-dist/index.html
+      - name: Preserve isolated weather snapshot
+        env:
+          REFRESH: ${{ inputs.refresh_weather || false }}
+        run: |
+          mkdir -p preview-dist/preview/weather
+          target=preview-dist/preview/weather/v50.json
+          if ! curl --fail --max-time 20 -sS https://taiwan-firecloud-v50-preview.pages.dev/preview/weather/v50.json -o "$target"; then
+            printf '{"records":[],"cooldownUntil":1797339600000}' > "$target"
+          fi
+          node --input-type=module <<'JS'
+          import fs from 'node:fs';
+          import {collectPreview} from './backend/weather/preview_cache.mjs';
+          const target='preview-dist/preview/weather/v50.json';
+          let previous;
+          try {previous=JSON.parse(fs.readFileSync(target,'utf8'));if(!Array.isArray(previous.records))throw Error('invalid');}
+          catch {previous={records:[],cooldownUntil:Date.now()+86400000};}
+          if(process.env.REFRESH==='true'){
+            const source=fs.readFileSync('frontend/app.js','utf8');
+            const start=source.indexOf('const points=[];');
+            const end=source.indexOf('const localCount=points.length;',start);
+            if(start<0||end<0)throw Error('Point list missing');
+            const points=Function(source.slice(start,end)+';return points;')();
+            previous=await collectPreview(points,{previous});
+          }
+          fs.writeFileSync(target,JSON.stringify(previous));
+          console.log('Independent snapshot records:',previous.records.length,'cooldown:',previous.cooldownUntil||0);
+          JS
       - uses: actions/upload-artifact@v4
         with:
           name: v50-isolated-preview
