@@ -7,9 +7,10 @@ export function archiveForecast(rows,issuedAt){
 export function evaluatePaired(archive,observations){
  const obs=new Map(observations.filter(p=>validScore(p.observed)&&Number.isFinite(p.observedAt)&&Math.abs(p.observedAt-Date.parse(p.time+'+08:00'))<=3600000).map(p=>[key(p),p]));
  const selected=new Map();
- for(const p of archive){const k=key(p);if(!archiveForecast([p],p.issuedAt).length||!obs.has(k))continue;if(!selected.has(k)||selected.get(k).issuedAt<p.issuedAt)selected.set(k,p);}
+ for(const p of archive){const k=key(p);if(!archiveForecast([p],p.issuedAt).length||!obs.has(k)||obs.get(k).observedAt<=p.issuedAt)continue;if(!selected.has(k)||selected.get(k).issuedAt<p.issuedAt)selected.set(k,p);}
  const pairs=[...selected.values()].map(p=>({...p,observed:obs.get(key(p)).observed}));
  const days=new Set(pairs.map(p=>p.time.slice(0,10))).size;
  const mae=k=>pairs.length?pairs.reduce((s,p)=>s+Math.abs(p[k]-p.observed),0)/pairs.length:null;
- return {count:pairs.length,days,baselineMAE:mae('baseline'),previewMAE:mae('score'),status:days>=30?'initial-comparison':'insufficient-observation-days'};
+ const leadBands=[[60,360],[360,1440],[1440,4321]].map(([min,max])=>{const rows=pairs.filter(p=>p.leadMinutes>=min&&p.leadMinutes<max);return {minMinutes:min,maxMinutesExclusive:max,count:rows.length,baselineMAE:rows.length?rows.reduce((s,p)=>s+Math.abs(p.baseline-p.observed),0)/rows.length:null,previewMAE:rows.length?rows.reduce((s,p)=>s+Math.abs(p.score-p.observed),0)/rows.length:null};});
+ return {count:pairs.length,days,baselineMAE:mae('baseline'),previewMAE:mae('score'),leadBands,status:days>=30?'initial-comparison':'insufficient-observation-days'};
 }
