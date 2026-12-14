@@ -95,13 +95,15 @@ jobs:
           python - <<'PY'
           from pathlib import Path
           p=Path('preview-dist/preview/index.html')
-          s=p.read_text().replace('<head>', '<head><meta http-equiv="Content-Security-Policy" content="connect-src \'self\'; form-action \'none\'">').replace('</head>','<style>.map-wrap{display:grid;grid-template-columns:1fr 1fr;gap:8px}.map-wrap>div{min-width:0}#map,#map-v5{height:56vh;min-height:360px}#v5-delta-toggle{width:18px;height:18px;min-height:0;margin:0 6px 0 0;vertical-align:middle}@media(max-width:640px){.map-wrap{grid-template-columns:1fr}#map,#map-v5{height:55vh}}</style></head>').replace('<div id="map" aria-label="台灣預測地圖"></div>','<div><b>V4.9.5 正式演算法</b><div id="map" aria-label="台灣預測地圖"></div></div><div><b>V5.0 指數原型（共用舊版氣象，非獨立預報）</b><div id="map-v5"></div><label><input type="checkbox" id="v5-delta-toggle"> 顯示差值熱力圖（紅：提高／藍：降低；20點達最大色深）</label><div id="v5-difference" role="status" style="padding:8px;font-size:13px"></div></div>')
+          s=p.read_text().replace('<head>', '<head><meta http-equiv="Content-Security-Policy" content="connect-src \'self\'; form-action \'none\'">').replace('</head>','<style>.map-wrap{display:grid;grid-template-columns:1fr 1fr;gap:8px}.map-wrap>div{min-width:0}#map,#map-v5{height:56vh;min-height:360px}#v5-delta-toggle{width:18px;height:18px;min-height:0;margin:0 6px 0 0;vertical-align:middle}@media(max-width:640px){.map-wrap{grid-template-columns:1fr}#map,#map-v5{height:55vh}}</style></head>').replace('<div id="map" aria-label="台灣預測地圖"></div>','<div><b>V4.9.5 正式演算法</b><div id="map" aria-label="台灣預測地圖"></div></div><div><b id="v5-source">V5.0 指數原型（共用舊版氣象，非獨立預報）</b><div id="map-v5"></div><label><input type="checkbox" id="v5-delta-toggle"> 顯示差值熱力圖（紅：提高／藍：降低；20點達最大色深）</label><div id="v5-difference" role="status" style="padding:8px;font-size:13px"></div></div>')
           assert 'id="map-v5"' in s, 'Dual map insertion failed'
           p.write_text(s)
           p=Path('preview-dist/preview/app.js')
           s=p.read_text().replace("const map=L.map('map').setView([23.7,120.8],7);","""const map=L.map('map').setView([23.7,120.8],7);
           const mapV5=L.map('map-v5').setView(map.getCenter(),map.getZoom());
           L.tileLayer('https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png',{attribution:'&copy; OpenStreetMap contributors',maxZoom:18}).addTo(mapV5);
+          let v50Snapshot=null,v50Adapter=null;
+          Promise.all([fetch('./weather/v50.json',{cache:'no-store'}).then(r=>{if(!r.ok)throw Error('snapshot unavailable');return r.json();}),import('../backend/weather/preview_samples.mjs')]).then(([snapshot,mod])=>{v50Snapshot=snapshot;v50Adapter=mod.previewSamples;heat(latest);}).catch(e=>console.warn('V5 independent snapshot unavailable',e));
           let syncing=false;
           for(const [a,b] of [[map,mapV5],[mapV5,map]])a.on('moveend zoomend',()=>{if(syncing)return;syncing=true;b.setView(a.getCenter(),a.getZoom(),{animate:false});syncing=false;});
           mapV5.on('click',e=>map.fire('click',{latlng:e.latlng}));
@@ -117,17 +119,25 @@ jobs:
           prototype='let overlayV5=null;\n'+prototype
           s=s[:start]+prototype+'\n'+s[start:]
           s=s.replace('function heat(samples){','''function heat(samples){
-          const candidate=samples.filter(p=>Array.isArray(p.v)&&p.v.every(Number.isFinite)&&Number.isFinite(p.block)).map(p=>{
+          let candidate=samples.filter(p=>Array.isArray(p.v)&&p.v.every(Number.isFinite)&&Number.isFinite(p.block)).map(p=>{
           const [low,mid,high,visibility,rain]=p.v;
           const transmission=1-p.block*shade.value/100;
           return {...p,s:Math.round(100*(1-Math.exp(-(high+.65*mid)/35))*transmission*Math.pow(1-low/100,.7)*(.35+.65*Math.min(1,visibility/20000))*Math.exp(-rain))};
           });
+          let independent=false;
+          if(v50Snapshot&&v50Adapter){
+            const results=v50Adapter(v50Snapshot,samples.map(p=>({lat:p.lat,lon:p.lon,time:p.event,transmission:Number.isFinite(p.block)?1-p.block*shade.value/100:null})));
+            const usable=results.filter(r=>Number.isFinite(r.score));
+            if(usable.length){independent=true;candidate=usable.map(r=>({...samples.find(p=>p.lat===r.lat&&p.lon===r.lon&&p.event===r.time),s:r.score,model:r.model}));}
+          }
+          const heading=document.getElementById('v5-source');
+          if(heading)heading.textContent=independent?'V5.0 獨立局地氣象（遠方遮蔽仍共用舊版）':'V5.0 指數原型（共用舊版氣象，非獨立預報）';
           const deltaMode=document.getElementById('v5-delta-toggle')?.checked;
           heatV5(deltaMode?candidate.map(p=>({...p,s:p.s-samples.find(q=>q.index===p.index&&q.event===p.event).s})):candidate);
           const paired=candidate.map(p=>({p,old:samples.find(q=>q.index===p.index&&q.event===p.event)})).filter(x=>Number.isFinite(x.old?.s));
           const delta=paired.map(x=>x.p.s-x.old.s);
           const summary=document.getElementById('v5-difference');
-          if(summary)summary.textContent=delta.length?'共用氣象指數比較｜有效 '+delta.length+'/'+samples.length+' 點｜平均差 '+(delta.reduce((a,b)=>a+b,0)/delta.length).toFixed(1)+'｜最大絕對差 '+Math.max(...delta.map(Math.abs))+'｜提高 '+delta.filter(d=>d>0).length+' 點／降低 '+delta.filter(d=>d<0).length+' 點（非準確率）':'指數比較：無有效配對資料';
+          if(summary)summary.textContent=delta.length?(independent?'獨立局地氣象比較｜有效 ':'共用氣象指數比較｜有效 ')+delta.length+'/'+samples.length+' 點｜平均差 '+(delta.reduce((a,b)=>a+b,0)/delta.length).toFixed(1)+'｜最大絕對差 '+Math.max(...delta.map(Math.abs))+'｜提高 '+delta.filter(d=>d>0).length+' 點／降低 '+delta.filter(d=>d<0).length+' 點（非準確率）':'指數比較：無有效配對資料';
           ''',1)
           s+='\n;document.getElementById("v5-delta-toggle").addEventListener("change",()=>heat(latest));\n' 
           p.write_text(s)
