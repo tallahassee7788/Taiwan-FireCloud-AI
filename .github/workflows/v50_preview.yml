@@ -284,6 +284,12 @@ jobs:
           mapV5.on('click',e=>map.fire('click',{latlng:e.latlng}));
           document.querySelector('.tag').textContent='V5.0 Preview · 雙地圖';
           """)
+          # Preview-only popup sizing and safe offline sounding behavior.
+          s=s.replace('maxWidth:320,minWidth:210,','maxWidth:Math.max(120,Math.min(320,map.getSize().x-100)),minWidth:Math.min(180,Math.max(100,map.getSize().x-100)),autoPanPadding:[45,15],')
+          s=s.replace("function syncCloudPopup(){", "function syncCloudPopup(){")
+          s=s.replace("syncCloudPopup();queueSounding();", "syncCloudPopup();")
+          s=s.replace("const b=e.popup.getElement()?.querySelector('[data-sounding-open]');", "const b=e.popup.getElement()?.querySelector('[data-sounding-open]');const brief=e.popup.getElement()?.querySelector('[data-cloud-brief]');if(brief)brief.textContent='雲海預報：獨立探空快取尚未提供；不自動呼叫外部 API';")
+          assert '獨立探空快取尚未提供' in s
           assert 'const mapV5=' in s
           start=s.index('function heat(samples){')
           end=s.index('const points=[];',start)
