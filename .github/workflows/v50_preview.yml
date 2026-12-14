@@ -30,7 +30,7 @@ jobs:
           import urllib.request, struct
           url='https://cwaopendata.s3.ap-northeast-1.amazonaws.com/Model/M-A0064-000.grb2'
           offset=0
-          for i in range(24):
+          for i in range(120):
               req=urllib.request.Request(url,headers={'Range':f'bytes={offset}-{offset+511}'})
               with urllib.request.urlopen(req,timeout=12) as res:
                   if res.status!=206: raise RuntimeError('Range unavailable; full download prohibited')
@@ -519,6 +519,29 @@ jobs:
           assert old in s
           s=s.replace(old,"provenance.append(status);for(const [label,url] of [['ECMWF Open Data','https://www.ecmwf.int/en/forecasts/datasets/open-data'],['CAMS 資料文件','https://confluence.ecmwf.int/pages/viewpage.action?pageId=650386413'],['CWA 開放資料','https://opendata.cwa.gov.tw/']]){const a=document.createElement('a');a.href=url;a.target='_blank';a.rel='noopener noreferrer';a.textContent=label;a.style.cssText='display:block;color:#93c5fd';provenance.append(a);}panel.append(provenance);")
           assert 'ECMWF Open Data 公開氣壓層' in s
+          # Inline wind columns share the sounding altitude axis; no extra API calls.
+          old="const p=document.createElement('p');p.textContent='拍攝點 DEM："
+          assert old in s
+          windcode="""svg.setAttribute('viewBox','0 0 730 460');
+          for(const [profile,cx,name,color] of [[valid,590,'拍攝點風','#facc15'],[valley,670,'低地風','#93c5fd']]){
+            add('text',{x:cx,y:25,fill:color,'font-size':11,'text-anchor':'middle'},name);
+            add('line',{x1:cx,x2:cx,y1:40,y2:420,stroke:'#52647a','stroke-dasharray':'2 4'});
+            let last=-Infinity;
+            const windRows=profile.filter(r=>r.z>=0&&r.z<=ceiling&&Number.isFinite(r.ws)&&r.ws>=0&&Number.isFinite(r.wd)&&r.wd>=0&&r.wd<=360).sort((a,b)=>b.z-a.z);
+            for(const r of windRows){const yy=y(r.z);if(yy-last<16)continue;last=yy;
+              const group=document.createElementNS(svg.namespaceURI,'g');group.setAttribute('transform','translate('+cx+' '+yy+') rotate('+r.wd+')');group.setAttribute('stroke',color);group.setAttribute('fill','none');
+              const line=(x1,y1,x2,y2)=>{const n=document.createElementNS(svg.namespaceURI,'line');for(const [k,v] of Object.entries({x1,y1,x2,y2,'stroke-width':1.5}))n.setAttribute(k,v);group.append(n);};
+              let knots=Math.round(r.ws/1.852/5)*5;
+              if(knots===0){const n=document.createElementNS(svg.namespaceURI,'circle');n.setAttribute('r',3);group.append(n);}else{line(0,7,0,-12);let pos=-12;while(knots>=50&&pos<5){const n=document.createElementNS(svg.namespaceURI,'polygon');n.setAttribute('points','0,'+pos+' 8,'+(pos+4)+' 0,'+(pos+6));n.setAttribute('fill',color);group.append(n);knots-=50;pos+=6;}while(knots>=10&&pos<7){line(0,pos,7,pos+4);knots-=10;pos+=3;}if(knots>=5&&pos<9)line(0,pos,4,pos+2);}
+              const tip=document.createElementNS(svg.namespaceURI,'title');tip.textContent=Math.round(r.z)+'m '+Math.round(r.wd)+'° '+r.ws.toFixed(1)+' km/h';group.append(tip);svg.append(group);
+              add('text',{x:cx+13,y:yy+3,fill:color,'font-size':10},Math.round(r.ws));
+            }
+            if(!windRows.length)add('text',{x:cx,y:230,fill:color,'font-size':10,'text-anchor':'middle'},'缺測');
+            add('text',{x:cx,y:445,fill:color,'font-size':10,'text-anchor':'middle'},'km/h');
+          }
+          """
+          s=s.replace(old,windcode+old)
+          assert "拍攝點風" in s and "低地風" in s
           assert 'const mapV5=' in s
           start=s.index('function heat(samples){')
           end=s.index('const points=[];',start)
