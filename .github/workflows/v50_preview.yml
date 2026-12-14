@@ -165,6 +165,20 @@ jobs:
           assert.deepEqual(offshoreGrid(seedGrid,{limit:0}),[]);
           assert.throws(()=>offshoreGrid(seedGrid,{limit:25}));
           console.log('Bounded offshore grid regression PASS');
+          const {extrapolateCloudMotion}=await import('./backend/weather/preview_satellite_motion.mjs');
+          const vector={lat:24,lon:121,eastMps:10,northMps:0,observedAt:100000000,quality:.9};
+          const motion=(v,t=103600000,n=100000001)=>extrapolateCloudMotion(v,t,{now:n});
+          assert.equal(motion(vector).status,'motion-proxy');
+          assert(motion(vector).lon>121);
+          assert(motion({...vector,eastMps:-10}).lon<121);
+          assert(motion({...vector,eastMps:0,northMps:10}).lat>24);
+          assert.equal(motion({...vector,quality:.5}).status,'unknown');
+          assert.equal(motion(vector,107200001).reason,'outside-motion-horizon');
+          assert.equal(motion(vector,104000000,104000000).reason,'stale-vector');
+          assert.equal(motion({...vector,eastMps:101}).status,'unknown');
+          assert.equal(motion(vector,99999999).status,'unknown');
+          assert.equal(motion(null).status,'unknown');
+          console.log('Satellite motion extrapolation regression PASS');
           JS
 
       - name: Package isolated preview
@@ -235,7 +249,7 @@ jobs:
             if [ -d "frontend/$dir" ]; then cp -r "frontend/$dir" preview-dist/preview/; fi
           done
           echo 'Live model sample deferred: provider HTTP 429; no new API requests during UI deployment'
-          cp backend/weather/preview_model.mjs backend/weather/preview_cache.mjs backend/weather/preview_cloud_ray.mjs backend/weather/preview_samples.mjs backend/weather/preview_archive.mjs backend/weather/preview_solar_path.mjs backend/weather/preview_path_lookup.mjs backend/weather/preview_offshore_grid.mjs preview-dist/backend/weather/
+          cp backend/weather/preview_model.mjs backend/weather/preview_cache.mjs backend/weather/preview_cloud_ray.mjs backend/weather/preview_samples.mjs backend/weather/preview_archive.mjs backend/weather/preview_solar_path.mjs backend/weather/preview_path_lookup.mjs backend/weather/preview_offshore_grid.mjs backend/weather/preview_satellite_motion.mjs preview-dist/backend/weather/
           printf '<meta http-equiv="refresh" content="0;url=preview/">' > preview-dist/index.html
       - name: Preserve isolated weather snapshot
         env:
