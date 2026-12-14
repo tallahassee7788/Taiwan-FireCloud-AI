@@ -369,6 +369,22 @@ jobs:
           s=s.replace("!same?'兩模式有差異，先觀望':advice[grade(known[0].score)]","!same?'兩模式有差異，先觀望':!known[0].bands.length?'高度未知，先確認即時雲況，不建議僅憑指數出發':known[0].bands.some(b=>b.estimated)?'低可信度高度推估，先確認即時雲況':advice[grade(known[0].score)]")
           s=s.replace("line('拍攝點高於候選雲頂：'", "line('高度可信度：'+(r.bands.length?(r.bands.some(b=>b.estimated)?'低（地面露點及濕層界線推估）':'候選濕層，未經實況驗證'):'未知'));line('雲海厚度：'+(r.bands.length?r.bands.map(b=>Math.round(b.top-b.base)+' m').join('；'):'未知'));line('拍攝點高於候選雲頂：'")
           assert 'function ecHeightBands' in s
+          # Remember valid typed coordinates separately from map selections.
+          old="const gpsInput=gps.querySelector('input');"
+          assert old in s
+          s=s.replace(old,old+"try{const typed=localStorage.getItem('v50-last-typed-gps');if(typed&&parseGps(typed))gpsInput.value=typed;}catch{}gpsInput.addEventListener('input',()=>{try{if(parseGps(gpsInput.value))localStorage.setItem('v50-last-typed-gps',gpsInput.value);}catch{}});")
+          old="const ll=L.latLng(p.lat,p.lon);gpsStatus.textContent="
+          assert old in s
+          s=s.replace(old,"try{localStorage.setItem('v50-last-typed-gps',gpsInput.value);localStorage.setItem('v50-last-gps',gpsInput.value);}catch{}"+old)
+          s=s.replace("if(saved&&parseGps(saved))gpsInput.value=saved;","if(!localStorage.getItem('v50-last-typed-gps')&&saved&&parseGps(saved))gpsInput.value=saved;")
+          old="score=cloudPotential(profile,bs,g);"
+          assert old in s
+          s=s.replace(old,"score=label.startsWith('ECMWF')?ecCloudFusion(profile,bs,g,name==='鄰近低地'?sv?.j:sd,time):null;")
+          s=s.replace("name+'｜雲海潛勢（實驗規則，非機率）：'+(score===null?'資料不足':score+'/100')","name+'｜'+(label.startsWith('GFS')?'僅供剖面比較，不評分':'ECMWF 雲海潛勢（非機率）：'+(score===null?'資料不足':score+'/100'))")
+          s=s.replace("藍：RH≥90% 連續高濕候選，非實測雲層。","藍：高濕候選或低可信度推估雲層，非實測；紫線高濕不等同雲海。")
+          s=s.replace("const scores=profiles.map((p,i)=>cloudPotential(p,bs[i],sg));","const scores=[null,ecCloudFusion(profiles[1],ecHeightBands(profiles[1],se?.j,time),sg,se?.j,time)];")
+          s=s.replace("...scores.map(v=>v===null?'資料不足':v===0?'0 / 100（未辨識符合條件雲層）':v+' / 100')","...scores.map((v,i)=>i===0?'僅供比較':v===null?'資料不足':v+' / 100')")
+          assert 'v50-last-typed-gps' in s
           assert 'const mapV5=' in s
           start=s.index('function heat(samples){')
           end=s.index('const points=[];',start)
