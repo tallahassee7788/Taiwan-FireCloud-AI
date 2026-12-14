@@ -55,7 +55,7 @@ jobs:
           python - <<'PY'
           from pathlib import Path
           p=Path('preview-dist/preview/index.html')
-          s=p.read_text().replace('<head>', '<head><meta http-equiv="Content-Security-Policy" content="connect-src \'self\'; form-action \'none\'">').replace('</head>','<style>.map-wrap{display:grid;grid-template-columns:1fr 1fr;gap:8px}.map-wrap>div{min-width:0}#map-v5{height:56vh;min-height:360px}@media(max-width:640px){.map-wrap{grid-template-columns:1fr}#map-v5{height:55vh}}</style></head>').replace('<div id="map" aria-label="台灣預測地圖"></div>','<div><b>V4.9.5 正式演算法</b><div id="map" aria-label="台灣預測地圖"></div></div><div><b>V5.0 指數原型（共用舊版氣象，非獨立預報）</b><div id="map-v5"></div></div>')
+          s=p.read_text().replace('<head>', '<head><meta http-equiv="Content-Security-Policy" content="connect-src \'self\'; form-action \'none\'">').replace('</head>','<style>.map-wrap{display:grid;grid-template-columns:1fr 1fr;gap:8px}.map-wrap>div{min-width:0}#map-v5{height:56vh;min-height:360px}@media(max-width:640px){.map-wrap{grid-template-columns:1fr}#map-v5{height:55vh}}</style></head>').replace('<div id="map" aria-label="台灣預測地圖"></div>','<div><b>V4.9.5 正式演算法</b><div id="map" aria-label="台灣預測地圖"></div></div><div><b>V5.0 指數原型（共用舊版氣象，非獨立預報）</b><div id="map-v5"></div><div id="v5-difference" role="status" style="padding:8px;font-size:13px"></div></div>')
           assert 'id="map-v5"' in s, 'Dual map insertion failed'
           p.write_text(s)
           p=Path('preview-dist/preview/app.js')
@@ -81,6 +81,10 @@ jobs:
           return {...p,s:Math.round(100*(1-Math.exp(-(high+.65*mid)/35))*transmission*Math.pow(1-low/100,.7)*(.35+.65*Math.min(1,visibility/20000))*Math.exp(-rain))};
           });
           heatV5(candidate);
+          const paired=candidate.map(p=>({p,old:samples.find(q=>q.index===p.index&&q.event===p.event)})).filter(x=>Number.isFinite(x.old?.s));
+          const delta=paired.map(x=>x.p.s-x.old.s);
+          const summary=document.getElementById('v5-difference');
+          if(summary)summary.textContent=delta.length?'共用氣象指數比較｜有效 '+delta.length+'/'+samples.length+' 點｜平均差 '+(delta.reduce((a,b)=>a+b,0)/delta.length).toFixed(1)+'｜最大絕對差 '+Math.max(...delta.map(Math.abs))+'｜提高 '+delta.filter(d=>d>0).length+' 點／降低 '+delta.filter(d=>d<0).length+' 點（非準確率）':'指數比較：無有效配對資料';
           ''',1)
           p.write_text(s)
           PY
