@@ -55,7 +55,7 @@ jobs:
           python - <<'PY'
           from pathlib import Path
           p=Path('preview-dist/preview/index.html')
-          s=p.read_text().replace('<head>', '<head><meta http-equiv="Content-Security-Policy" content="connect-src \'self\'; form-action \'none\'">').replace('</head>','<style>.map-wrap{display:grid;grid-template-columns:1fr 1fr;gap:8px}.map-wrap>div{min-width:0}#map-v5{height:56vh;min-height:360px}@media(max-width:640px){.map-wrap{grid-template-columns:1fr}#map-v5{height:55vh}}</style></head>').replace('<div id="map" aria-label="台灣預測地圖"></div>','<div><b>V4.9.5 正式演算法</b><div id="map" aria-label="台灣預測地圖"></div></div><div><b>V5.0 新演算法（資料待整合）</b><div id="map-v5"></div></div>')
+          s=p.read_text().replace('<head>', '<head><meta http-equiv="Content-Security-Policy" content="connect-src \'self\'; form-action \'none\'">').replace('</head>','<style>.map-wrap{display:grid;grid-template-columns:1fr 1fr;gap:8px}.map-wrap>div{min-width:0}#map-v5{height:56vh;min-height:360px}@media(max-width:640px){.map-wrap{grid-template-columns:1fr}#map-v5{height:55vh}}</style></head>').replace('<div id="map" aria-label="台灣預測地圖"></div>','<div><b>V4.9.5 正式演算法</b><div id="map" aria-label="台灣預測地圖"></div></div><div><b>V5.0 指數原型（共用舊版氣象，非獨立預報）</b><div id="map-v5"></div></div>')
           assert 'id="map-v5"' in s, 'Dual map insertion failed'
           p.write_text(s)
           p=Path('preview-dist/preview/app.js')
@@ -67,6 +67,21 @@ jobs:
           mapV5.on('click',e=>map.fire('click',{latlng:e.latlng}));
           document.querySelector('.tag').textContent='V5.0 Preview · 雙地圖';
           """)
+          assert 'const mapV5=' in s
+          start=s.index('function heat(samples){')
+          end=s.index('\\nconst points=[];',start)
+          original=s[start:end]
+          prototype=original.replace('function heat(samples){','function heatV5(samples){').replace('overlay','overlayV5').replace('map.','mapV5.').replace('addTo(map)','addTo(mapV5)').replace('L.imageOverlayV5','L.imageOverlay')
+          prototype='let overlayV5=null;\\n'+prototype
+          s=s[:start]+prototype+'\\n'+s[start:]
+          s=s.replace('function heat(samples){','''function heat(samples){
+          const candidate=samples.filter(p=>Array.isArray(p.v)&&p.v.every(Number.isFinite)&&Number.isFinite(p.block)).map(p=>{
+          const [low,mid,high,visibility,rain]=p.v;
+          const transmission=1-p.block*shade.value/100;
+          return {...p,s:Math.round(100*(1-Math.exp(-(high+.65*mid)/35))*transmission*Math.pow(1-low/100,.7)*(.35+.65*Math.min(1,visibility/20000))*Math.exp(-rain))};
+          });
+          heatV5(candidate);
+          ''',1)
           p.write_text(s)
           PY
           node --check preview-dist/preview/app.js
