@@ -473,6 +473,19 @@ jobs:
           s=s.replace(old,grid+old)
           s=s.replace("無原生模式層或乾濕絕熱線。","原生模式層尚未取得。黃：乾絕熱線；藍：近似濕絕熱線；紫：等混合比線。參考線不參與雲海評分。")
           assert 'const pressures=Array.from' in s
+          # #69: source provenance and conservative low-level coverage.
+          old="const ps=1013.25*Math.pow(1-2.25577e-5*z0,5.25588),e=es(td),mix=e/(ps-e);"
+          assert old in s
+          s=s.replace(old,"const measured=h.surface_pressure?.[i],ps=Number.isFinite(measured)&&measured>0?measured:1013.25*Math.pow(1-2.25577e-5*z0,5.25588),e=es(td),mix=e/(ps-e);")
+          old="const p=1013.25*Math.pow(1-2.25577e-5*r.z,5.25588),ev=mix*p/(1+mix)"
+          assert old in s
+          s=s.replace(old,"const p=Number.isFinite(r.p)?r.p:1013.25*Math.pow(1-2.25577e-5*r.z,5.25588),ev=mix*p/(1+mix)")
+          s=s.replace("levels.map(p=>({z:h[","levels.map(p=>({p,z:h[")
+          s=s.replace("'cloud_cover_low','relative_humidity_2m','temperature_2m','dew_point_2m','wind_speed_10m',...levels.flatMap","'cloud_cover_low','relative_humidity_2m','temperature_2m','dew_point_2m','wind_speed_10m','surface_pressure',...levels.flatMap")
+          old="panel.append(skewPanel(sd,time,'拍攝點'));if(sv?.j)panel.append(skewPanel(sv.j,time,'鄰近低地'));"
+          assert old in s
+          s=s.replace(old,old+"const provenance=document.createElement('details'),ph=document.createElement('summary');ph.textContent='資料來源與低空解析度';provenance.append(ph);for(const [name,d,profile] of [['拍攝點',sd,valid],['鄰近低地',sv?.j,valley]]){const q=document.createElement('p'),surface=surfacePlotRow(d,time),z=profile.filter(r=>r.z<=5000).map(r=>r.z);if(surface&&surface.z<=5000)z.push(surface.z);z.sort((a,b)=>a-b);const gaps=z.slice(1).map((v,i)=>v-z[i]);q.textContent=name+'｜'+label+'｜有效取樣 '+z.length+' 點｜最低 '+(z.length?Math.round(z[0])+' m':'未知')+'｜最大取樣間隔 '+(gaps.length?Math.round(Math.max(...gaps))+' m':'未知')+'。連線非新增模式層。';provenance.append(q);}const status=document.createElement('p');status.textContent='CWA WRF：尚無已驗證垂直資料。CAMS L137：尚無已驗證即時樣本；不混入 IFS 評分。';provenance.append(status);panel.append(provenance);")
+          assert '資料來源與低空解析度' in s
           assert 'const mapV5=' in s
           start=s.index('function heat(samples){')
           end=s.index('const points=[];',start)
