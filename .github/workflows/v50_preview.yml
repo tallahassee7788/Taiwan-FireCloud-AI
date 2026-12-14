@@ -311,6 +311,13 @@ jobs:
           s=s.replace(old,new)
           s=s.replace("line('雲海潛勢：'+", "line('雲海潛勢（ECMWF）：'+")
           s=s.replace("line('潛勢指數非實際機率；候選雲層非實測。','small')", "line('僅以 ECMWF 判斷；GFS 僅供探空比較，不作備援評分。潛勢指數非實際機率；候選雲層非實測。','small')")
+          # Persist the last valid selected GPS on this browser only.
+          old="const gpsInput=gps.querySelector('input');"
+          assert old in s
+          s=s.replace(old,old+"try{const saved=localStorage.getItem('v50-last-gps');if(saved&&parseGps(saved))gpsInput.value=saved;}catch{}")
+          old="gpsInput.value=ll.lat.toFixed(6)+', '+ll.lng.toFixed(6);"
+          assert old in s
+          s=s.replace(old,old+"try{localStorage.setItem('v50-last-gps',gpsInput.value);}catch{}")
           assert 'const mapV5=' in s
           start=s.index('function heat(samples){')
           end=s.index('const points=[];',start)
