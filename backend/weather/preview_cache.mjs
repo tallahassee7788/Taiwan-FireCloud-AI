@@ -4,17 +4,29 @@ export async function collectPreview(points,{previous=null,now=Date.now(),fetche
  const samePoints=previous?.records?.length===points.length&&points.every(([lat,lon],i)=>previous.records[i].lat===lat&&previous.records[i].lon===lon);
  if(previous?.cooldownUntil>now)return previous;
  if(Number.isFinite(previous?.lastAttemptAt)&&previous.lastAttemptAt<=now&&now-previous.lastAttemptAt<6*3600000)return previous;
- if(samePoints&&previous?.fetchedAt>now-6*3600000&&previous.fetchedAt<=now)return previous;
+ if(samePoints&&previous?.fetchedAt>now-6*3600000&&previous?.fetchedAt<=now&&previous.records.every(p=>Object.keys(p.models).length))return previous;
  const records=points.map(([lat,lon])=>({lat,lon,models:{}}));
+ const complete=row=>row&&fields.every(f=>row.hourly[f].every(Number.isFinite));
+ let requests=0,locations=0;
+ const finish=(error=null,cooldownUntil=0)=>{
+ const count=records.filter(p=>Object.keys(p.models).length).length;
+ return {...(count?{records,fetchedAt:now}:samePoints?previous||{records:[]}:{records:[]}),lastAttemptAt:now,cooldownUntil,lastError:error,requests,locations};
+ };
  for(const model of preferredModels){
-  const q=new URLSearchParams({latitude:points.map(p=>p[0]).join(','),longitude:points.map(p=>p[1]).join(','),models:model,hourly:fields.join(','),forecast_days:'3',timezone:'Asia/Taipei'});
-  let r;try{r=await fetcher('https://api.open-meteo.com/v1/forecast?'+q,{signal:AbortSignal.timeout(30000)});}catch{continue;}
-  if(r.status===429)return {...(records.some(p=>Object.keys(p.models).length)?{records,fetchedAt:now}:previous||{records:[]}),lastAttemptAt:now,cooldownUntil:now+24*3600000,lastError:'HTTP 429'};
-  if(!r.ok)continue;
-  let j;try{j=await r.json();}catch{continue;}const rows=Array.isArray(j)?j:[j];
-  if(rows.length!==points.length)continue;
-  rows.forEach((row,i)=>{if(validate(row)&&Math.abs(row.latitude-points[i][0])<.5&&Math.abs(row.longitude-points[i][1])<.5)records[i].models[model]=row;});
-  if(records.every(p=>p.models[model]&&fields.every(f=>p.models[model].hourly[f].every(Number.isFinite))))break;
+  const pending=records.filter(p=>!preferredModels.some(m=>complete(p.models[m])));
+  for(let i=0;i<pending.length;){
+   const batch=pending.slice(i,i===0?1: i+10);i+=batch.length;
+   const q=new URLSearchParams({latitude:batch.map(p=>p.lat).join(','),longitude:batch.map(p=>p.lon).join(','),models:model,hourly:fields.join(','),forecast_days:'3',timezone:'Asia/Taipei'});
+   let r;requests++;locations+=batch.length;
+   try{r=await fetcher('https://api.open-meteo.com/v1/forecast?'+q,{signal:AbortSignal.timeout(30000)});}catch{break;}
+   if(r.status===429)return finish('HTTP 429',now+24*3600000);
+   if(!r.ok)break;
+   let j;try{j=await r.json();}catch{break;}const rows=Array.isArray(j)?j:[j];
+   if(rows.length!==batch.length)break;
+   let accepted=0;
+   rows.forEach((row,k)=>{const p=batch[k];if(validate(row)&&Math.abs(row.latitude-p.lat)<.5&&Math.abs(row.longitude-p.lon)<.5){p.models[model]=row;accepted++;}});
+   if(!accepted)break;
+  }
  }
- return records.some(p=>Object.keys(p.models).length)?{fetchedAt:now,records,cooldownUntil:0,lastAttemptAt:now}:{...(samePoints?previous:{records:[]}),lastAttemptAt:now,lastError:'No valid model data'};
+ return finish(records.some(p=>Object.keys(p.models).length)?null:'No valid model data');
 }
