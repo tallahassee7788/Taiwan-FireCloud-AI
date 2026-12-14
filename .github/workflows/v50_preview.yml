@@ -304,6 +304,13 @@ jobs:
           s=s.replace("ss.textContent='GFS 模式預報，非實測探空；台灣時間。'", "ss.textContent=(compare.value==='ec'?'ECMWF':'GFS')+' 模式預報，非實測探空；台灣時間。';if(mode==='ec'){sem={j:sd};if(sv)se={j:sv.j};}")
           s=s.replace("if(mode!=='gfs'){ss.textContent='讀取 ECMWF 模式剖面…'", "if(mode==='both'){ss.textContent='讀取 ECMWF 模式剖面…'")
           assert "key=compare.value+':'" in s
+          # ECMWF alone determines the actionable cloud-sea summary; GFS remains a diagnostic chart.
+          old="if(mode!=='ec')models.push(['GFS',sd,sv?.j]);if(mode!=='gfs')models.push(['ECMWF',sem?.j,se?.j]);"
+          new="models.push(['ECMWF',sem?.j,se?.j]);"
+          assert old in s
+          s=s.replace(old,new)
+          s=s.replace("line('雲海潛勢：'+", "line('雲海潛勢（ECMWF）：'+")
+          s=s.replace("line('潛勢指數非實際機率；候選雲層非實測。','small')", "line('僅以 ECMWF 判斷；GFS 僅供探空比較，不作備援評分。潛勢指數非實際機率；候選雲層非實測。','small')")
           assert 'const mapV5=' in s
           start=s.index('function heat(samples){')
           end=s.index('const points=[];',start)
