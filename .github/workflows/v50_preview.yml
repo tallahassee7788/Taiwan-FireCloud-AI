@@ -149,6 +149,12 @@ jobs:
           assert.equal(stats.status,'insufficient-observation-days');
           assert.equal(evaluatePaired(archived,[{...observed,observedAt:observed.observedAt+7200000}]).count,0);
           console.log('Prospective archive and paired evaluation regression PASS');
+          assert.equal(stats.leadBands[0].count,1);
+          assert.equal(stats.leadBands[0].baselineMAE,30);
+          assert.equal(stats.leadBands[0].previewMAE,10);
+          assert.equal(stats.leadBands[1].count,0);
+          assert.equal(evaluatePaired(archived,[{...observed,observedAt:issuedAt}]).count,0);
+          console.log('Forecast lead-window comparison regression PASS');
           const {solarPath,cloudHeightProxy,screenSolarPath}=await import('./backend/weather/preview_solar_path.mjs');
           const route=solarPath(24,121,90);
           assert.equal(route.length,11);
