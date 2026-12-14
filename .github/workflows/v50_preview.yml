@@ -105,6 +105,13 @@ jobs:
           assert.equal(stopped.records.filter(p=>p.models.ecmwf_ifs).length,1);
           assert.equal(stopped.cooldownUntil,486400000);
           console.log('Bounded batch and partial recovery regression PASS');
+          let refreshCalls=0;
+          const retained=await collectPreview(grid,{previous:batched,now:400000000+21600000,fetcher:async()=>++refreshCalls===1?{ok:true,status:200,json:async()=>({...valid,latitude:23,longitude:121})}:{status:429}});
+          assert.equal(retained.records.filter(p=>p.models.ecmwf_ifs).length,23);
+          assert.equal(retained.fetchedAt,batched.fetchedAt);
+          assert.equal(retained.lastAttemptAt,421600000);
+          assert.equal(retained.cooldownUntil,508000000);
+          console.log('Previous complete snapshot age and coverage retention PASS');
           console.log('Offline cache, primary model and 429 cooldown tests PASS');
           const {cloudRay}=await import('./backend/weather/preview_cloud_ray.mjs');
           const layer={baseM:100,topM:2000,fraction:.8};
