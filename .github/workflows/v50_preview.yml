@@ -117,6 +117,20 @@ jobs:
           assert.equal(stats.status,'insufficient-observation-days');
           assert.equal(evaluatePaired(archived,[{...observed,observedAt:observed.observedAt+7200000}]).count,0);
           console.log('Prospective archive and paired evaluation regression PASS');
+          const {solarPath,cloudHeightProxy,screenSolarPath}=await import('./backend/weather/preview_solar_path.mjs');
+          const route=solarPath(24,121,90);
+          assert.equal(route.length,11);
+          assert.equal(route.at(-1).distanceM,800000);
+          assert(route.at(-1).lon>121);
+          assert(solarPath(24,121,270).at(-1).lon<121);
+          assert(solarPath(24,121,0).at(-1).lat>24);
+          assert.throws(()=>solarPath(24,121,90,[801]));
+          assert.equal(cloudHeightProxy({}),null);
+          const clear={cloud_cover_low:0,cloud_cover_mid:0,cloud_cover_high:0};
+          assert.equal(screenSolarPath(route,()=>clear,0).transmission,1);
+          assert.equal(screenSolarPath(route,()=>null,0).transmission,null);
+          assert.equal(screenSolarPath(solarPath(24,121,90,[25]),()=>({...clear,cloud_cover_low:100}),0).transmission,0);
+          console.log('Solar path and cloud-height proxy regression PASS');
           JS
 
       - name: Package isolated preview
@@ -184,7 +198,7 @@ jobs:
             if [ -d "frontend/$dir" ]; then cp -r "frontend/$dir" preview-dist/preview/; fi
           done
           echo 'Live model sample deferred: provider HTTP 429; no new API requests during UI deployment'
-          cp backend/weather/preview_model.mjs backend/weather/preview_cache.mjs backend/weather/preview_cloud_ray.mjs backend/weather/preview_samples.mjs backend/weather/preview_archive.mjs preview-dist/backend/weather/
+          cp backend/weather/preview_model.mjs backend/weather/preview_cache.mjs backend/weather/preview_cloud_ray.mjs backend/weather/preview_samples.mjs backend/weather/preview_archive.mjs backend/weather/preview_solar_path.mjs preview-dist/backend/weather/
           printf '<meta http-equiv="refresh" content="0;url=preview/">' > preview-dist/index.html
       - name: Preserve isolated weather snapshot
         env:
