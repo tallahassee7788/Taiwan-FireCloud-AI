@@ -69,11 +69,11 @@ jobs:
           """)
           assert 'const mapV5=' in s
           start=s.index('function heat(samples){')
-          end=s.index('\\nconst points=[];',start)
+          end=s.index('const points=[];',start)
           original=s[start:end]
           prototype=original.replace('function heat(samples){','function heatV5(samples){').replace('overlay','overlayV5').replace('map.','mapV5.').replace('addTo(map)','addTo(mapV5)').replace('L.imageOverlayV5','L.imageOverlay')
-          prototype='let overlayV5=null;\\n'+prototype
-          s=s[:start]+prototype+'\\n'+s[start:]
+          prototype='let overlayV5=null;\n'+prototype
+          s=s[:start]+prototype+'\n'+s[start:]
           s=s.replace('function heat(samples){','''function heat(samples){
           const candidate=samples.filter(p=>Array.isArray(p.v)&&p.v.every(Number.isFinite)&&Number.isFinite(p.block)).map(p=>{
           const [low,mid,high,visibility,rain]=p.v;
