@@ -10,6 +10,7 @@ export async function collectPreview(points,{previous=null,now=Date.now(),fetche
  let requests=0,locations=0;
  const finish=(error=null,cooldownUntil=0)=>{
  const count=records.filter(p=>Object.keys(p.models).length).length;
+ if(samePoints&&previous?.records?.some(p=>Object.keys(p.models).length)&&count<previous.records.filter(p=>Object.keys(p.models).length).length&&Number.isFinite(previous.fetchedAt)&&previous.fetchedAt<=now&&now-previous.fetchedAt<=12*3600000){return {...previous,lastAttemptAt:now,cooldownUntil,lastError:error||'Partial refresh: retained more complete previous snapshot',requests,locations};}
  return {...(count?{records,fetchedAt:now}:samePoints?previous||{records:[]}:{records:[]}),lastAttemptAt:now,cooldownUntil,lastError:error,requests,locations};
  };
  for(const model of preferredModels){
