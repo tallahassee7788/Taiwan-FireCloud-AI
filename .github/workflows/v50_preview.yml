@@ -628,6 +628,14 @@ jobs:
           s=s.replace(old,"candidates.sort((a,b)=>(a.z<=200?0:a.z<=500?1:2)-(b.z<=200?0:b.z<=500?1:2)||(a.z+3*a.km)-(b.z+3*b.km));")
           s=s.replace("bindTooltip('低地探空參考點')","bindTooltip('低地探空參考點｜DEM '+Math.round(sv.z)+'m｜距離 '+sv.km+'km｜模式地形 '+Math.round(sv.j.elevation)+'m')")
           assert "a.z<=200" in s
+          # Match reference low-altitude chart scale for both independent models.
+          assert "sz=5000" in s and "[5000,10000,15000]" in s
+          s=s.replace("sz=5000","sz=3000").replace("[5000,10000,15000]","[3000,5000,10000,15000]").replace("sz===5000?500:1000","sz<=5000?500:1000")
+          # Keep the existing shooting altitude visible via text even when outside chart range.
+          old="const ceiling=sz,y=z=>"
+          assert old in s
+          s=s.replace(old,"if(Number.isFinite(g)&&g>sz){const outside=document.createElement('p');outside.textContent='拍攝點海拔 '+Math.round(g)+' m，高於目前圖表範圍；可切換5000m以上。';panel.append(outside);}const ceiling=sz,y=z=>")
+          assert "sz=3000" in s
           assert 'const mapV5=' in s
           start=s.index('function heat(samples){')
           end=s.index('const points=[];',start)
