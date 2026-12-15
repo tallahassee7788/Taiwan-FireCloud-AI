@@ -95,10 +95,13 @@ def run():
     metadata_cap=40
     image_cap=20
     if budget["metadata_requests"]>=metadata_cap*.8 or budget["image_requests"]>=image_cap*.8:
-        if os.environ.get("SATELLITE_SCHEDULED")=="true" and local.minute>=30:
-            print("REQUEST_BUDGET_THROTTLE");return
+        if os.environ.get("SATELLITE_SCHEDULED")=="true":
+            last=budget.get("last_attempt_at")
+            if last and (now-dt.datetime.fromisoformat(last)).total_seconds()<3600:
+                print("REQUEST_BUDGET_THROTTLE");return
     if budget["metadata_requests"]+2>metadata_cap or budget["image_requests"]>=image_cap:
         print("REQUEST_BUDGET_SKIP");return
+    budget["last_attempt_at"]=now.isoformat()
     budget["metadata_requests"]+=1;save()
     t=metadata()
     current=P/"current.json"
