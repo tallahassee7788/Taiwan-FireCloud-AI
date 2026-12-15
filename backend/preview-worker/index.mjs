@@ -3,6 +3,14 @@ import {collectPreview} from '../weather/preview_cache.mjs';
 export default {
  async fetch(request,env){
   const url=new URL(request.url);
+  if(request.method==='POST'&&url.pathname==='/internal/refresh'){
+   if(!env.V50_REFRESH_TOKEN||request.headers.get('Authorization')!=='Bearer '+env.V50_REFRESH_TOKEN)return new Response('Not found',{status:404});
+   if(env.V50_REFRESH_ENABLED!=='true')return Response.json({status:'disabled'},{status:503});
+   const body=await request.json();
+   const points=body.points;
+   if(!Array.isArray(points)||!points.length||points.length>80||points.some(p=>!Array.isArray(p)||p.length!==2||!p.every(Number.isFinite)||p[0]<15||p[0]>32||p[1]<110||p[1]>135))return Response.json({error:'Invalid bounded points'},{status:400});
+   return Response.json(await refreshLocked(env,points));
+  }
   if(request.method!=='GET'||!['/health','/weather/v50.json'].includes(url.pathname))return new Response('Not found',{status:404});
   if(!env.V50_CACHE)return Response.json({ready:false,reason:'Independent cache binding missing'},{status:503});
   const row=await env.V50_CACHE.prepare("SELECT payload FROM v50_weather WHERE id = ?").bind('current').first();
