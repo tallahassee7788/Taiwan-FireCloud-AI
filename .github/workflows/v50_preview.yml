@@ -619,6 +619,15 @@ jobs:
           assert old in s
           s=s.replace(old,"const wdData=(name==='拍攝點風'?sd:sv?.j),wh=wdData?.hourly,wi=wh?.time?.indexOf(time)??-1,near={z:wdData?.elevation+10,ws:wh?.wind_speed_10m?.[wi],wd:wh?.wind_direction_10m?.[wi]};const windRows=[...profile,near].filter(")
           assert "wind_direction_10m" in s and "875,850,825" in s
+          # Select a genuinely low terrain reference using DEM only, without extra weather calls.
+          old="for(const km of [10,20,30])for(let a=0;a<360;a+=45)"
+          assert old in s
+          s=s.replace(old,"for(const km of [5,10,15,20,25,30,40,50,60])for(let a=0;a<360;a+=15)")
+          old="candidates.sort((a,b)=>(a.z+20*a.km)-(b.z+20*b.km));"
+          assert old in s
+          s=s.replace(old,"candidates.sort((a,b)=>(a.z<=200?0:a.z<=500?1:2)-(b.z<=200?0:b.z<=500?1:2)||(a.z+3*a.km)-(b.z+3*b.km));")
+          s=s.replace("bindTooltip('低地探空參考點')","bindTooltip('低地探空參考點｜DEM '+Math.round(sv.z)+'m｜距離 '+sv.km+'km｜模式地形 '+Math.round(sv.j.elevation)+'m')")
+          assert "a.z<=200" in s
           assert 'const mapV5=' in s
           start=s.index('function heat(samples){')
           end=s.index('const points=[];',start)
