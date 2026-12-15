@@ -736,7 +736,7 @@ jobs:
           export async function onRequestGet({params}){
             const name=params.name;
             if(!['forecast.json','forecast-previous.json'].includes(name))return new Response('Not found',{status:404});
-            const r=await fetch('https://taiwan-firecloud-ai.asusm6nb.workers.dev/weather/'+name,{redirect:'error'});
+            let r;try{r=await fetch('https://raw.githubusercontent.com/tallahassee7788/Taiwan-FireCloud-AI/main/frontend/weather/'+name,{redirect:'follow'});}catch{return new Response('Shared cache fetch failed',{status:503});}
             if(!r.ok)return new Response('Shared cache unavailable',{status:503});
             let j;try{j=await r.json();}catch{return new Response('Shared cache is not JSON',{status:503});}
             const now=Date.now();
