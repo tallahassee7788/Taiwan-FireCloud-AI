@@ -725,7 +725,7 @@ jobs:
           mkdir -p preview-dist/preview/weather
           target=preview-dist/preview/weather/v50.json
           if ! curl --fail --max-time 20 -sS https://taiwan-firecloud-v50-preview.pages.dev/preview/weather/v50.json -o "$target"; then
-            node -e 'process.stdout.write(JSON.stringify({records:[],cooldownUntil:Date.now()+86400000,lastError:"Snapshot unavailable"}))' > "$target"
+            node -e 'process.stdout.write(JSON.stringify({records:[],cooldownUntil:0,lastError:"Snapshot unavailable"}))' > "$target"
           fi
           node --input-type=module <<'JS'
           import fs from 'node:fs';
@@ -734,10 +734,12 @@ jobs:
           const target='preview-dist/preview/weather/v50.json';
           let previous;
           try {previous=JSON.parse(fs.readFileSync(target,'utf8'));if(!Array.isArray(previous.records))throw Error('invalid');}
-          catch {previous={records:[],cooldownUntil:Date.now()+86400000};}
+          catch {previous={records:[],cooldownUntil:0,lastError:'Invalid snapshot JSON'};}
           const now=Date.now();
+          // A failed snapshot read cannot establish provider rate-limit state. Fail closed for this run.
+          const snapshotUnavailable=['Snapshot unavailable','Invalid snapshot JSON'].includes(previous.lastError);
           const due=(!Number.isFinite(previous.fetchedAt)||now-previous.fetchedAt>=6*3600000)&&(!Number.isFinite(previous.lastAttemptAt)||now-previous.lastAttemptAt>=6*3600000)&&!(previous.cooldownUntil>now);
-          if(process.env.REFRESH==='true' || due){
+          if(!snapshotUnavailable && (process.env.REFRESH==='true' || due)){
             const source=fs.readFileSync('frontend/app.js','utf8');
             const start=source.indexOf('const points=[];');
             const end=source.indexOf('const localCount=points.length;',start);
@@ -749,6 +751,7 @@ jobs:
             console.log('Local points:',points.length,'Offshore points:',extra.length,'Total:',bounded.length);
             previous=await collectPreview(bounded,{previous});
           }
+          if(snapshotUnavailable){throw Error('Cannot establish prior rate-limit state; preserve deployed snapshot and retry snapshot retrieval next run');}
           fs.writeFileSync(target,JSON.stringify(previous));
           console.log('Independent snapshot records:',previous.records.length,'cooldown:',previous.cooldownUntil||0,'last attempt:',previous.lastAttemptAt||0,'error:',previous.lastError||'none');
           JS
