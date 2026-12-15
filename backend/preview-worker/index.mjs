@@ -3,10 +3,11 @@ import {collectPreview} from '../weather/preview_cache.mjs';
 export default {
  async fetch(request,env){
   const url=new URL(request.url);
-  if(request.method!=='GET'||url.pathname!=='/health')return new Response('Not found',{status:404});
+  if(request.method!=='GET'||!['/health','/weather/v50.json'].includes(url.pathname))return new Response('Not found',{status:404});
   if(!env.V50_CACHE)return Response.json({ready:false,reason:'Independent cache binding missing'},{status:503});
   const row=await env.V50_CACHE.prepare("SELECT payload FROM v50_weather WHERE id = ?").bind('current').first();
   const snapshot=row?JSON.parse(row.payload):null;
+  if(url.pathname==='/weather/v50.json')return snapshot?Response.json(snapshot,{headers:{'Access-Control-Allow-Origin':'https://taiwan-firecloud-v50-preview.pages.dev','Cache-Control':'no-store'}}):Response.json({error:'Snapshot unavailable'},{status:503});
   return Response.json({ready:false,configured:true,records:snapshot?.records?.length||0,fetchedAt:snapshot?.fetchedAt||null,cooldownUntil:snapshot?.cooldownUntil||null,mode:'read-only foundation; refresh disabled'});
  }
 };
