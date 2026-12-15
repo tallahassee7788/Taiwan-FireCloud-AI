@@ -748,6 +748,9 @@ jobs:
           assert 'for(const l of layers)addSatellite(l);' in s and 'addSatellite(L.imageOverlay' in s
           assert 'const satMirror=L.layerGroup().addTo(mapV5)' in s and 'satMirror.eachLayer' in s
           assert s.index('const mapV5=') < s.index('const satMirror=')
+          old_sat_restore="if([...sel.options].some(o=>o.value===s.id))sel.value=s.id;"
+          assert old_sat_restore in s
+          s=s.replace(old_sat_restore,"sel.value='';")
           assert 'const mapV5=' in s
           start=s.index('function heat(samples){')
           end=s.index('const points=[];',start)
