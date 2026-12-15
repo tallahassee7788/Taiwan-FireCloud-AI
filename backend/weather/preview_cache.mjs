@@ -7,7 +7,7 @@ export async function collectPreview(points,{previous=null,now=Date.now(),fetche
  if(samePoints&&previous?.fetchedAt>now-6*3600000&&previous?.fetchedAt<=now&&previous.records.every(p=>Object.keys(p.models).length))return previous;
  const records=points.map(([lat,lon])=>({lat,lon,models:{}}));
  const complete=row=>row&&fields.every(f=>row.hourly[f].every(Number.isFinite));
- let requests=0,locations=0;
+ let requests=0,locations=0,providerError=null;
  const finish=(error=null,cooldownUntil=0)=>{
  const count=records.filter(p=>Object.keys(p.models).length).length;
  if(samePoints&&previous?.records?.some(p=>Object.keys(p.models).length)&&count<previous.records.filter(p=>Object.keys(p.models).length).length&&Number.isFinite(previous.fetchedAt)&&previous.fetchedAt<=now&&now-previous.fetchedAt<=12*3600000){return {...previous,lastAttemptAt:now,cooldownUntil,lastError:error||'Partial refresh: retained more complete previous snapshot',requests,locations};}
@@ -22,8 +22,12 @@ export async function collectPreview(points,{previous=null,now=Date.now(),fetche
    const q=new URLSearchParams({latitude:batch.map(p=>p.lat).join(','),longitude:batch.map(p=>p.lon).join(','),models:model,hourly:fields.join(','),forecast_days:'3',timezone:'Asia/Taipei'});
    let r;requests++;locations+=batch.length;
    try{r=await fetcher('https://api.open-meteo.com/v1/forecast?'+q,{signal:AbortSignal.timeout(30000)});}catch{break;}
-   if(r.status===429)return finish('HTTP 429',now+24*3600000);
-   if(!r.ok)return finish('HTTP '+r.status+' '+model);
+   if(r.status===429){
+    const raw=r.headers?.get?.('Retry-After');
+    const delay=raw&&/^\d+$/.test(raw)?Number(raw)*1000:raw?Date.parse(raw)-now:NaN;
+    return finish('HTTP 429 '+model,now+(Number.isFinite(delay)&&delay>0?Math.max(60000,delay):86400000));
+   }
+   if(!r.ok){providerError='HTTP '+r.status+' '+model;break;}
    let j;try{j=await r.json();}catch{break;}const rows=Array.isArray(j)?j:[j];
    if(rows.length!==batch.length)break;
    let accepted=0;
@@ -31,5 +35,5 @@ export async function collectPreview(points,{previous=null,now=Date.now(),fetche
    if(!accepted)break;
   }
  }
- return finish(records.some(p=>Object.keys(p.models).length)?null:'No valid model data');
+ return finish(providerError||(records.some(p=>Object.keys(p.models).length)?null:'No valid model data'));
 }
