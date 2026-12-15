@@ -11,11 +11,19 @@ export function previewSamples(cache,events,{now=Date.now(),maxAgeMs=12*3600000}
   const record=records.get(JSON.stringify([e.lat,e.lon]));
   const target=Date.parse(e.time+'+08:00');
   if(!Number.isFinite(target))return {...base,reason:'invalid-event-time'};
-  const nearest=new Date(Math.round(target/3600000)*3600000+8*3600000).toISOString().slice(0,16);
+  // Never round a twilight event forward to a later hour.
+  const lower=Math.floor(target/3600000)*3600000;
+  const localHour=t=>new Date(t+8*3600000).toISOString().slice(0,16);
+  const nearest=localHour(lower);
+  const fraction=(target-lower)/3600000;
   const selected=selectForecast(record?.models,nearest);
+  const next=selectForecast(record?.models,localHour(lower+3600000));
   if(!selected)return {...base,reason:'missing-model-data'};
-  const v=selected.values;
+  // Interpolate only within the same model; otherwise retain the earlier sample
+  // and expose reduced temporal fidelity. No extra provider requests.
+  const interpolated=fraction>0&&next?.model===selected.model;
+  const v=interpolated?Object.fromEntries(Object.entries(selected.values).map(([k,x])=>[k,x+(next.values[k]-x)*fraction])):selected.values;
   const value=score({low:v.cloud_cover_low,mid:v.cloud_cover_mid,high:v.cloud_cover_high,visibility:v.visibility,rain:v.precipitation,transmission:e.transmission});
-  return {...base,score:value,model:selected.model,fallback:selected.fallback,forecastTime:nearest,fetchedAt:cache.fetchedAt,reason:value===null?'unknown-transmission':null};
+  return {...base,score:value,model:selected.model,fallback:selected.fallback,forecastTime:nearest,temporalMethod:interpolated?'linear-hourly':fraction===0?'exact-hour':'earlier-hour-only',forecastTimeEnd:interpolated?localHour(lower+3600000):nearest,fetchedAt:cache.fetchedAt,reason:value===null?'unknown-transmission':null};
  });
 }
