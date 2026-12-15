@@ -131,7 +131,8 @@ jobs:
             sizes.push(lat.length);
             return {ok:true,status:200,json:async()=>lat.map(latitude=>({...valid,latitude,longitude:121}))};
           }});
-          assert.deepEqual(sizes,[1,10,10,2]);
+          assert.deepEqual(sizes,[1,10,10,2,1,1]);
+          assert.equal(batched.records.filter(p=>p.models.gfs_seamless).length,2);
           assert.equal(batched.records.filter(p=>p.models.ecmwf_ifs).length,23);
           assert.equal(batched.locations,25);
           let stopCalls=0;
