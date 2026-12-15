@@ -2,7 +2,7 @@ name: V5 Preview isolated acceptance
 on:
   push:
     branches: ['test/v5.0-preview']
-    paths: ['backend/weather/preview_model.mjs','backend/weather/preview_cache.mjs','backend/weather/preview_cloud_ray.mjs','backend/weather/preview_samples.mjs','backend/weather/preview_archive.mjs','.github/workflows/v50_preview.yml','preview/**','backend/weather/preview_storage_guard.mjs','tests/preview_storage_guard.test.mjs']
+    paths: ['backend/weather/preview_model.mjs','backend/weather/preview_cache.mjs','backend/weather/preview_cloud_ray.mjs','backend/weather/preview_samples.mjs','backend/weather/preview_archive.mjs','.github/workflows/v50_preview.yml','preview/**','backend/weather/preview_storage_guard.mjs','tests/preview_storage_guard.test.mjs','backend/preview-worker/**']
   workflow_dispatch:
     inputs:
       refresh_weather:
@@ -56,6 +56,20 @@ jobs:
               offset+=size
               if total and offset>=total: break
           PY
+      - name: Isolated Worker contract regression (offline)
+        run: |
+          node --check backend/preview-worker/index.mjs
+          node --input-type=module <<'JS'
+          import assert from 'node:assert/strict';
+          import worker,{refreshCandidate,refreshLocked} from './backend/preview-worker/index.mjs';
+          assert.equal((await worker.fetch(new Request('https://preview.invalid/health'),{})).status,503);
+          assert.equal((await worker.fetch(new Request('https://preview.invalid/refresh',{method:'POST'}),{})).status,404);
+          await assert.rejects(refreshLocked({},[[24,121]]),/disabled/);
+          await assert.rejects(refreshCandidate([[24,121]],null),/cooldown/);
+          const prior={records:[],cooldownUntil:200000000};
+          assert.deepEqual(await refreshCandidate([[24,121]],prior,{now:100000000,fetcher:()=>{throw Error('Unexpected network');}}),prior);
+          console.log('Worker offline contract PASS; deployment and D1 not verified');
+          JS
       - name: Preview storage policy regression (offline)
         run: node --test tests/preview_storage_guard.test.mjs
       - name: Score regression (offline; live capability separately gated)
