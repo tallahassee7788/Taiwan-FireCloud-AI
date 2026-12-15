@@ -818,6 +818,16 @@ jobs:
           cd backend/preview-worker
           sed "s/REPLACE_WITH_VERIFIED_PREVIEW_UUID/$id/" wrangler.example.toml > wrangler.toml
           npx --yes wrangler@4 d1 execute taiwan-firecloud-v50-cache --remote --config wrangler.toml --file schema.sql
+          node --input-type=module <<'JS'
+          import fs from 'node:fs';
+          const raw=fs.readFileSync('../../preview-dist/preview/weather/v50.json','utf8');
+          const snapshot=JSON.parse(raw);
+          if(!Array.isArray(snapshot.records)||!Number.isFinite(snapshot.cooldownUntil))throw Error('Invalid prior snapshot');
+          if(Buffer.byteLength(raw)>1500000)throw Error('Snapshot exceeds row budget');
+          fs.writeFileSync('seed-preview.sql',"INSERT OR IGNORE INTO v50_weather(id,payload,updated_at) VALUES('current','"+raw.replaceAll("'","''")+"',"+Date.now()+");");
+          JS
+          npx --yes wrangler@4 d1 execute taiwan-firecloud-v50-cache --remote --config wrangler.toml --file seed-preview.sql
+          npx --yes wrangler@4 d1 execute taiwan-firecloud-v50-cache --remote --config wrangler.toml --command "SELECT id,json_extract(payload,'$.cooldownUntil') AS cooldown_until,json_array_length(payload,'$.records') AS records FROM v50_weather WHERE id='current'"
           npx --yes wrangler@4 deploy --config wrangler.toml
           echo 'Dedicated D1 schema and read-only Worker deployed; upstream refresh remains disabled.'
       - name: Deploy isolated Cloudflare Pages project
