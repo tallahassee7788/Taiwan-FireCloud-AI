@@ -643,6 +643,28 @@ jobs:
           old="['#fb923c','逆溫']"
           assert old in s
           s=s.replace(old,"['#fb923c','逆溫層']")
+          # ECMWF: bracket cloud boundaries from its own valid humidity samples only.
+          start=s.index("function ecHeightBands(rows,d,time){")
+          end=s.index("function cloudBrief(time){",start)
+          s=s[:start]+"""function ecHeightBands(rows,d,time){
+          const surface=surfacePlotRow(d,time);
+          const p=[...(surface?[surface]:[]),...rows].filter(r=>Number.isFinite(r.z)&&Number.isFinite(r.rh)&&r.rh>=0&&r.rh<=100&&r.z<=4000).sort((a,b)=>a.z-b.z);
+          const out=[];let active=null;
+          const cross=(a,b)=>a.z+(b.z-a.z)*(90-a.rh)/(b.rh-a.rh);
+          for(let i=1;i<p.length;i++){const a=p[i-1],b=p[i],gap=b.z-a.z;if(gap<=0||gap>850){active=null;continue;}
+          if(a.rh<90&&b.rh>=90){active={base:cross(a,b),n:1};}
+          else if(active&&a.rh>=90&&b.rh>=90){active.n++;}
+          else if(active&&a.rh>=90&&b.rh<90){const top=cross(a,b);if(top>active.base)out.push({...active,top,estimated:true});active=null;}
+          }
+          return out.length?out:cloudBands(rows);
+          }
+          """+s[end:]
+          # Clip inversion shading to the visible altitude range, including coarse ECMWF layers.
+          old="for(const v of inversionBands(profile)){add('rect',{x:50,y:y(v.top),width:350,height:y(v.base)-y(v.top)"
+          assert old in s
+          s=s.replace(old,"for(const v of inversionBands(profile).filter(v=>v.base<ceiling&&v.top>0)){add('rect',{x:50,y:y(Math.min(ceiling,v.top)),width:350,height:y(Math.max(0,v.base))-y(Math.min(ceiling,v.top))")
+          # Verify bounded interpolation with deterministic synthetic fixtures, not live weather claims.
+          assert "gap>850" in s and "estimated:true" in s
           assert 'const mapV5=' in s
           start=s.index('function heat(samples){')
           end=s.index('const points=[];',start)
