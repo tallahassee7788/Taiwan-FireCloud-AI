@@ -2,3 +2,23 @@
 CREATE TABLE IF NOT EXISTS v50_weather (id TEXT PRIMARY KEY CHECK(id='current'), payload TEXT NOT NULL, updated_at INTEGER NOT NULL);
 CREATE TABLE IF NOT EXISTS v50_quota (day TEXT PRIMARY KEY, reserved INTEGER NOT NULL CHECK(reserved>=0 AND reserved<=3000));
 CREATE TABLE IF NOT EXISTS v50_lock (id TEXT PRIMARY KEY, expires_at INTEGER NOT NULL, owner TEXT NOT NULL);
+
+-- Validation-only data, physically separate from any future formal comparison.
+CREATE TABLE IF NOT EXISTS v50_validation_forecasts (
+ lat REAL NOT NULL, lon REAL NOT NULL, valid_time INTEGER NOT NULL,
+ issued_at INTEGER NOT NULL, baseline REAL NOT NULL CHECK(baseline BETWEEN 0 AND 100),
+ preview REAL NOT NULL CHECK(preview BETWEEN 0 AND 100),
+ model TEXT NOT NULL CHECK(model IN ('ecmwf_ifs','gfs_seamless')),
+ CHECK(valid_time-issued_at>=3600000),
+ PRIMARY KEY(lat,lon,valid_time,issued_at)
+);
+CREATE TABLE IF NOT EXISTS v50_validation_observations (
+ id TEXT PRIMARY KEY, lat REAL NOT NULL, lon REAL NOT NULL,
+ observed_at INTEGER NOT NULL, valid_time INTEGER NOT NULL,
+ observed REAL NOT NULL CHECK(observed BETWEEN 0 AND 100),
+ CHECK(abs(observed_at-valid_time)<=3600000)
+);
+CREATE TABLE IF NOT EXISTS v50_comparison_control (
+ id TEXT PRIMARY KEY CHECK(id='formal'), enabled INTEGER NOT NULL DEFAULT 0 CHECK(enabled IN (0,1)), started_at INTEGER
+);
+INSERT OR IGNORE INTO v50_comparison_control(id,enabled) VALUES('formal',0);
