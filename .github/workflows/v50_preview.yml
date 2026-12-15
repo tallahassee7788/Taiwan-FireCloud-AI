@@ -721,6 +721,22 @@ jobs:
           s=s.replace(old,"for(const v of inversionBands(profile).filter(v=>v.base<ceiling&&v.top>0)){add('rect',{x:50,y:y(Math.min(ceiling,v.top)),width:350,height:y(Math.max(0,v.base))-y(Math.min(ceiling,v.top))")
           # Verify bounded interpolation with deterministic synthetic fixtures, not live weather claims.
           assert "gap>850" in s and "estimated:true" in s
+          # Mirror validated display geometry, never promote experimental vectors to forecast input.
+          assert 'const motionLayer=L.layerGroup();' in s
+          s=s.replace('const motionLayer=L.layerGroup();','const motionLayer=L.layerGroup(),motionLayerV5=L.layerGroup();')
+          s=s.replace('motionLayer.clearLayers();','motionLayer.clearLayers();motionLayerV5.clearLayers();')
+          s=s.replace('map.removeLayer(motionLayer);return;','map.removeLayer(motionLayer);mapV5.removeLayer(motionLayerV5);return;')
+          s=s.replace('motionLayer.addTo(map);','motionLayer.addTo(map);motionLayerV5.addTo(mapV5);')
+          s=s.replace("line.bindTooltip(v.speed_kmh.toFixed(1)", "L.polyline(line.getLatLngs(),line.options).addTo(motionLayerV5).bindTooltip(v.speed_kmh.toFixed(1)+' km/h｜'+v.direction_deg.toFixed(0)+'°｜IR 紋理移動');line.bindTooltip(v.speed_kmh.toFixed(1)")
+          s=s.replace("const h=a+Math.PI+sign*.5;L.polyline", "const h=a+Math.PI+sign*.5;L.polyline([end,[end[0]+k*.3*Math.cos(h),end[1]+k*.3*Math.sin(h)/Math.cos(v.lat*Math.PI/180)]],{color,opacity,weight:2,interactive:false}).addTo(motionLayerV5);L.polyline")
+          s=s.replace("const raw=await r.json(),result=mod.ingestMotionSnapshot(raw);","const raw=await r.json(),result=mod.ingestMotionSnapshot(raw);const age=(Date.now()-Date.parse(raw.observation_at))/60000;const stamp=t=>Number.isFinite(Date.parse(t))?new Date(t).toLocaleString('zh-TW',{timeZone:'Asia/Taipei'}):'未知';let checked='未知';try{const q=await fetch('./satellite/motion/acquisition.json',{cache:'no-store'});if(q.ok)checked=stamp((await q.json()).last_checked_at);}catch{}")
+          s=s.replace("+'｜不修正指數');","+'｜不修正指數');") if False else s
+          old="(reasons[result.reason]||result.reason)+'｜不修正指數');"
+          # Existing status expression has no closing parenthesis after the suffix.
+          old="(reasons[result.reason]||result.reason)+'｜不修正指數');" if old in s else "(reasons[result.reason]||result.reason)+'｜不修正指數';"
+          assert old in s
+          s=s.replace(old,"(reasons[result.reason]||result.reason)+'｜不修正指數';el.textContent+='｜影像 '+stamp(raw.observation_at)+'｜新鮮度 '+(Number.isFinite(age)?Math.floor(age)+' 分鐘':'未知')+'｜原始向量 '+(raw.vectors?.length??0)+'｜上次成功擷取 '+checked+'｜下次更新：尚未啟用自動排程';")
+          assert 'motionLayerV5.addTo(mapV5)' in s and '上次成功擷取' in s
           assert 'const mapV5=' in s
           start=s.index('function heat(samples){')
           end=s.index('const points=[];',start)
