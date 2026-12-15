@@ -737,6 +737,8 @@ jobs:
           assert old in s
           s=s.replace(old,"(reasons[result.reason]||result.reason)+'｜不修正指數');el.textContent+='｜影像 '+stamp(raw.observation_at)+'｜新鮮度 '+(Number.isFinite(age)?Math.floor(age)+' 分鐘':'未知')+'｜原始向量 '+(raw.vectors?.length??0)+'｜上次成功擷取 '+checked+'｜下次更新：尚未啟用自動排程';")
           assert 'motionLayerV5.addTo(mapV5)' in s and '上次成功擷取' in s
+          s=s.replace('<option value="O-B0033-004">可見光黑白（KMZ）</option>','')
+          assert 'O-B0033-004' not in s
           assert 'const mapV5=' in s
           start=s.index('function heat(samples){')
           end=s.index('const points=[];',start)
@@ -793,7 +795,7 @@ jobs:
           import urllib.request, pathlib, zipfile, io, json, datetime
           p=pathlib.Path('preview-dist/preview/satellite')
           p.mkdir(parents=True,exist_ok=True)
-          for id in ('O-B0033-003','O-B0033-004'):
+          for id in ('O-B0033-003',):
               try:
                   url='https://cwaopendata.s3.ap-northeast-1.amazonaws.com/Observation/'+id+'.kmz'
                   with urllib.request.urlopen(url,timeout=40) as r:
@@ -818,7 +820,7 @@ jobs:
           cat > 'preview-dist/functions/preview/satellite-kmz/[name].js' <<'JS'
           export async function onRequestGet({params}){
             const name=params.name;
-            if(!['O-B0033-003.kmz','O-B0033-004.kmz'].includes(name))return new Response('Not found',{status:404});
+            if(!['O-B0033-003.kmz'].includes(name))return new Response('Not found',{status:404});
             try{
               const upstream=await fetch('https://cwaopendata.s3.ap-northeast-1.amazonaws.com/Observation/'+name,{cf:{cacheEverything:true,cacheTtl:600},signal:AbortSignal.timeout(25000)});
               if(!upstream.ok)return new Response('CWA HTTP '+upstream.status,{status:502});
