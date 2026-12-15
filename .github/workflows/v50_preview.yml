@@ -948,15 +948,25 @@ jobs:
           cd backend/preview-worker
           sed "s/REPLACE_WITH_VERIFIED_PREVIEW_UUID/$id/" wrangler.example.toml > wrangler.toml
           npx --yes wrangler@4 d1 execute taiwan-firecloud-v50-cache --remote --config wrangler.toml --file schema.sql
-          node --input-type=module <<'JS'
+          # Existing snapshots must never be re-imported as oversized SQL literals.
+          # Bootstrap only an empty database with a bounded empty snapshot; never reset cooldown.
+          npx --yes wrangler@4 d1 execute taiwan-firecloud-v50-cache --remote --config wrangler.toml --json --command "SELECT id,json_extract(payload,'$.cooldownUntil') AS cooldown_until,json_array_length(payload,'$.records') AS records FROM v50_weather WHERE id='current'" > "$RUNNER_TEMP/v50-existing.json"
+          jq -e 'type=="array" and length==1 and .[0].success==true and (.[0].results|type=="array")' "$RUNNER_TEMP/v50-existing.json" >/dev/null
+          if jq -e '.[0].results|length==0' "$RUNNER_TEMP/v50-existing.json" >/dev/null; then
+            node --input-type=module <<'JS'
           import fs from 'node:fs';
           const raw=fs.readFileSync('../../preview-dist/preview/weather/v50.json','utf8');
           const snapshot=JSON.parse(raw);
           if(!Array.isArray(snapshot.records)||!Number.isFinite(snapshot.cooldownUntil))throw Error('Invalid prior snapshot');
-          if(Buffer.byteLength(raw)>1500000)throw Error('Snapshot exceeds row budget');
-          fs.writeFileSync('seed-preview.sql',"INSERT OR IGNORE INTO v50_weather(id,payload,updated_at) VALUES('current','"+raw.replaceAll("'","''")+"',"+Date.now()+");");
+          const sql="INSERT OR IGNORE INTO v50_weather(id,payload,updated_at) VALUES('current','"+raw.replaceAll("'","''")+"',"+Date.now()+");";
+          if(Buffer.byteLength(sql)>95000)throw Error('Bootstrap SQL exceeds safe statement budget; preserve prior snapshot and require bound migration');
+          fs.writeFileSync('seed-preview.sql',sql);
           JS
-          npx --yes wrangler@4 d1 execute taiwan-firecloud-v50-cache --remote --config wrangler.toml --file seed-preview.sql
+            npx --yes wrangler@4 d1 execute taiwan-firecloud-v50-cache --remote --config wrangler.toml --file seed-preview.sql
+          else
+            jq -e '.[0].results|length==1 and .[0].id=="current" and (.[0].cooldown_until|type=="number") and (.[0].records|type=="number")' "$RUNNER_TEMP/v50-existing.json" >/dev/null
+            echo 'Existing independent snapshot preserved; no seed import required.'
+          fi
           npx --yes wrangler@4 d1 execute taiwan-firecloud-v50-cache --remote --config wrangler.toml --command "SELECT id,json_extract(payload,'$.cooldownUntil') AS cooldown_until,json_array_length(payload,'$.records') AS records FROM v50_weather WHERE id='current'"
           # Ephemeral credential for this manual deployment run; never printed or committed.
           refresh_token=$(openssl rand -hex 32)
