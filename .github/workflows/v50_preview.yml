@@ -989,10 +989,24 @@ jobs:
             echo 'BLOCKED: authenticated refresh route not ready; no weather request sent.'
             exit 1
           fi
-          # Real Worker binding capacity diagnostic, no provider calls.
-          curl --fail-with-body --max-time 20 -sS -H "Authorization: Bearer $refresh_token" -X POST 'https://taiwan-firecloud-v50-weather.asusm6nb.workers.dev/internal/refresh?diagnostic=capacity' > "$RUNNER_TEMP/v50-capacity.json"
-          cat "$RUNNER_TEMP/v50-capacity.json"
-          jq -e '.ready == true and (.bytes|type=="number")' "$RUNNER_TEMP/v50-capacity.json" >/dev/null
+          # Use the identical authenticated route with a valid diagnostic body.
+          # Retry only read-only diagnostics, never the actual weather refresh.
+          capacity_ready=false
+          for attempt in $(seq 1 12); do
+            status=$(curl -sS --max-time 15 -o "$RUNNER_TEMP/v50-capacity.json" -w '%{http_code}' -H "Authorization: Bearer $refresh_token" -X POST 'https://taiwan-firecloud-v50-weather.asusm6nb.workers.dev/internal/refresh?diagnostic=capacity') || status=000
+            echo "Capacity diagnostic attempt $attempt: HTTP $status"
+            if [ "$status" = 200 ] && jq -e '.stage == "capacity" and .ready == true and (.bytes|type=="number")' "$RUNNER_TEMP/v50-capacity.json" >/dev/null; then
+              cat "$RUNNER_TEMP/v50-capacity.json"
+              capacity_ready=true
+              break
+            fi
+            case "$status" in 404|503|000) ;; *) cat "$RUNNER_TEMP/v50-capacity.json"; break ;; esac
+            if [ "$attempt" != 12 ]; then sleep 5; fi
+          done
+          if [ "$capacity_ready" != true ]; then
+            echo 'BLOCKED: real Worker capacity diagnostic not ready; no weather request sent.'
+            exit 1
+          fi
           # Explicit manual refresh only, and only after the persisted cooldown.
           if [ "${{ inputs.refresh_weather || false }}" = true ]; then
             curl --fail --max-time 20 -sS https://taiwan-firecloud-v50-weather.asusm6nb.workers.dev/weather/v50.json > "$RUNNER_TEMP/prior-worker.json"
