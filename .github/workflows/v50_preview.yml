@@ -739,9 +739,13 @@ jobs:
           assert 'motionLayerV5.addTo(mapV5)' in s and '上次成功擷取' in s
           s=s.replace('<option value="O-B0033-004">可見光黑白（KMZ）</option>','')
           assert 'O-B0033-004' not in s
-          s=s.replace("const satGroup=L.layerGroup().addTo(map);","const satGroup=L.layerGroup().addTo(map);const satMirror=L.layerGroup();satGroup.on('layeradd',e=>{const l=e.layer;satMirror.addLayer(L.imageOverlay(l.getElement()?.src||l._url,l.getBounds(),{...l.options}));});satGroup.on('layerremove',()=>{satMirror.clearLayers();});")
+          s=s.replace("const satGroup=L.layerGroup().addTo(map);","const satGroup=L.layerGroup().addTo(map);const satMirror=L.layerGroup();const addSatellite=l=>{satGroup.addLayer(l);satMirror.addLayer(L.imageOverlay(l._url,l.getBounds(),{...l.options}));};")
           s=s.replace("const mapV5=L.map('map-v5').setView(map.getCenter(),map.getZoom());","const mapV5=L.map('map-v5').setView(map.getCenter(),map.getZoom());const satPaneV5=mapV5.createPane('satellite');satPaneV5.style.zIndex=350;satPaneV5.style.pointerEvents='none';satMirror.addTo(mapV5);")
           s=s.replace("satGroup.eachLayer(l=>l.setOpacity(alpha.value/100));","satGroup.eachLayer(l=>l.setOpacity(alpha.value/100));satMirror.eachLayer(l=>l.setOpacity(alpha.value/100));")
+          s=s.replace('satGroup.clearLayers();save();','satGroup.clearLayers();satMirror.clearLayers();save();')
+          s=s.replace("L.imageOverlay(cn.toDataURL(),crop,{pane:'satellite',opacity:alpha.value/100,interactive:false}).addTo(satGroup);","addSatellite(L.imageOverlay(cn.toDataURL(),crop,{pane:'satellite',opacity:alpha.value/100,interactive:false}));")
+          s=s.replace('for(const l of layers)l.addTo(satGroup);','for(const l of layers)addSatellite(l);')
+          assert 'for(const l of layers)addSatellite(l);' in s and 'addSatellite(L.imageOverlay' in s
           assert 'satMirror.addTo(mapV5)' in s and 'satMirror.eachLayer' in s
           assert 'const mapV5=' in s
           start=s.index('function heat(samples){')
