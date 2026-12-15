@@ -16,11 +16,14 @@ export default {
   const row=await env.V50_CACHE.prepare("SELECT payload FROM v50_weather WHERE id = ?").bind('current').first();
   const snapshot=row?JSON.parse(row.payload):null;
   if(url.pathname==='/weather/v50.json')return snapshot?Response.json(snapshot,{headers:{'Access-Control-Allow-Origin':'https://taiwan-firecloud-v50-preview.pages.dev','Cache-Control':'no-store'}}):Response.json({error:'Snapshot unavailable'},{status:503});
+  const day=new Date().toISOString().slice(0,10);
+  const quota=await env.V50_CACHE.prepare("SELECT reserved FROM v50_quota WHERE day=?").bind(day).first();
+  const reserved=Number(quota?.reserved||0);
   const counts={ecmwf_ifs:0,gfs_seamless:0};
   for(const p of snapshot?.records||[])for(const m of Object.keys(counts))if(p.models?.[m]?.hourly?.time?.length)counts[m]++;
   const age=Date.now()-snapshot?.fetchedAt;
   const ready=Number.isFinite(snapshot?.fetchedAt)&&age>=0&&age<=43200000&&Object.values(counts).every(n=>n>0);
-  return Response.json({ready,configured:true,records:snapshot?.records?.length||0,counts,fetchedAt:snapshot?.fetchedAt||null,cooldownUntil:snapshot?.cooldownUntil||null,mode:env.V50_REFRESH_ENABLED==='true'?'authenticated manual refresh':'refresh disabled'});
+  return Response.json({ready,configured:true,quota:{day,reserved,internalLimit:3000,internalRemaining:Math.max(0,3000-reserved),providerRemaining:null,providerVerified:false},records:snapshot?.records?.length||0,counts,fetchedAt:snapshot?.fetchedAt||null,cooldownUntil:snapshot?.cooldownUntil||null,mode:env.V50_REFRESH_ENABLED==='true'?'authenticated manual refresh':'refresh disabled'});
  }
 };
 // Internal integration entry point only; caller must supply verified prior cooldown,
