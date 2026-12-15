@@ -958,13 +958,6 @@ jobs:
           JS
           npx --yes wrangler@4 d1 execute taiwan-firecloud-v50-cache --remote --config wrangler.toml --file seed-preview.sql
           npx --yes wrangler@4 d1 execute taiwan-firecloud-v50-cache --remote --config wrangler.toml --command "SELECT id,json_extract(payload,'$.cooldownUntil') AS cooldown_until,json_array_length(payload,'$.records') AS records FROM v50_weather WHERE id='current'"
-          # Read-only remote D1 diagnostic: reproduce the exact runtime capacity SQL without weather calls.
-          echo 'D1 runtime capacity SQL diagnostic'
-          if npx --yes wrangler@4 d1 execute taiwan-firecloud-v50-cache --remote --config wrangler.toml --command "SELECT page_count * page_size AS bytes FROM pragma_page_count(), pragma_page_size()"; then
-            echo 'D1 capacity SQL PASS'
-          else
-            echo 'D1 capacity SQL FAIL: runtime query rejected by remote D1'
-          fi
           # Ephemeral credential for this manual deployment run; never printed or committed.
           refresh_token=$(openssl rand -hex 32)
           echo "::add-mask::$refresh_token"
@@ -996,6 +989,10 @@ jobs:
             echo 'BLOCKED: authenticated refresh route not ready; no weather request sent.'
             exit 1
           fi
+          # Real Worker binding capacity diagnostic, no provider calls.
+          curl --fail-with-body --max-time 20 -sS -H "Authorization: Bearer $refresh_token" -X POST 'https://taiwan-firecloud-v50-weather.asusm6nb.workers.dev/internal/refresh?diagnostic=capacity' > "$RUNNER_TEMP/v50-capacity.json"
+          cat "$RUNNER_TEMP/v50-capacity.json"
+          jq -e '.ready == true and (.bytes|type=="number")' "$RUNNER_TEMP/v50-capacity.json" >/dev/null
           # Explicit manual refresh only, and only after the persisted cooldown.
           if [ "${{ inputs.refresh_weather || false }}" = true ]; then
             curl --fail --max-time 20 -sS https://taiwan-firecloud-v50-weather.asusm6nb.workers.dev/weather/v50.json > "$RUNNER_TEMP/prior-worker.json"
@@ -1009,7 +1006,7 @@ jobs:
           const points=Function(source.slice(start,end)+';return points;')();
           console.log(JSON.stringify({points:points.concat(offshoreGrid(points,{limit:Math.max(0,Math.min(24,80-points.length))}))}));
           JS
-              curl --fail --max-time 600 -sS -H "Authorization: Bearer $refresh_token" -H 'Content-Type: application/json' --data-binary @"$RUNNER_TEMP/refresh-points.json" https://taiwan-firecloud-v50-weather.asusm6nb.workers.dev/internal/refresh
+              curl --fail-with-body --max-time 600 -sS -H "Authorization: Bearer $refresh_token" -H 'Content-Type: application/json' --data-binary @"$RUNNER_TEMP/refresh-points.json" https://taiwan-firecloud-v50-weather.asusm6nb.workers.dev/internal/refresh
             else
               echo 'Persisted cooldown active; no upstream request.'
             fi
