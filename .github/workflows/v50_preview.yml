@@ -971,6 +971,24 @@ jobs:
           # Verify authorization without requesting upstream weather.
           status=$(curl -sS --max-time 20 -o /dev/null -w '%{http_code}' -X POST https://taiwan-firecloud-v50-weather.asusm6nb.workers.dev/internal/refresh)
           test "$status" = 404
+          # Authenticated invalid-body probe: the Worker returns 400 before locking,
+          # reserving quota or contacting any weather provider. Allow bounded propagation.
+          auth_ready=false
+          for attempt in $(seq 1 12); do
+            status=$(curl -sS --max-time 15 -o "$RUNNER_TEMP/v50-auth-probe.json" -w '%{http_code}' -H "Authorization: Bearer $refresh_token" -H 'Content-Type: application/json' --data-binary '{}' https://taiwan-firecloud-v50-weather.asusm6nb.workers.dev/internal/refresh) || status=000
+            if [ "$status" = 400 ] && jq -e '.error == "Invalid bounded points"' "$RUNNER_TEMP/v50-auth-probe.json" >/dev/null; then
+              auth_ready=true
+              echo 'Authenticated refresh route ready; no provider calls made.'
+              break
+            fi
+            echo "Authorization readiness attempt $attempt: HTTP $status"
+            case "$status" in 404|503|000) ;; *) break ;; esac
+            if [ "$attempt" != 12 ]; then sleep 5; fi
+          done
+          if [ "$auth_ready" != true ]; then
+            echo 'BLOCKED: authenticated refresh route not ready; no weather request sent.'
+            exit 1
+          fi
           # Explicit manual refresh only, and only after the persisted cooldown.
           if [ "${{ inputs.refresh_weather || false }}" = true ]; then
             curl --fail --max-time 20 -sS https://taiwan-firecloud-v50-weather.asusm6nb.workers.dev/weather/v50.json > "$RUNNER_TEMP/prior-worker.json"
