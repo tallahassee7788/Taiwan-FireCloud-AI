@@ -1,0 +1,10 @@
+name = "taiwan-firecloud-v50-weather"
+main = "index.mjs"
+compatibility_date = "2026-12-15"
+workers_dev = true
+
+# Replace only with a verified dedicated preview database UUID.
+[[d1_databases]]
+binding = "V50_CACHE"
+database_name = "taiwan-firecloud-v50-cache"
+database_id = "REPLACE_WITH_VERIFIED_PREVIEW_UUID"
