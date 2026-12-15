@@ -1,1 +1,1 @@
-{"checked_at":"2026-12-14T05:24:01.001Z","models":{"gfs_seamless":{"status":"failed","reason":"fetch failed","cause":"UND_ERR_CONNECT_TIMEOUT","cached_at":null},"ecmwf_ifs025":{"status":"failed","reason":"fetch failed","cause":"UND_ERR_CONNECT_TIMEOUT","cached_at":null}}}
+{"checked_at":"2026-12-15T02:55:44.909Z","models":{"gfs_seamless":{"status":"failed","reason":"fetch failed","cause":"UND_ERR_CONNECT_TIMEOUT","cached_at":null},"ecmwf_ifs025":{"status":"failed","reason":"fetch failed","cause":"UND_ERR_CONNECT_TIMEOUT","cached_at":null}}}
