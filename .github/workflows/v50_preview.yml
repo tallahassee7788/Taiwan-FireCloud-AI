@@ -796,6 +796,25 @@ jobs:
           node -e 'const x=JSON.parse(require("fs").readFileSync(process.argv[1]));if(!Array.isArray(x.records))process.exit(1);console.log("Live snapshot record count:",x.records.length,"fetchedAt:",x.fetchedAt||null,"lastError:",x.lastError||null,"cooldownUntil:",x.cooldownUntil||null)' "$RUNNER_TEMP/v50.json"
           echo 'Deployed dual-map script syntax and marker PASS; browser interaction not yet verified'
 
+      - name: Independent live readiness gate (no provider calls)
+        continue-on-error: true
+        run: |
+          node --input-type=module <<'JS'
+          import fs from 'node:fs';
+          import {selectForecast} from './backend/weather/preview_model.mjs';
+          const x=JSON.parse(fs.readFileSync(process.env.RUNNER_TEMP+'/v50.json','utf8'));
+          const now=Date.now();
+          const fresh=Number.isFinite(x.fetchedAt)&&x.fetchedAt<=now&&now-x.fetchedAt<=12*3600000;
+          const counts={ecmwf_ifs:0,gfs_seamless:0};
+          for(const r of x.records||[])for(const m of Object.keys(counts)){
+            const data=r.models?.[m];
+            if(data?.hourly?.time?.some(t=>selectForecast({[m]:data},t)?.model===m))counts[m]++;
+          }
+          console.log(JSON.stringify({fresh,counts,cooldownUntil:x.cooldownUntil||null,records:x.records?.length||0}));
+          if(!fresh||!counts.ecmwf_ifs||!counts.gfs_seamless){console.error('LIVE READINESS NOT PASSED: independent model evidence missing');process.exit(1);}
+          console.log('Independent model availability gate PASS; fusion and persistence require separate live evidence');
+          JS
+
       - name: Browser acceptance on isolated deployed site
         run: |
           npm install --no-save --package-lock=false playwright
