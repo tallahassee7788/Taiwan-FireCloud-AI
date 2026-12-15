@@ -739,6 +739,10 @@ jobs:
           assert 'motionLayerV5.addTo(mapV5)' in s and '上次成功擷取' in s
           s=s.replace('<option value="O-B0033-004">可見光黑白（KMZ）</option>','')
           assert 'O-B0033-004' not in s
+          s=s.replace("const satGroup=L.layerGroup().addTo(map);","const satGroup=L.layerGroup().addTo(map);const satMirror=L.layerGroup();satGroup.on('layeradd',e=>{const l=e.layer;satMirror.addLayer(L.imageOverlay(l.getElement()?.src||l._url,l.getBounds(),{...l.options}));});satGroup.on('layerremove',()=>{satMirror.clearLayers();});")
+          s=s.replace("const mapV5=L.map('map-v5').setView(map.getCenter(),map.getZoom());","const mapV5=L.map('map-v5').setView(map.getCenter(),map.getZoom());const satPaneV5=mapV5.createPane('satellite');satPaneV5.style.zIndex=350;satPaneV5.style.pointerEvents='none';satMirror.addTo(mapV5);")
+          s=s.replace("satGroup.eachLayer(l=>l.setOpacity(alpha.value/100));","satGroup.eachLayer(l=>l.setOpacity(alpha.value/100));satMirror.eachLayer(l=>l.setOpacity(alpha.value/100));")
+          assert 'satMirror.addTo(mapV5)' in s and 'satMirror.eachLayer' in s
           assert 'const mapV5=' in s
           start=s.index('function heat(samples){')
           end=s.index('const points=[];',start)
