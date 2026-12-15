@@ -958,6 +958,13 @@ jobs:
           JS
           npx --yes wrangler@4 d1 execute taiwan-firecloud-v50-cache --remote --config wrangler.toml --file seed-preview.sql
           npx --yes wrangler@4 d1 execute taiwan-firecloud-v50-cache --remote --config wrangler.toml --command "SELECT id,json_extract(payload,'$.cooldownUntil') AS cooldown_until,json_array_length(payload,'$.records') AS records FROM v50_weather WHERE id='current'"
+          # Read-only remote D1 diagnostic: reproduce the exact runtime capacity SQL without weather calls.
+          echo 'D1 runtime capacity SQL diagnostic'
+          if npx --yes wrangler@4 d1 execute taiwan-firecloud-v50-cache --remote --config wrangler.toml --command "SELECT page_count * page_size AS bytes FROM pragma_page_count(), pragma_page_size()"; then
+            echo 'D1 capacity SQL PASS'
+          else
+            echo 'D1 capacity SQL FAIL: runtime query rejected by remote D1'
+          fi
           # Ephemeral credential for this manual deployment run; never printed or committed.
           refresh_token=$(openssl rand -hex 32)
           echo "::add-mask::$refresh_token"
