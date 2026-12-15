@@ -734,7 +734,9 @@ jobs:
           let previous;
           try {previous=JSON.parse(fs.readFileSync(target,'utf8'));if(!Array.isArray(previous.records))throw Error('invalid');}
           catch {previous={records:[],cooldownUntil:Date.now()+86400000};}
-          if(process.env.REFRESH==='true' || (previous.records.length===0 && Number.isFinite(previous.cooldownUntil) && previous.cooldownUntil>0 && previous.cooldownUntil<=Date.now())){
+          const now=Date.now();
+          const due=(!Number.isFinite(previous.fetchedAt)||now-previous.fetchedAt>=6*3600000)&&(!Number.isFinite(previous.lastAttemptAt)||now-previous.lastAttemptAt>=6*3600000)&&!(previous.cooldownUntil>now);
+          if(process.env.REFRESH==='true' || due){
             const source=fs.readFileSync('frontend/app.js','utf8');
             const start=source.indexOf('const points=[];');
             const end=source.indexOf('const localCount=points.length;',start);
@@ -791,7 +793,7 @@ jobs:
             node --check "$RUNNER_TEMP/$module.mjs"
           done
           curl --fail --max-time 20 -sS https://taiwan-firecloud-v50-preview.pages.dev/preview/weather/v50.json -o "$RUNNER_TEMP/v50.json"
-          node -e 'const x=JSON.parse(require("fs").readFileSync(process.argv[1]));if(!Array.isArray(x.records))process.exit(1);console.log("Live snapshot record count:",x.records.length)' "$RUNNER_TEMP/v50.json"
+          node -e 'const x=JSON.parse(require("fs").readFileSync(process.argv[1]));if(!Array.isArray(x.records))process.exit(1);console.log("Live snapshot record count:",x.records.length,"fetchedAt:",x.fetchedAt||null,"lastError:",x.lastError||null,"cooldownUntil:",x.cooldownUntil||null)' "$RUNNER_TEMP/v50.json"
           echo 'Deployed dual-map script syntax and marker PASS; browser interaction not yet verified'
 
       - name: Browser acceptance on isolated deployed site
