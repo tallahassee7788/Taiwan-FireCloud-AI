@@ -1172,6 +1172,49 @@ jobs:
           } finally {await browser.close();}
           JS
 
+      - name: Integrated remaining capability evidence audit (read-only)
+        if: always()
+        run: |
+          node --input-type=module <<'JS'
+          import fs from 'node:fs';
+          import {cachedSolarScreen} from './backend/weather/preview_path_lookup.mjs';
+          import {shootingCurve} from './backend/weather/preview_shooting_curve.mjs';
+          import {ingestMotionSnapshot,extrapolateCloudMotion} from './backend/weather/preview_satellite_motion.mjs';
+          const report={};
+          const now=Date.now();
+          const read=p=>{try{return JSON.parse(fs.readFileSync(p,'utf8'));}catch{return null;}};
+          const x=read(process.env.RUNNER_TEMP+'/v50.json');
+          const time=new Date(Math.ceil(now/3600000)*3600000+28800000).toISOString().slice(0,16);
+          const sites=[[25.1,121.45],[23.85,120.35],[22.85,120.25],[22.04,121.55]];
+          const paths=sites.flatMap(([lat,lon])=>[110,250].map(azimuth=>{
+            const p=cachedSolarScreen(x,{lat,lon,azimuth,elevation:0,time},{now});
+            return {lat,lon,azimuth,coverage:p.coverage,transmission:p.transmission};
+          }));
+          report.opticalPath={status:paths.every(p=>p.coverage===1&&Number.isFinite(p.transmission))?'sample-coverage-pass':'blocked-incomplete-coverage',paths, note:'Geometry proxy only; not observed optical transmission'};
+          const pairs=(x?.records||[]).filter(r=>r.models?.ecmwf_ifs&&r.models?.gfs_seamless).map(r=>{
+            const c=shootingCurve(r.models,time,0.8);
+            return {lat:r.lat,lon:r.lon,comparable:c.rows.filter(v=>Number.isFinite(v.modelDifference)).length,differences:c.rows.map(v=>v.modelDifference)};
+          });
+          report.modelAgreement={status:pairs.some(p=>p.comparable>0)?'conditional-score-comparison':'blocked',pairs,note:'Fixed transmission sensitivity test, not observed accuracy or fusion'};
+          const sat=read('preview-dist/preview/satellite/motion/vectors.json')??read('frontend/satellite/motion/vectors.json');
+          const motion=ingestMotionSnapshot(sat,{now});
+          report.satellite={status:motion.status,reason:motion.reason,observation:sat?.observation_at??null,eligible:motion.vectors.length,extrapolated:motion.vectors.filter(v=>extrapolateCloudMotion(v,now+1800000,{now}).status==='motion-proxy').length};
+          report.dec16={status:'unverified',reason:'Requires timestamped historical satellite frames and pre-event forecast archive'};
+          report.aiPairing={status:'unverified',reason:'No independently verified live observation/forecast pair in this audit'};
+          report.lightGBM={status:'unverified',reason:'No verified isolated training artifact or held-out evaluation in this audit'};
+          report.continuousLearning={status:'unverified',reason:'No verified promotion and rollback evidence'};
+          report.automaticRefresh={status:'unverified',reason:'Manual authorization only; no new schedule authorized'};
+          console.log(JSON.stringify(report,null,2));
+          fs.writeFileSync(process.env.RUNNER_TEMP+'/v50-remaining-evidence.json',JSON.stringify(report,null,2));
+          fs.appendFileSync(process.env.GITHUB_STEP_SUMMARY,'## Remaining capability evidence (not full acceptance)\n\n'+Object.entries(report).map(([k,v])=>'- '+k+': '+v.status).join('\n')+'\n');
+          JS
+      - name: Upload remaining capability evidence
+        if: always()
+        uses: actions/upload-artifact@v6
+        with:
+          name: v50-remaining-evidence
+          path: ${{ runner.temp }}/v50-remaining-evidence.json
+
       - name: Final live acceptance status
         if: always()
         run: |
