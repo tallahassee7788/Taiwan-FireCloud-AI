@@ -1,0 +1,17 @@
+name: V5 Preview isolated acceptance
+on:
+  workflow_dispatch:
+    inputs:
+      refresh_weather:
+        description: 'Explicit free API refresh (cooldown enforced); select test/v5.0-preview'
+        type: boolean
+        default: false
+permissions: {}
+jobs:
+  reject-default-branch:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Reject execution from default branch
+        run: |
+          echo 'Select test/v5.0-preview in the Run workflow branch selector. No deployment or weather refresh is permitted from this entry.'
+          exit 1
