@@ -788,6 +788,26 @@ jobs:
           s=s.replace("V5.0 指數原型（共用舊版氣象，非獨立預報）","V5.0 備援指數（V4.9.5 快取，非獨立預報，不計入正式比較）")
           p.write_text(s)
           PY
+          # Bounded diagnostic and same-origin fallback; no weather API calls.
+          python - <<'PY'
+          import urllib.request, pathlib, zipfile, io, json, datetime
+          p=pathlib.Path('preview-dist/preview/satellite')
+          p.mkdir(parents=True,exist_ok=True)
+          for id in ('O-B0033-003','O-B0033-004'):
+              try:
+                  url='https://cwaopendata.s3.ap-northeast-1.amazonaws.com/Observation/'+id+'.kmz'
+                  with urllib.request.urlopen(url,timeout=40) as r:
+                      raw=r.read(25000001)
+                      print('KMZ_UPSTREAM',id,r.status,len(raw),r.headers.get('Content-Type'))
+                  if len(raw)>25000000: raise ValueError('Pages asset size limit')
+                  with zipfile.ZipFile(io.BytesIO(raw)) as z:
+                      if not any(n.lower().endswith('.kml') for n in z.namelist()): raise ValueError('No KML')
+                  (p/(id+'.kmz')).write_bytes(raw)
+                  (p/(id+'.json')).write_text(json.dumps({'downloaded_at':datetime.datetime.now(datetime.timezone.utc).isoformat(),'observation_at':None}))
+                  print('KMZ_FALLBACK_READY',id)
+              except Exception as e:
+                  print('KMZ_UPSTREAM_ERROR',id,type(e).__name__,str(e))
+          PY
           mkdir -p preview-dist/functions/preview/satellite-kmz
           cat > 'preview-dist/functions/preview/satellite-kmz/[name].js' <<'JS'
           export async function onRequestGet({params}){
@@ -811,7 +831,7 @@ jobs:
           s=p.read_text()
           old="fetch(base+'.kmz',{signal:AbortSignal.timeout(60000)})"
           assert old in s
-          p.write_text(s.replace(old,"fetch('./satellite-kmz/'+id+'.kmz',{signal:AbortSignal.timeout(60000)})"))
+          p.write_text(s.replace("CWA 即時觀測影像｜觀測時間未確認","CWA 衛星影像（可能為部署快取）｜觀測時間未確認").replace(old,"fetch('./satellite-kmz/'+id+'.kmz',{signal:AbortSignal.timeout(60000)}).then(async r=>{if(r.ok)return r;const reason=await r.text();console.warn('KMZ proxy',r.status,reason);const fallback=await fetch('./satellite/'+id+'.kmz',{cache:'no-store',signal:AbortSignal.timeout(20000)});if(!fallback.ok||!(fallback.headers.get('content-type')||'').includes('kmz')&& (fallback.headers.get('content-type')||'').includes('text/html'))throw Error('代理 '+r.status+' '+reason+'；備援不可用');return fallback;}).catch(async e=>{const r=await fetch('./satellite/'+id+'.kmz',{cache:'no-store',signal:AbortSignal.timeout(20000)});if(!r.ok||(r.headers.get('content-type')||'').includes('text/html'))throw e;return r;})"))
           PY
           mkdir -p preview-dist/functions/preview/shared-cache
           cat > 'preview-dist/functions/preview/shared-cache/[name].js' <<'JS'
