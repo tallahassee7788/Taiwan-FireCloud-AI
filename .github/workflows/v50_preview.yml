@@ -817,11 +817,41 @@ jobs:
           JS
           npx --yes wrangler@4 d1 execute taiwan-firecloud-v50-cache --remote --config wrangler.toml --file seed-preview.sql
           npx --yes wrangler@4 d1 execute taiwan-firecloud-v50-cache --remote --config wrangler.toml --command "SELECT id,json_extract(payload,'$.cooldownUntil') AS cooldown_until,json_array_length(payload,'$.records') AS records FROM v50_weather WHERE id='current'"
-          npx --yes wrangler@4 deploy --config wrangler.toml
+          # Ephemeral credential for this manual deployment run; never printed or committed.
+          refresh_token=$(openssl rand -hex 32)
+          echo "::add-mask::$refresh_token"
+          npx --yes wrangler@4 deploy --config wrangler.toml --var V50_REFRESH_ENABLED:true
+          printf '%s' "$refresh_token" | npx --yes wrangler@4 secret put V50_REFRESH_TOKEN --config wrangler.toml
+          node --input-type=module <<'JS'
+          import fs from 'node:fs';
+          const prior=JSON.parse(fs.readFileSync('../../preview-dist/preview/weather/v50.json','utf8'));
+          if(!Number.isFinite(prior.cooldownUntil))throw Error('Missing cooldown');
+          JS
+          # Verify authorization without requesting upstream weather.
+          status=$(curl -sS --max-time 20 -o /dev/null -w '%{http_code}' -X POST https://taiwan-firecloud-v50-weather.asusm6nb.workers.dev/internal/refresh)
+          test "$status" = 404
+          # Explicit manual refresh only, and only after the persisted cooldown.
+          if [ "${{ inputs.refresh_weather || false }}" = true ]; then
+            curl --fail --max-time 20 -sS https://taiwan-firecloud-v50-weather.asusm6nb.workers.dev/weather/v50.json > "$RUNNER_TEMP/prior-worker.json"
+            if node -e 'const p=require(process.argv[1]);process.exit(Number.isFinite(p.cooldownUntil)&&p.cooldownUntil<=Date.now()?0:1)' "$RUNNER_TEMP/prior-worker.json"; then
+              node --input-type=module <<'JS' > "$RUNNER_TEMP/refresh-points.json"
+          import fs from 'node:fs';
+          import {offshoreGrid} from '../weather/preview_offshore_grid.mjs';
+          const source=fs.readFileSync('../../frontend/app.js','utf8');
+          const start=source.indexOf('const points=[];'),end=source.indexOf('const localCount=points.length;',start);
+          if(start<0||end<0)throw Error('Point list missing');
+          const points=Function(source.slice(start,end)+';return points;')();
+          console.log(JSON.stringify({points:points.concat(offshoreGrid(points,{limit:Math.max(0,Math.min(24,80-points.length))}))}));
+          JS
+              curl --fail --max-time 600 -sS -H "Authorization: Bearer $refresh_token" -H 'Content-Type: application/json' --data-binary @"$RUNNER_TEMP/refresh-points.json" https://taiwan-firecloud-v50-weather.asusm6nb.workers.dev/internal/refresh
+            else
+              echo 'Persisted cooldown active; no upstream request.'
+            fi
+          fi
           curl --fail --max-time 20 -sS https://taiwan-firecloud-v50-weather.asusm6nb.workers.dev/weather/v50.json > "$RUNNER_TEMP/v50-worker-snapshot.json"
           jq -e '(.records|type=="array") and (.cooldownUntil|type=="number")' "$RUNNER_TEMP/v50-worker-snapshot.json" >/dev/null
           cp "$RUNNER_TEMP/v50-worker-snapshot.json" ../../preview-dist/preview/weather/v50.json
-          echo 'Dedicated D1 snapshot endpoint verified; upstream refresh remains disabled.'
+          echo 'Dedicated D1 snapshot endpoint verified; refresh requires explicit manual authorization.'
       - name: Deploy isolated Cloudflare Pages project
         if: github.ref == 'refs/heads/test/v5.0-preview'
         env:
