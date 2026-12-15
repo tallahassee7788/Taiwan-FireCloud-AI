@@ -284,6 +284,7 @@ jobs:
           JS
 
       - name: One-time isolated satellite acquisition
+        # Follow-up acquisition using persisted frame from previous run.
         if: github.event_name == 'push' && contains(github.event.head_commit.message, '[satellite-manual]')
         continue-on-error: true
         env:
