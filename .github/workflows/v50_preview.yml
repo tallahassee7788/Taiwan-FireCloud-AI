@@ -13,7 +13,7 @@ concurrency:
   group: v50-isolated-preview
   cancel-in-progress: false
 permissions:
-  contents: read
+  contents: write
 jobs:
   acceptance:
     runs-on: ubuntu-latest
@@ -290,39 +290,20 @@ jobs:
           CWA_API_KEY: ${{ secrets.CWA_API_KEY }}
           SATELLITE_SCHEDULED: 'false'
         run: |
-          git fetch --depth=1 origin main
           pip install numpy opencv-python-headless
-          git restore --source=FETCH_HEAD --worktree -- frontend/satellite/motion
-          # Restore the previous isolated deployment, not the stale production pair.
+          # Keep isolated branch state; do not overwrite it with production.
+          git fetch --depth=1 origin main
           python - <<'PY'
-          import urllib.request,json,pathlib,hashlib
-          base='https://taiwan-firecloud-v50-preview.pages.dev/preview/satellite/motion/'
-          p=pathlib.Path('frontend/satellite/motion')
-          def get(n):
-              with urllib.request.urlopen(base+n,timeout=15) as r:
-                  b=r.read(3000001)
-              if len(b)>3000000: raise ValueError('oversize')
-              return b
-          try:
-              m=get('current.json'); j=json.loads(m)
-              import datetime as d
-              prior=json.loads((p/'current.json').read_text())
-              if d.datetime.fromisoformat(j['observation_at'])>d.datetime.fromisoformat(prior['observation_at']):
-                  png=get('current.png')
-                  import cv2,numpy as np
-                  a=cv2.imdecode(np.frombuffer(png,np.uint8),0)
-                  assert a is not None and hashlib.sha256(a.tobytes()).hexdigest()==j['frame_sha256']
-                  budget=json.loads(get('request-budget.json'))
-                  existing=json.loads((p/'request-budget.json').read_text())
-                  if budget.get('day')==existing.get('day'):
-                      for k in ('metadata_requests','image_requests','duplicate_skips'):
-                          budget[k]=max(budget.get(k,0),existing.get(k,0))
-                  (p/'current.png').write_bytes(png)
-                  (p/'current.json').write_bytes(m)
-                  (p/'request-budget.json').write_text(json.dumps(budget))
-                  print('RESTORED_ISOLATED_FRAME',j['observation_at'])
-          except Exception as e:
-              print('ISOLATED_RESTORE_UNAVAILABLE',type(e).__name__)
+          import json,pathlib,subprocess,datetime as d
+          p=pathlib.Path('frontend/satellite/motion/request-budget.json')
+          prod=json.loads(subprocess.check_output(['git','show','FETCH_HEAD:'+str(p)]))
+          local=json.loads(p.read_text()) if p.exists() else {}
+          if prod.get('day')!=local.get('day'):
+              if prod.get('day','')>local.get('day',''): local=prod
+          else:
+              for k in ('metadata_requests','image_requests','duplicate_skips'):
+                  local[k]=max(local.get(k,0),prod.get(k,0))
+          p.write_text(json.dumps(local))
           PY
           python backend/weather/satellite_collect.py
           python - <<'PY'
@@ -332,6 +313,16 @@ jobs:
           print('SATELLITE_LIVE',json.dumps(dict(age_minutes=age,verified=j.get('verified'),vectors=len(j.get('vectors',[])))))
           assert 0<=age<=60 and j.get('vectors'), 'No fresh distinct frame pair'
           PY
+      - name: Persist isolated satellite state
+        if: always() && github.event_name == 'push' && contains(github.event.head_commit.message, '[satellite-manual]')
+        run: |
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add frontend/satellite/motion
+          if ! git diff --cached --quiet; then
+            git commit -m "Persist isolated satellite acquisition state"
+            git push origin HEAD:refs/heads/test/v5.0-preview
+          fi
       - name: Package isolated preview
         run: |
           mkdir -p preview-dist/backend/weather preview-dist/preview
