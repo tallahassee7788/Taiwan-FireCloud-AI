@@ -20,7 +20,7 @@ jobs:
     timeout-minutes: 15
     steps:
       - uses: actions/checkout@v5
-      - uses: actions/setup-node@v4
+      - uses: actions/setup-node@v6
         with:
           node-version: '22'
       - name: Inspect real WRF GRIB metadata (bounded, no full download)
@@ -899,7 +899,7 @@ jobs:
           fs.writeFileSync(target,JSON.stringify(previous));
           console.log('Independent snapshot records:',previous.records.length,'cooldown:',previous.cooldownUntil||0,'last attempt:',previous.lastAttemptAt||0,'error:',previous.lastError||'none');
           JS
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@v6
         with:
           name: v50-isolated-preview
           path: preview-dist
@@ -1097,6 +1097,41 @@ jobs:
           console.log(JSON.stringify({fresh,counts,cooldownUntil:x.cooldownUntil||null,records:x.records?.length||0}));
           if(!fresh||!counts.ecmwf_ifs||!counts.gfs_seamless){console.error('LIVE READINESS NOT PASSED: independent model evidence missing');process.exit(1);}
           console.log('Independent model availability gate PASS; fusion and persistence require separate live evidence');
+          JS
+
+      - name: Live grid identity and model agreement audit (read-only)
+        run: |
+          node --input-type=module <<'JS'
+          import fs from 'node:fs';
+          import assert from 'node:assert/strict';
+          import {selectForecast,fields} from './backend/weather/preview_model.mjs';
+          const x=JSON.parse(fs.readFileSync(process.env.RUNNER_TEMP+'/v50.json','utf8'));
+          const source=fs.readFileSync('frontend/app.js','utf8');
+          const start=source.indexOf('const points=[];'),end=source.indexOf('const localCount=points.length;',start);
+          assert(start>=0&&end>start);
+          const points=Function(source.slice(start,end)+';return points;')();
+          const missing=[],invalid=[];
+          for(const [lat,lon] of points){
+            const r=x.records.find(p=>Math.abs(p.lat-lat)<1e-5&&Math.abs(p.lon-lon)<1e-5);
+            if(!r){missing.push([lat,lon]);continue;}
+            const m=r.models?.ecmwf_ifs;
+            if(!m?.hourly?.time?.some(t=>selectForecast({ecmwf_ifs:m},t)))invalid.push([lat,lon]);
+          }
+          const pairs=[];
+          for(const r of x.records){
+            const a=r.models?.ecmwf_ifs,b=r.models?.gfs_seamless;
+            if(!a||!b)continue;
+            let matched=0;
+            for(const t of a.hourly.time){
+              if(selectForecast({ecmwf_ifs:a},t)&&selectForecast({gfs_seamless:b},t))matched++;
+            }
+            pairs.push({lat:r.lat,lon:r.lon,matched});
+          }
+          console.log(JSON.stringify({expected:points.length,missing,invalid,pairs}));
+          assert.equal(missing.length,0,'Missing main grid points');
+          assert.equal(invalid.length,0,'Invalid main grid points');
+          assert(pairs.some(p=>p.matched>0),'No comparable model hours');
+          console.log('Live grid identity and paired model availability PASS; physical fusion accuracy not established');
           JS
 
       - name: Browser acceptance on isolated deployed site
