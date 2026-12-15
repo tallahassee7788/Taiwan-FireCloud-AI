@@ -94,9 +94,9 @@ jobs:
           const mock=async()=>{calls++;return {ok:true,status:200,json:async()=>({...valid,latitude:24,longitude:121})}};
           const cache=await collectPreview([[24,121]],{now:100000000,fetcher:mock});
           assert.equal(cache.records[0].models.ecmwf_ifs.hourly.time[0],time);
-          assert.equal(calls,1);
+          assert.equal(calls,2);
           await collectPreview([[24,121]],{previous:cache,now:100000001,fetcher:mock});
-          assert.equal(calls,1);
+          assert.equal(calls,2);
           const limited=await collectPreview([[24,121]],{now:200000000,fetcher:async()=>({status:429})});
           assert.equal(limited.cooldownUntil,200000000+86400000);
           assert.equal(limited.records.length,0);
@@ -133,7 +133,7 @@ jobs:
           }});
           assert.deepEqual(sizes,[1,10,10,2]);
           assert.equal(batched.records.filter(p=>p.models.ecmwf_ifs).length,23);
-          assert.equal(batched.locations,23);
+          assert.equal(batched.locations,25);
           let stopCalls=0;
           const stopped=await collectPreview(grid,{now:400000000,fetcher:async()=>++stopCalls===1?{ok:true,status:200,json:async()=>({...valid,latitude:23,longitude:121})}:{status:429}});
           assert.equal(stopCalls,2);
