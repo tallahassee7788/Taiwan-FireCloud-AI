@@ -796,7 +796,7 @@ jobs:
               fi
             fi
           done
-          echo 'Read-only capability diagnostic; no resource created or modified.'
+          echo 'Read-only capability diagnostic after preview token permission update; no resource created or modified.'
       - name: Deploy isolated Cloudflare Pages project
         if: github.ref == 'refs/heads/test/v5.0-preview'
         env:
