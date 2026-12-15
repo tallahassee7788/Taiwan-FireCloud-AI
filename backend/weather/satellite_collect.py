@@ -81,14 +81,23 @@ def run():
     now=dt.datetime.now(dt.timezone.utc)
     from satellite_solar import publish,eligible,TZ
     publish(now)
-    if os.environ.get("SATELLITE_SCHEDULED")=="true" and not eligible(now):
+    local=now.astimezone(TZ)
+    minute=local.hour*60+local.minute
+    in_window=minute>=1230 or minute<=450 or 660<=minute<=1080
+    if os.environ.get("SATELLITE_SCHEDULED")=="true" and not in_window:
         print("SOLAR_WINDOW_SKIP");return
     budget_path=P/"request-budget.json"
     budget=json.loads(budget_path.read_text()) if budget_path.exists() else {}
     day=now.astimezone(TZ).date().isoformat()
     if budget.get("day")!=day:budget=dict(day=day,metadata_requests=0,image_requests=0,duplicate_skips=0)
     def save():budget_path.write_text(json.dumps(budget))
-    if budget["metadata_requests"]+2>40 or budget["image_requests"]>=20:
+    # Conservative local caps until official shared quota is verified.
+    metadata_cap=40
+    image_cap=20
+    if budget["metadata_requests"]>=metadata_cap*.8 or budget["image_requests"]>=image_cap*.8:
+        if os.environ.get("SATELLITE_SCHEDULED")=="true" and local.minute>=30:
+            print("REQUEST_BUDGET_THROTTLE");return
+    if budget["metadata_requests"]+2>metadata_cap or budget["image_requests"]>=image_cap:
         print("REQUEST_BUDGET_SKIP");return
     budget["metadata_requests"]+=1;save()
     t=metadata()
