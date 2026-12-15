@@ -6,8 +6,8 @@ export default {
   if(request.method==='POST'&&url.pathname==='/internal/refresh'){
    if(!env.V50_REFRESH_TOKEN||request.headers.get('Authorization')!=='Bearer '+env.V50_REFRESH_TOKEN)return new Response('Not found',{status:404});
    if(env.V50_REFRESH_ENABLED!=='true')return Response.json({status:'disabled'},{status:503});
-   const body=await request.json();
-   const points=body.points;
+   let body;try{body=await request.json();}catch{return Response.json({error:'Invalid JSON'},{status:400});}
+   const points=body?.points;
    if(!Array.isArray(points)||!points.length||points.length>80||points.some(p=>!Array.isArray(p)||p.length!==2||!p.every(Number.isFinite)||p[0]<15||p[0]>32||p[1]<110||p[1]>135))return Response.json({error:'Invalid bounded points'},{status:400});
    return Response.json(await refreshLocked(env,points));
   }
@@ -16,7 +16,11 @@ export default {
   const row=await env.V50_CACHE.prepare("SELECT payload FROM v50_weather WHERE id = ?").bind('current').first();
   const snapshot=row?JSON.parse(row.payload):null;
   if(url.pathname==='/weather/v50.json')return snapshot?Response.json(snapshot,{headers:{'Access-Control-Allow-Origin':'https://taiwan-firecloud-v50-preview.pages.dev','Cache-Control':'no-store'}}):Response.json({error:'Snapshot unavailable'},{status:503});
-  return Response.json({ready:false,configured:true,records:snapshot?.records?.length||0,fetchedAt:snapshot?.fetchedAt||null,cooldownUntil:snapshot?.cooldownUntil||null,mode:'read-only foundation; refresh disabled'});
+  const counts={ecmwf_ifs:0,gfs_seamless:0};
+  for(const p of snapshot?.records||[])for(const m of Object.keys(counts))if(p.models?.[m]?.hourly?.time?.length)counts[m]++;
+  const age=Date.now()-snapshot?.fetchedAt;
+  const ready=Number.isFinite(snapshot?.fetchedAt)&&age>=0&&age<=43200000&&Object.values(counts).every(n=>n>0);
+  return Response.json({ready,configured:true,records:snapshot?.records?.length||0,counts,fetchedAt:snapshot?.fetchedAt||null,cooldownUntil:snapshot?.cooldownUntil||null,mode:env.V50_REFRESH_ENABLED==='true'?'authenticated manual refresh':'refresh disabled'});
  }
 };
 // Internal integration entry point only; caller must supply verified prior cooldown,
@@ -43,11 +47,14 @@ export async function refreshCandidate(points,previous,options={}){
  // Conservative internal reservation: both models, every point, double weight.
  // This is an internal estimate, not provider-reported usage.
  if(!Array.isArray(points)||!points.length||points.length>80)throw Error('Point budget exceeded');
+ const size=await db.prepare('SELECT page_count * page_size AS bytes FROM pragma_page_count(), pragma_page_size()').first();
+ if(!Number.isFinite(size?.bytes)||size.bytes>=398000000)return {status:'storage-limit'};
  const reserve=points.length*4;
  const day=new Date(now).toISOString().slice(0,10);
  const q=await db.prepare("INSERT INTO v50_quota(day,reserved) VALUES(?,?) ON CONFLICT(day) DO UPDATE SET reserved=reserved+excluded.reserved WHERE reserved+excluded.reserved<=3000").bind(day,reserve).run();
  if(q.meta.changes!==1)return {status:'quota'};
- const snapshot=await refreshCandidate(points,previous,{now});
+ const candidate=await refreshCandidate(points,previous,{now});
+ const snapshot=!candidate.records.some(p=>Object.keys(p.models||{}).length)&&previous.records.some(p=>Object.keys(p.models||{}).length)?{...previous,lastAttemptAt:candidate.lastAttemptAt,cooldownUntil:candidate.cooldownUntil,lastError:candidate.lastError}:candidate;
  const payload=JSON.stringify(snapshot);
  if(new TextEncoder().encode(payload).length>1500000)throw Error('Snapshot exceeds safe row budget');
  const write=await db.prepare("UPDATE v50_weather SET payload=?,updated_at=? WHERE id='current' AND EXISTS(SELECT 1 FROM v50_lock WHERE id='refresh' AND owner=?)").bind(payload,Date.now(),owner).run();
