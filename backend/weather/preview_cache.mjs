@@ -14,14 +14,16 @@ export async function collectPreview(points,{previous=null,now=Date.now(),fetche
  return {...(count?{records,fetchedAt:now}:samePoints?previous||{records:[]}:{records:[]}),lastAttemptAt:now,cooldownUntil,lastError:error,requests,locations};
  };
  for(const model of preferredModels){
-  const pending=records.filter(p=>!preferredModels.some(m=>complete(p.models[m])));
+  const missing=records.filter(p=>!complete(p.models[preferredModels[0]]));
+  // Preserve fallback coverage and collect a bounded independent GFS comparison sample.
+  const pending=model===preferredModels[0]?records:[...new Set([...missing,...records.filter((p,i)=>i%20===0)])];
   for(let i=0;i<pending.length;){
    const batch=pending.slice(i,i===0?1: i+10);i+=batch.length;
    const q=new URLSearchParams({latitude:batch.map(p=>p.lat).join(','),longitude:batch.map(p=>p.lon).join(','),models:model,hourly:fields.join(','),forecast_days:'3',timezone:'Asia/Taipei'});
    let r;requests++;locations+=batch.length;
    try{r=await fetcher('https://api.open-meteo.com/v1/forecast?'+q,{signal:AbortSignal.timeout(30000)});}catch{break;}
    if(r.status===429)return finish('HTTP 429',now+24*3600000);
-   if(!r.ok)break;
+   if(!r.ok)return finish('HTTP '+r.status+' '+model);
    let j;try{j=await r.json();}catch{break;}const rows=Array.isArray(j)?j:[j];
    if(rows.length!==batch.length)break;
    let accepted=0;
