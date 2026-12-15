@@ -738,7 +738,7 @@ jobs:
             if(!['forecast.json','forecast-previous.json'].includes(name))return new Response('Not found',{status:404});
             const r=await fetch('https://taiwan-firecloud-ai.asusm6nb.workers.dev/weather/'+name,{redirect:'error'});
             if(!r.ok)return new Response('Shared cache unavailable',{status:503});
-            const j=await r.json();
+            let j;try{j=await r.json();}catch{return new Response('Shared cache is not JSON',{status:503});}
             const now=Date.now();
             if(!Number.isFinite(j.fetched)||j.fetched>now||now-j.fetched>=86400000||!Array.isArray(j.points)||!Array.isArray(j.data)||j.points.length!==j.data.length)return new Response('Invalid or expired shared cache',{status:503});
             return Response.json(j,{headers:{'Cache-Control':'public, max-age=300','X-Forecast-Source':'v4.9.5-read-only'}});
@@ -890,7 +890,7 @@ jobs:
           else
             echo "Pages project lookup failed: HTTP $status"; exit 1
           fi
-          npx --yes wrangler@4 pages deploy preview-dist --project-name="$project" --branch=test/v5.0-preview
+          (cd preview-dist && npx --yes wrangler@4 pages deploy . --project-name="$project" --branch=test/v5.0-preview)
           for attempt in $(seq 1 12); do
             if curl --fail --max-time 15 -sS "https://$project.pages.dev/preview/?build=$GITHUB_SHA" -o "$RUNNER_TEMP/preview.html" && grep -qF 'map-v5' "$RUNNER_TEMP/preview.html"; then break; fi
             if [ "$attempt" = 12 ]; then echo "Deployed alias content mismatch"; exit 1; fi
