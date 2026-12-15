@@ -283,6 +283,24 @@ jobs:
           console.log('Shooting window and model agreement regression PASS');
           JS
 
+      - name: One-time isolated satellite acquisition
+        if: github.event_name == 'push' && contains(github.event.head_commit.message, '[satellite-manual]')
+        continue-on-error: true
+        env:
+          CWA_API_KEY: ${{ secrets.CWA_API_KEY }}
+          SATELLITE_SCHEDULED: 'false'
+        run: |
+          git fetch --depth=1 origin main
+          git restore --source=FETCH_HEAD --worktree -- frontend/satellite/motion
+          pip install numpy opencv-python-headless
+          python backend/weather/satellite_collect.py
+          python - <<'PY'
+          import json,datetime as d
+          j=json.load(open('frontend/satellite/motion/vectors.json'))
+          age=(d.datetime.now(d.timezone.utc)-d.datetime.fromisoformat(j['observation_at'])).total_seconds()/60
+          print('SATELLITE_LIVE',json.dumps(dict(age_minutes=age,verified=j.get('verified'),vectors=len(j.get('vectors',[])))))
+          assert 0<=age<=60 and j.get('vectors'), 'No fresh distinct frame pair'
+          PY
       - name: Package isolated preview
         run: |
           mkdir -p preview-dist/backend/weather preview-dist/preview
