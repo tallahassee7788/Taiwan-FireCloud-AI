@@ -753,18 +753,7 @@ jobs:
           // A failed snapshot read cannot establish provider rate-limit state. Fail closed for this run.
           const snapshotUnavailable=['Snapshot unavailable','Invalid snapshot JSON'].includes(previous.lastError);
           const due=(!Number.isFinite(previous.fetchedAt)||now-previous.fetchedAt>=6*3600000)&&(!Number.isFinite(previous.lastAttemptAt)||now-previous.lastAttemptAt>=6*3600000)&&!(previous.cooldownUntil>now);
-          if(!snapshotUnavailable && (process.env.REFRESH==='true' || due)){
-            const source=fs.readFileSync('frontend/app.js','utf8');
-            const start=source.indexOf('const points=[];');
-            const end=source.indexOf('const localCount=points.length;',start);
-            if(start<0||end<0)throw Error('Point list missing');
-            const points=Function(source.slice(start,end)+';return points;')();
-            const extra=offshoreGrid(points,{limit:Math.max(0,Math.min(24,80-points.length))});
-            const bounded=points.concat(extra);
-            if(bounded.length>80)throw Error('Point budget exceeded');
-            console.log('Local points:',points.length,'Offshore points:',extra.length,'Total:',bounded.length);
-            previous=await collectPreview(bounded,{previous});
-          }
+          // Deployment never contacts the upstream forecast provider; dedicated Worker owns refresh.
           if(snapshotUnavailable){throw Error('Cannot establish prior rate-limit state; preserve deployed snapshot and retry snapshot retrieval next run');}
           fs.writeFileSync(target,JSON.stringify(previous));
           console.log('Independent snapshot records:',previous.records.length,'cooldown:',previous.cooldownUntil||0,'last attempt:',previous.lastAttemptAt||0,'error:',previous.lastError||'none');
@@ -831,6 +820,7 @@ jobs:
           npx --yes wrangler@4 deploy --config wrangler.toml
           curl --fail --max-time 20 -sS https://taiwan-firecloud-v50-weather.asusm6nb.workers.dev/weather/v50.json > "$RUNNER_TEMP/v50-worker-snapshot.json"
           jq -e '(.records|type=="array") and (.cooldownUntil|type=="number")' "$RUNNER_TEMP/v50-worker-snapshot.json" >/dev/null
+          cp "$RUNNER_TEMP/v50-worker-snapshot.json" ../../preview-dist/preview/weather/v50.json
           echo 'Dedicated D1 snapshot endpoint verified; upstream refresh remains disabled.'
       - name: Deploy isolated Cloudflare Pages project
         if: github.ref == 'refs/heads/test/v5.0-preview'
