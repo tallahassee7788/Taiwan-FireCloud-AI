@@ -636,6 +636,13 @@ jobs:
           assert old in s
           s=s.replace(old,"if(Number.isFinite(g)&&g>sz){const outside=document.createElement('p');outside.textContent='拍攝點海拔 '+Math.round(g)+' m，高於目前圖表範圍；可切換5000m以上。';panel.append(outside);}const ceiling=sz,y=z=>")
           assert "sz=5000" in s
+          # Use the same vivid orange for inversion legend and shaded layer in both models.
+          old="fill:'#fb923c',opacity:.22,stroke:'#fb923c'"
+          assert old in s
+          s=s.replace(old,"fill:'#fb923c','fill-opacity':.65,stroke:'#fb923c','stroke-opacity':1")
+          old="['#fb923c','逆溫']"
+          assert old in s
+          s=s.replace(old,"['#fb923c','逆溫層']")
           assert 'const mapV5=' in s
           start=s.index('function heat(samples){')
           end=s.index('const points=[];',start)
