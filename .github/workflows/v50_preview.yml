@@ -1174,7 +1174,12 @@ jobs:
             sleep 5
           done
           cat "$RUNNER_TEMP/v50-compression.json"
-          archive_http=$(curl --max-time 60 -sS -o "$RUNNER_TEMP/v50-shared-archive.json" -w '%{http_code}' -H "Authorization: Bearer $refresh_token" -X POST 'https://taiwan-firecloud-v50-weather.asusm6nb.workers.dev/internal/refresh?diagnostic=shared-archive') || archive_http=000
+          for attempt in $(seq 1 12); do
+            archive_http=$(curl --max-time 60 -sS -o "$RUNNER_TEMP/v50-shared-archive.json" -w '%{http_code}' -H "Authorization: Bearer $refresh_token" -X POST 'https://taiwan-firecloud-v50-weather.asusm6nb.workers.dev/internal/refresh?diagnostic=shared-archive') || archive_http=000
+            echo "Shared archive attempt $attempt: HTTP $archive_http"
+            if [ "$archive_http" != 404 ] || [ "$attempt" = 12 ]; then break; fi
+            sleep 5
+          done
           echo "Shared archive HTTP $archive_http"
           cat "$RUNNER_TEMP/v50-shared-archive.json" || true
           if [ "$archive_http" != 200 ]; then echo "::warning::Shared archival failed; independent release evidence remains required"; fi
