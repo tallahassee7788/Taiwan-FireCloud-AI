@@ -171,9 +171,13 @@ export async function runScheduledRefresh(env,scheduledAt,{now=Date.now(),refres
  if(prior&&prior.sha256!==digest)throw Error('Shared timestamp content conflict');
  const parts=[];
  // Split on Unicode code points so every compressed part is independently valid UTF-8.
- let part='',size=0;const enc=new TextEncoder();
- for(const ch of payload){const n=enc.encode(ch).length;if(size+n>500000){parts.push(part);part='';size=0;}part+=ch;size+=n;}
- if(part)parts.push(part);
+ const decoder=new TextDecoder('utf-8',{fatal:true});
+ for(let start=0;start<bytes.length;){
+ let end=Math.min(start+500000,bytes.length);
+ while(end<bytes.length&&(bytes[end]&192)===128)end--;
+ if(end<=start)throw Error('Invalid UTF-8 chunk boundary');
+ parts.push(decoder.decode(bytes.subarray(start,end)));start=end;
+ }
  if(parts.length>32)throw Error('Shared archive part budget exceeded');
  if(!prior){
  for(let i=0;i<parts.length;i++){
