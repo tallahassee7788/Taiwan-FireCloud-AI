@@ -1262,7 +1262,9 @@ jobs:
           report.lightGBM={status:'unverified',reason:'No verified isolated training artifact or held-out evaluation in this audit'};
           report.continuousLearning={status:'unverified',reason:'No verified promotion and rollback evidence'};
           report.automaticRefresh={status:'unverified',reason:'Manual authorization only; no new schedule authorized'};
-          report.fullAcceptance={status:'not-passed',blockers:['opticalPath','modelAgreement','satellite','dec16','aiPairing','lightGBM','continuousLearning','automaticRefresh','d1CompressionIntegration','historicalSatelliteIntegration'],note:'Candidate tests and deployment are not full feature acceptance; requires independently verified runtime evidence.'};
+          const requiredEvidence={opticalPath:'verified-runtime-pass',modelAgreement:'verified-runtime-pass',satellite:'verified-runtime-pass',dec16:'verified-backtest-pass',aiPairing:'verified-real-pairing-pass',lightGBM:'verified-heldout-pass',continuousLearning:'verified-promotion-rollback-pass',automaticRefresh:'verified-scheduled-refresh-pass',d1CompressionIntegration:'verified-storage-roundtrip-pass',historicalSatelliteIntegration:'verified-history-fusion-pass',compression:'real-snapshot-roundtrip-pass',pairingRegression:'synthetic-pass'};
+          const blockers=Object.entries(requiredEvidence).filter(([k,v])=>report[k]?.status!==v).map(([k,v])=>({capability:k,actual:report[k]?.status??'missing',required:v}));
+          report.fullAcceptance={status:blockers.length?'not-passed':'passed',blockers,note:'Release gate requires runtime evidence; missing evidence fails closed.'};
           console.log(JSON.stringify(report,null,2));
           fs.writeFileSync(process.env.RUNNER_TEMP+'/v50-remaining-evidence.json',JSON.stringify(report,null,2));
           fs.appendFileSync(process.env.GITHUB_STEP_SUMMARY,'## Remaining capability evidence (not full acceptance)\n\n'+Object.entries(report).map(([k,v])=>'- '+k+': '+v.status).join('\n')+'\n');
