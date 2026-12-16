@@ -5,7 +5,8 @@ import lightgbm as lgb
 base=pathlib.Path(os.environ["RUNNER_TEMP"])
 data=json.loads((base/"v50-weak-training.json").read_text())
 rows=data["rows"]
-assert len(rows)==36 and all(r["weight"]>0 and not r["formalTrainingApproved"] for r in rows)
+assert len(rows)>0 and len(rows)==data["summary"]["samples"] and len({r["id"] for r in rows})==len(rows)
+assert all(r["weight"]>0 and not r["formalTrainingApproved"] for r in rows)
 keys=data["featureKeys"]
 X=np.array([[r["features"][k] for k in keys] for r in rows],dtype=float)
 y=np.array([r["label"] for r in rows])
