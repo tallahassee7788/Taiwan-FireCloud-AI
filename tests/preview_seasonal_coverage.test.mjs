@@ -34,3 +34,15 @@ assert(retained.cooldownUntil>121600000);
 assert.equal(calls,2);
 console.log('Seasonal real-grid planning diagnostic',JSON.stringify(offshorePlanReplay));
 console.log('Geometry proxy and changed-grid cache retention regressions PASS (synthetic only)');
+
+const oldRow={...valid,latitude:24,longitude:121,utc_offset_seconds:28800};
+const oldBoth={...previous,records:[{lat:24,lon:121,models:{ecmwf_ifs:oldRow,gfs_seamless:oldRow}}]};
+let dualCalls=0;
+const dualRetained=await collectPreview([[24,121]],{previous:oldBoth,now:121600000,fetcher:async()=>++dualCalls===1?{ok:true,status:200,json:async()=>oldRow}:{status:429}});
+assert.equal(dualRetained.fetchedAt,oldBoth.fetchedAt);
+assert.equal(Object.keys(dualRetained.records[0].models).length,2);
+assert.equal(dualCalls,2);
+const wrong=await collectPreview([[24,121]],{now:200000000,fetcher:async()=>({ok:true,status:200,json:async()=>({...oldRow,latitude:24.4})})});
+assert.equal(wrong.records.length,0);
+const wrongTime=await collectPreview([[24,121]],{now:200000000,fetcher:async()=>({ok:true,status:200,json:async()=>({...oldRow,utc_offset_seconds:0})})});
+assert.equal(wrongTime.records.length,0);

@@ -1,4 +1,9 @@
 import {fields,validate,preferredModels} from './preview_model.mjs';
+import {distanceKm} from './preview_path_lookup.mjs';
+const validValue=(f,v)=>Number.isFinite(v)&&v>=0&&(!f.startsWith('cloud_cover')&&f!=='relative_humidity_2m'||v<=100);
+const validHours=row=>row?.hourly?.time?.filter((t,i)=>fields.every(f=>validValue(f,row.hourly[f]?.[i]))).length||0;
+const coordinateValid=(row,p)=>[row?.latitude,row?.longitude].every(Number.isFinite)&&Math.abs(row.latitude)<=90&&Math.abs(row.longitude)<=180&&distanceKm(p,{lat:row.latitude,lon:row.longitude})<=35;
+const usable=(row,p)=>validate(row)&&coordinateValid(row,p)&&(row.utc_offset_seconds===undefined||row.utc_offset_seconds===28800)&&validHours(row)>0;
 export async function collectPreview(points,{previous=null,now=Date.now(),fetcher=fetch}={}){
  if(!Array.isArray(points)||!points.length||points.length>80||points.some(p=>!Array.isArray(p)||p.length!==2||!p.every(Number.isFinite)))throw Error('Invalid bounded point list');
  const samePoints=previous?.records?.length===points.length&&points.every(([lat,lon],i)=>previous.records[i].lat===lat&&previous.records[i].lon===lon);
@@ -6,13 +11,16 @@ export async function collectPreview(points,{previous=null,now=Date.now(),fetche
  if(Number.isFinite(previous?.lastAttemptAt)&&previous.lastAttemptAt<=now&&now-previous.lastAttemptAt<6*3600000)return previous;
  if(samePoints&&previous?.fetchedAt>now-6*3600000&&previous?.fetchedAt<=now&&previous.records.every(p=>Object.keys(p.models).length))return previous;
  const records=points.map(([lat,lon])=>({lat,lon,models:{}}));
- const complete=row=>row&&fields.every(f=>row.hourly[f].every(Number.isFinite));
+ const complete=row=>row&&validHours(row)===row.hourly.time.length;
  let requests=0,locations=0,providerError=null;
  const finish=(error=null,cooldownUntil=0)=>{
  const count=records.filter(p=>Object.keys(p.models).length).length;
  const byKey=new Map(records.map(p=>[p.lat+','+p.lon,p]));
  const common=(previous?.records||[]).filter(p=>byKey.has(p.lat+','+p.lon)&&Object.keys(p.models||{}).length);
- const lostCommon=common.some(p=>!Object.keys(byKey.get(p.lat+','+p.lon).models).length);
+ const lostCommon=common.some(p=>preferredModels.some(model=>{
+  const old=p.models?.[model],next=byKey.get(p.lat+','+p.lon).models[model];
+  return usable(old,p)&&(!usable(next,p)||validHours(next)<validHours(old));
+ }));
  if((samePoints||lostCommon)&&previous?.records?.some(p=>Object.keys(p.models).length)&&(lostCommon||count<previous.records.filter(p=>Object.keys(p.models).length).length)&&Number.isFinite(previous.fetchedAt)&&previous.fetchedAt<=now&&now-previous.fetchedAt<=12*3600000){return {...previous,lastAttemptAt:now,cooldownUntil,lastError:error||'Partial refresh: retained more complete previous snapshot',requests,locations};}
  return {...(count?{records,fetchedAt:now}:samePoints?previous||{records:[]}:{records:[]}),lastAttemptAt:now,cooldownUntil,lastError:error,requests,locations};
  };
@@ -34,7 +42,7 @@ export async function collectPreview(points,{previous=null,now=Date.now(),fetche
    let j;try{j=await r.json();}catch{break;}const rows=Array.isArray(j)?j:[j];
    if(rows.length!==batch.length)break;
    let accepted=0;
-   rows.forEach((row,k)=>{const p=batch[k];if(validate(row)&&Math.abs(row.latitude-p.lat)<.5&&Math.abs(row.longitude-p.lon)<.5){p.models[model]=row;accepted++;}});
+   rows.forEach((row,k)=>{const p=batch[k];if(usable(row,p)){p.models[model]=row;accepted++;}});
    if(!accepted)break;
   }
  }

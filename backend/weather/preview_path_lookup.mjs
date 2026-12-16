@@ -13,8 +13,26 @@ export function cachedSolarScreen(cache,event,{now=Date.now(),maxAgeMs=12*360000
  const used=[];
  const result=screenSolarPath(path,p=>{
  if(!hour)return null;
- const nearest=(fresh?cache.records||[]:[]).filter(r=>Number.isFinite(r.lat)&&Number.isFinite(r.lon)).map(r=>({r,d:distanceKm(p,r)})).filter(x=>x.d<=maxDistanceKm).sort((a,b)=>a.d-b.d);
- for(const x of nearest){const selected=selectForecastAt(x.r.models,event.time);if(selected){used.push({distanceM:p.distanceM,offsetKm:x.d,model:selected.model,fusion:selected.fusion,temporalMethod:selected.temporalMethod,forecastTimeEnd:selected.forecastTimeEnd,source:"v5-independent"});return selected.values;}}
+ const candidates=[];
+ for(const r of fresh?cache.records||[]:[]){
+  if(!Number.isFinite(r.lat)||!Number.isFinite(r.lon))continue;
+  // Test each provider native grid separately. Never label distant auxiliary data a local blend.
+  const models={},offsets={};
+  for(const [key,row] of Object.entries(r.models||{})){
+   if(![row?.latitude,row?.longitude].every(Number.isFinite)||Math.abs(row.latitude)>90||Math.abs(row.longitude)>180||row.utc_offset_seconds!==undefined&&row.utc_offset_seconds!==28800)continue;
+   const loc={lat:row.latitude,lon:row.longitude},d=distanceKm(p,loc);
+   if(d>maxDistanceKm||distanceKm(r,loc)>35)continue;
+   models[key]=row;offsets[key]=d;
+  }
+  const selected=selectForecastAt(models,event.time);
+  if(!selected)continue;
+  const d=selected.fusion==='ecmwf80-gfs20'?Math.max(offsets.ecmwf_ifs,offsets.gfs_seamless):offsets[selected.model];
+  candidates.push({selected,d});
+ }
+ // Primary ECMWF preferred when in range; nearest native-grid distance breaks ties.
+ candidates.sort((a,b)=>Number(a.selected.fallback)-Number(b.selected.fallback)||a.d-b.d);
+ const x=candidates[0];
+ if(x){const selected=x.selected;used.push({distanceM:p.distanceM,offsetKm:x.d,model:selected.model,fusion:selected.fusion,temporalMethod:selected.temporalMethod,forecastTimeEnd:selected.forecastTimeEnd,source:"v5-independent"});return selected.values;}
  const fallback=sharedCloudLookup(shared,p,hour,{now,maxAgeMs,maxDistanceKm,nextHour:hours.nextHour,fraction:hours.fraction});
  if(fallback){used.push({distanceM:p.distanceM,offsetKm:fallback.offsetKm,source:fallback.source,fetchedAt:fallback.fetchedAt,temporalMethod:fallback.temporalMethod,forecastTimeEnd:fallback.forecastTimeEnd});return fallback.values;}
  return null;

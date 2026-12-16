@@ -48,7 +48,7 @@ assert.equal(selectForecastAt(models,'2026-12-16T05:30'),null);
 const event={lat:24,lon:121,time,azimuth:90,elevation:0,transmission:1};
 const route=solarPath(event.lat,event.lon,event.azimuth);
 const now=Date.parse('2026-12-16T06:00+08:00');
-const cache={fetchedAt:now-1000,records:[{lat:24,lon:121,models},...route.map(p=>({lat:p.lat,lon:p.lon,models}))]};
+const cache={fetchedAt:now-1000,records:[{lat:24,lon:121,models},...route.map(p=>({lat:p.lat,lon:p.lon,models:Object.fromEntries(Object.entries(models).map(([k,v])=>[k,{...v,latitude:p.lat,longitude:p.lon,utc_offset_seconds:28800}]))}))]};
 const local=previewSamples(cache,[event],{now})[0],path=cachedSolarScreen(cache,event,{now});
 assert.equal(local.forecastTime,path.forecastTime);
 assert.equal(local.values.cloud_cover_low,50);
@@ -90,3 +90,9 @@ console.log('Prospective retention and bounded archive matching PASS (synthetic 
 assert.equal(cloudScoreQuality({cloud_cover_low:20,cloud_cover_mid:null,cloud_cover_high:0}),'missing-model-data');
 assert.equal(cloudScoreQuality({cloud_cover_low:20,cloud_cover_mid:0,cloud_cover_high:0}),'upper-cloud-zero-unresolved');
 assert.equal(score({low:20,mid:null,high:0,transmission:1,visibility:20000,rain:0}),null);
+
+// Native grid distance: requested location alone must never certify coverage.
+const shifted={...cache,records:[{lat:route[0].lat,lon:route[0].lon,models:{ecmwf_ifs:{...valid,latitude:route[0].lat+0.4,longitude:route[0].lon,utc_offset_seconds:28800}}}]};
+assert.equal(cachedSolarScreen(shifted,event,{now}).independentCoverage,0);
+const one=route[0],split={...cache,records:[{lat:one.lat,lon:one.lon,models:{ecmwf_ifs:{...valid,latitude:one.lat,longitude:one.lon},gfs_seamless:{...valid,latitude:one.lat+0.4,longitude:one.lon}}}]};
+assert(cachedSolarScreen(split,event,{now}).used.every(r=>r.fusion==='ecmwf-only'));

@@ -253,7 +253,7 @@ jobs:
           console.log('Solar path and cloud-height proxy regression PASS');
           const {cachedSolarScreen,distanceKm}=await import('./backend/weather/preview_path_lookup.mjs');
           const pathEvent={lat:24,lon:121,azimuth:90,elevation:0,time};
-          const pathCache={fetchedAt:100000000,records:route.map(p=>({lat:p.lat,lon:p.lon,models:{ecmwf_ifs:valid}}))};
+          const pathCache={fetchedAt:100000000,records:route.map(p=>({lat:p.lat,lon:p.lon,models:{ecmwf_ifs:{...valid,latitude:p.lat,longitude:p.lon,utc_offset_seconds:28800}}}))};
           const pathResult=cachedSolarScreen(pathCache,pathEvent,{now:100000001});
           assert.equal(pathResult.coverage,1);
           assert.equal(pathResult.used.length,11);
@@ -263,7 +263,7 @@ jobs:
           const sparse=cachedSolarScreen({...pathCache,records:pathCache.records.slice(0,1)},pathEvent,{now:100000001});
           assert(sparse.coverage>0&&sparse.coverage<1);
           assert.equal(sparse.transmission,null);
-          const gfsPath={...pathCache,records:pathCache.records.map(p=>({...p,models:{gfs_seamless:valid}}))};
+          const gfsPath={...pathCache,records:pathCache.records.map(p=>({...p,models:{gfs_seamless:{...valid,latitude:p.lat,longitude:p.lon,utc_offset_seconds:28800}}}))};
           assert(cachedSolarScreen(gfsPath,pathEvent,{now:100000001}).used.every(p=>p.model==='gfs_seamless'));
           const shared={fetched:100000000,points:route.map(p=>[p.lat,p.lon]),data:route.map(p=>({...valid,latitude:p.lat,longitude:p.lon,utc_offset_seconds:28800}))};
           const mixed=cachedSolarScreen({records:[]},pathEvent,{now:100000001,shared});
@@ -1112,8 +1112,8 @@ jobs:
           jq -e '.status=="verified-storage-roundtrip-pass"' "$RUNNER_TEMP/v50-compression.json" >/dev/null
           curl --fail-with-body --max-time 60 -sS -H "Authorization: Bearer $refresh_token" -H 'Content-Type: application/json' --data-binary @"$RUNNER_TEMP/v50-reviewed.json" 'https://taiwan-firecloud-v50-weather.asusm6nb.workers.dev/internal/refresh?diagnostic=pairing' > "$RUNNER_TEMP/v50-pairs.json"
           jq '{status,archiveCount,observations,pairs:(.pairs|length),diagnostics}' "$RUNNER_TEMP/v50-pairs.json"
-          # Explicit manual refresh only, and only after the persisted cooldown.
-          if [ "${{ inputs.refresh_weather || false }}" = true ]; then
+          # Explicit manual dispatch or a single authorized repair push; persisted Worker guards remain mandatory.
+          if [ "${{ inputs.refresh_weather == true || (github.event_name == 'push' && github.run_attempt == 1 && github.event.head_commit.message == 'V5.0 repair native-grid and partial cache [refresh-once]') }}" = true ]; then
             curl --fail --max-time 20 -sS https://taiwan-firecloud-v50-weather.asusm6nb.workers.dev/weather/v50.json > "$RUNNER_TEMP/prior-worker.json"
             if node -e 'const p=require(process.argv[1]);process.exit(Number.isFinite(p.cooldownUntil)&&p.cooldownUntil<=Date.now()?0:1)' "$RUNNER_TEMP/prior-worker.json"; then
               node --input-type=module <<'JS' > "$RUNNER_TEMP/refresh-points.json"
@@ -1144,7 +1144,7 @@ jobs:
           curl --fail --max-time 20 -sS https://taiwan-firecloud-v50-weather.asusm6nb.workers.dev/weather/v50.json > "$RUNNER_TEMP/v50-worker-snapshot.json"
           jq -e '(.records|type=="array") and (.cooldownUntil|type=="number")' "$RUNNER_TEMP/v50-worker-snapshot.json" >/dev/null
           cp "$RUNNER_TEMP/v50-worker-snapshot.json" ../../preview-dist/preview/weather/v50.json
-          echo 'Dedicated D1 snapshot endpoint verified; refresh requires explicit manual authorization.'
+          echo 'Dedicated D1 snapshot endpoint verified; refresh requires explicit manual authorization or a single designated repair push.'
       - name: Isolated LightGBM chronological candidate evaluation
         if: always()
         run: |
