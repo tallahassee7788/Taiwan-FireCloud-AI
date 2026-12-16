@@ -1194,6 +1194,20 @@ jobs:
           import {shootingCurve} from './backend/weather/preview_shooting_curve.mjs';
           import {ingestMotionSnapshot,extrapolateCloudMotion} from './backend/weather/preview_satellite_motion.mjs';
           const report={};
+          const {matchVerifiedObservation}=await import('./backend/weather/preview_archive.mjs');
+          const assert=(await import('node:assert/strict')).default;
+          const target=Date.parse('2026-12-16T06:00+08:00');
+          const forecast={lat:24,lon:120,time:'2026-12-16T06:00',baseline:40,score:60,issuedAt:target-7200000,fetchedAt:target-7300000,model:'ecmwf_ifs'};
+          const obs={lat:24.01,lon:120,observedAt:target+600000,observed:80,verified:true,eventId:'synthetic-test'};
+          assert.ok(matchVerifiedObservation([forecast],obs));
+          assert.equal(matchVerifiedObservation([forecast],{...obs,verified:false}),null);
+          assert.equal(matchVerifiedObservation([forecast],{...obs,lat:25}),null);
+          assert.equal(matchVerifiedObservation([forecast],{...obs,observedAt:target+1860000}),null);
+          assert.equal(matchVerifiedObservation([{...forecast,issuedAt:target-1800000}],obs),null);
+          assert.equal(matchVerifiedObservation([forecast],{...obs,eventId:''}),null);
+          assert.equal(matchVerifiedObservation([{...forecast,fetchedAt:target}],obs),null);
+          report.pairingRegression={status:'synthetic-pass',cases:7,note:'Not evidence of real observation pairing'};
+
           const now=Date.now();
           const read=p=>{try{return JSON.parse(fs.readFileSync(p,'utf8'));}catch{return null;}};
           const x=read(process.env.RUNNER_TEMP+'/v50.json');
