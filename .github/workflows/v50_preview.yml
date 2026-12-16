@@ -1685,3 +1685,20 @@ jobs:
           assert(['blocked-quota','blocked-point-budget','no-gaps'].includes(result.status));
           console.log(JSON.stringify({status:'live-gap-planning-and-quota-guard-pass',points,providerCalls:calls,coverageVerified:false}));
           JS
+
+  offshore-integration:
+    if: github.event_name == 'push' && github.ref == 'refs/heads/test/v5.0-preview' && contains(github.event.head_commit.message, '[offshore-integration]')
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@v5
+      - uses: actions/setup-node@v6
+        with:
+          node-version: '22'
+      - name: Real offshore coverage and D1 compressed persistence
+        env:
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_V50_API_TOKEN }}
+          CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
+        run: node backend/preview-worker/run-offshore-integration.mjs
