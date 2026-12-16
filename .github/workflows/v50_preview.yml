@@ -16,6 +16,7 @@ permissions:
   contents: write
 jobs:
   acceptance:
+    if: github.event_name != 'push' || github.event.head_commit.message != 'V5.0 observation metadata update [observations-only]'
     runs-on: ubuntu-24.04
     timeout-minutes: 15
     steps:
@@ -1441,3 +1442,20 @@ jobs:
             process.exit(1);
           }
           JS
+
+  observation-import:
+    if: github.event_name == 'push' && github.ref == 'refs/heads/test/v5.0-preview' && github.event.head_commit.message == 'V5.0 observation metadata update [observations-only]'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@v5
+      - uses: actions/setup-node@v6
+        with:
+          node-version: '22'
+      - name: Sync unreviewed observations to isolated D1 and verify
+        env:
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_V50_API_TOKEN }}
+          CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
+        run: node backend/preview-worker/import-observations.mjs
