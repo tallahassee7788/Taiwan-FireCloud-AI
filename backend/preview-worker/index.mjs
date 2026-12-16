@@ -1,6 +1,6 @@
 // Isolated preview worker. Scheduled and authenticated refresh only; public requests are cache reads.
 import {collectPreview} from '../weather/preview_cache.mjs';
-import {storeCompressedSnapshot} from './compression.mjs';
+import {storeCompressedSnapshot,encodeSnapshot,decodeSnapshot} from './compression.mjs';
 import {archiveCurrent,pairArchived} from './forecast-evidence.mjs';
 export default {
  async scheduled(controller,env,ctx){ctx.waitUntil(runScheduledRefresh(env,controller.scheduledTime));},
@@ -160,7 +160,35 @@ export async function runScheduledRefresh(env,scheduledAt,{now=Date.now(),refres
  if(lock.meta.changes!==1)return {status:'locked'};
  try{
  const payload=JSON.stringify({fetchedAt:j.fetched,source:'shared-unattributed',records});
- const archive=await archiveCurrent(db,payload,owner,Date.now());
- return {status:archive.status,records:records.length,providerCalls:0,archive};
+ // Separate shared archive preserves the independent baseline and formal pairing schema.
+ await db.prepare("CREATE TABLE IF NOT EXISTS v50_shared_archive (fetched_at INTEGER PRIMARY KEY, available_at INTEGER NOT NULL, parts INTEGER NOT NULL, records INTEGER NOT NULL, sha256 TEXT NOT NULL)").run();
+ await db.prepare("CREATE TABLE IF NOT EXISTS v50_shared_archive_parts (fetched_at INTEGER NOT NULL, part INTEGER NOT NULL, data TEXT NOT NULL, original_bytes INTEGER NOT NULL, compressed_bytes INTEGER NOT NULL, sha256 TEXT NOT NULL, PRIMARY KEY(fetched_at,part))").run();
+ const capacity=await db.prepare("SELECT id FROM v50_weather WHERE id='current'").all();
+ if(!Number.isSafeInteger(capacity.meta?.size_after)||capacity.meta.size_after>=390000000)return {status:'blocked-capacity'};
+ const bytes=new TextEncoder().encode(payload);
+ const digest=Array.from(new Uint8Array(await crypto.subtle.digest('SHA-256',bytes)),x=>x.toString(16).padStart(2,'0')).join('');
+ const prior=await db.prepare("SELECT * FROM v50_shared_archive WHERE fetched_at=?").bind(j.fetched).first();
+ if(prior&&prior.sha256!==digest)throw Error('Shared timestamp content conflict');
+ const parts=[];
+ // Split on Unicode code points so every compressed part is independently valid UTF-8.
+ let part='',size=0;const enc=new TextEncoder();
+ for(const ch of payload){const n=enc.encode(ch).length;if(size+n>500000){parts.push(part);part='';size=0;}part+=ch;size+=n;}
+ if(part)parts.push(part);
+ if(parts.length>32)throw Error('Shared archive part budget exceeded');
+ if(!prior){
+ for(let i=0;i<parts.length;i++){
+ const c=await encodeSnapshot(parts[i]);
+ await db.prepare("INSERT INTO v50_shared_archive_parts(fetched_at,part,data,original_bytes,compressed_bytes,sha256) SELECT ?,?,?,?,?,? WHERE EXISTS(SELECT 1 FROM v50_lock WHERE id='refresh' AND owner=?) ON CONFLICT(fetched_at,part) DO UPDATE SET data=excluded.data,original_bytes=excluded.original_bytes,compressed_bytes=excluded.compressed_bytes,sha256=excluded.sha256").bind(j.fetched,i,c.data,c.originalBytes,c.compressedBytes,c.sha256,owner).run();
+ }
+ }
+ const rows=(await db.prepare("SELECT * FROM v50_shared_archive_parts WHERE fetched_at=? ORDER BY part").bind(j.fetched).all()).results;
+ if(rows.length!==parts.length)throw Error('Shared archive incomplete');
+ for(let i=0;i<rows.length;i++)if(rows[i].part!==i||await decodeSnapshot(rows[i])!==parts[i])throw Error('Shared archive roundtrip mismatch');
+ await db.prepare("INSERT INTO v50_shared_archive(fetched_at,available_at,parts,records,sha256) SELECT ?,?,?,?,? WHERE EXISTS(SELECT 1 FROM v50_lock WHERE id='refresh' AND owner=?) ON CONFLICT(fetched_at) DO NOTHING").bind(j.fetched,Date.now(),parts.length,records.length,digest,owner).run();
+ const manifest=await db.prepare("SELECT * FROM v50_shared_archive WHERE fetched_at=?").bind(j.fetched).first();
+ if(!manifest||manifest.sha256!==digest)throw Error('Shared archive manifest missing');
+ await db.prepare("DELETE FROM v50_shared_archive_parts WHERE fetched_at IN (SELECT fetched_at FROM v50_shared_archive WHERE available_at<?) AND EXISTS(SELECT 1 FROM v50_lock WHERE id='refresh' AND owner=?)").bind(now-21*86400000,owner).run();
+ await db.prepare("DELETE FROM v50_shared_archive WHERE available_at<? AND EXISTS(SELECT 1 FROM v50_lock WHERE id='refresh' AND owner=?)").bind(now-21*86400000,owner).run();
+ return {status:'shared-archive-roundtrip-pass',records:records.length,providerCalls:0,parts:parts.length,originalBytes:bytes.length,compressedBytes:rows.reduce((n,r)=>n+r.compressed_bytes,0),sha256:digest,availableAt:manifest.available_at};
  }finally{await db.prepare("DELETE FROM v50_lock WHERE id='refresh' AND owner=?").bind(owner).run();}
  }
