@@ -2,7 +2,7 @@ name: V5 Preview isolated acceptance
 on:
   push:
     branches: ['test/v5.0-preview']
-    paths: ['backend/weather/preview_model.mjs','backend/weather/preview_cache.mjs','backend/weather/preview_cloud_ray.mjs','backend/weather/preview_samples.mjs','backend/weather/preview_archive.mjs','.github/workflows/v50_preview.yml','preview/**','backend/weather/preview_storage_guard.mjs','tests/preview_storage_guard.test.mjs','backend/preview-worker/**']
+    paths: ['backend/weather/preview_*.mjs','.github/workflows/v50_preview.yml','preview/**','backend/weather/preview_storage_guard.mjs','tests/preview_storage_guard.test.mjs','backend/preview-worker/**']
   workflow_dispatch:
     inputs:
       refresh_weather:
