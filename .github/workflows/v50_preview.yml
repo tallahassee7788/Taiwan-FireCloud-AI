@@ -1342,10 +1342,10 @@ jobs:
                 return route.continue();
               });
               page.on('pageerror',e=>errors.push(e.message));
-              const independentResponse=page.waitForResponse(r=>{const u=new URL(r.url());return r.ok()&&(viewport.width===1280?u.hostname==='taiwan-firecloud-v50-weather.asusm6nb.workers.dev'&&u.pathname==='/weather/v50.json':u.pathname==='/preview/weather/v50.json');},{timeout:30000});
+              const independentResponse=page.waitForResponse(r=>{const u=new URL(r.url());return r.ok()&&u.pathname==='/preview/shared-cache/forecast.json';},{timeout:30000});
               await page.goto('https://taiwan-firecloud-v50-preview.pages.dev/preview/',{waitUntil:'domcontentloaded',timeout:60000});
               const independent=await (await independentResponse).json();
-              assert.ok(independent.records?.length>0,'Real independent snapshot must load in browser');
+              assert.ok(Array.isArray(independent.points)&&independent.points.length>0&&independent.points.length===independent.data?.length&&Number.isFinite(independent.fetched)&&independent.fetched<=Date.now()&&Date.now()-independent.fetched<=43200000,'Real fresh shared snapshot must load in browser');
               await page.locator('#map .leaflet-map-pane').waitFor({state:'attached',timeout:30000});
               await page.locator('#map-v5 .leaflet-map-pane').waitFor({state:'attached',timeout:30000});
               for(const id of ['#map','#map-v5']){
