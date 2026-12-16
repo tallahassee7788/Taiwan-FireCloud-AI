@@ -3,17 +3,19 @@ import fs from 'node:fs';
 import assert from 'node:assert/strict';
 const batch=JSON.parse(fs.readFileSync(new URL('../../preview/evidence/2026-12-16-chat-candidates.json',import.meta.url)));
 const observations=batch.observations;
-assert(Array.isArray(observations)&&observations.length===15);
+assert(Array.isArray(observations)&&observations.length>0&&observations.length<=100);
 assert.equal(new Set(observations.map(o=>o.id)).size,observations.length);
 const rows=observations.map(o=>{
  const at=Date.parse(o.observedAt);
- assert(/^dec16-chat-\d\d$/.test(o.id)&&Number.isFinite(at)&&o.verified===false&&o.trainingEligible===false);
+ assert(/^dec16-chat-(?:B)?\d\d$/.test(o.id)&&Number.isFinite(at)&&o.verified===false&&o.trainingEligible===false);
  assert(at>=Date.parse('2026-12-16T00:00:00+08:00')&&at<Date.parse('2026-12-17T00:00:00+08:00'));
  assert((o.lat===null&&o.lon===null)||([o.lat,o.lon].every(Number.isFinite)&&o.lat>=21.1&&o.lat<=27.1&&o.lon>=117.4&&o.lon<=123));
  return {id:o.id,eventId:batch.eventId,observedAt:at,lat:o.lat,lon:o.lon,metadataStatus:o.metadataStatus,payload:JSON.stringify(o)};
 });
 assert.equal(rows.filter(r=>r.lat!==null).length,batch.summary.userConfirmedCoordinateCount);
 assert.equal(rows.length,batch.summary.candidates);
+const complete=rows.filter(r=>r.lat!==null&&r.lon!==null);
+assert.equal(new Set(complete.map(r=>JSON.stringify([r.observedAt,r.lat,r.lon]))).size,complete.length,'Duplicate site and capture time');
 if(process.argv.includes('--validate-only')){console.log('Candidate validation PASS:',JSON.stringify({timestamps:rows.length,userConfirmedLocations:rows.filter(r=>r.lat!==null).length,trainingApproved:0}));process.exit(0);}
 const {CLOUDFLARE_API_TOKEN,CLOUDFLARE_ACCOUNT_ID}=process.env;
 assert(CLOUDFLARE_API_TOKEN&&CLOUDFLARE_ACCOUNT_ID);

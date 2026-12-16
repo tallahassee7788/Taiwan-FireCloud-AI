@@ -76,7 +76,18 @@
     ],
     "observedPositiveOnly": true,
     "exactCaptureTimesMostlyUnknown": true,
-    "trainingEligible": false
+    "trainingEligible": false,
+    "metadataReconciliation": {
+      "status": "user-confirmed-metadata-complete",
+      "canonicalBatch": "preview/evidence/2026-12-16-chat-candidates.json",
+      "sourceRecords": 17,
+      "newUniqueRecords": 15,
+      "alreadyRecordedDuplicate": "B01 (dec16-chat-08)",
+      "sameSiteTimeAlias": "B17 (dec16-chat-B12)",
+      "remainingUnconfirmedTimeOrCoordinates": 0,
+      "trainingEligible": false,
+      "note": "Original replay and unresolved area list retained as pre-reconciliation historical diagnostic; canonical candidate records now contain user-confirmed positions and times."
+    }
   },
   "preEventBaselineReplay": {
     "sourceCommit": "d63e294de839080d3e1801892003772d5fbff464",
