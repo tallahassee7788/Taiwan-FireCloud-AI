@@ -45,3 +45,16 @@ export function terrainScreen(samples,elevationDeg,observerAltitudeM){
  }
  return {status:unknown?'unknown':'clear-at-samples'};
 }
+
+// Experimental sensitivity candidate only. Never substitutes unknown transmission.
+// Low-cloud illumination must be independently established; otherwise retain baseline.
+export function scoreIlluminationCandidate(input,{lowCloudIllumination=null}={}){
+ const baseline=score(input);
+ if(baseline===null)return {baseline:null,candidate:null,status:'unknown-input'};
+ if(!Number.isFinite(lowCloudIllumination)||lowCloudIllumination<0||lowCloudIllumination>1)return {baseline,candidate:baseline,status:'baseline-only'};
+ const {low,mid,high,transmission,visibility,rain}=input;
+ const upper=(1-Math.exp(-(high+0.65*mid)/35))*Math.pow(1-low/100,0.7);
+ const lower=(1-Math.exp(-low/35))*lowCloudIllumination;
+ const candidate=Math.round(100*Math.min(1,upper+lower)*transmission*(.35+.65*Math.min(1,visibility/20000))*Math.exp(-rain));
+ return {baseline,candidate,status:'experimental-not-calibrated'};
+}
