@@ -2,7 +2,7 @@ name: V5 Preview isolated acceptance
 on:
   push:
     branches: ['test/v5.0-preview']
-    paths: ['backend/weather/preview_*.mjs','.github/workflows/v50_preview.yml','preview/**','backend/weather/preview_storage_guard.mjs','tests/preview_storage_guard.test.mjs','backend/preview-worker/**']
+    paths: ['backend/weather/preview_*.mjs','.github/workflows/v50_preview.yml','preview/**','backend/weather/preview_storage_guard.mjs','tests/preview_storage_guard.test.mjs','backend/preview-worker/**','backend/ai/preview_train.py']
   workflow_dispatch:
     inputs:
       refresh_weather:
@@ -84,6 +84,14 @@ jobs:
           assert.equal(pairObservation([{...a,availableAt:t}],o,t+1000),null);
           assert.equal(pairObservation([a],{...o,verified:false},t+1000),null);
           assert.equal(pairObservation([a],{...o,lat:25},t+1000),null);
+          const nearby=(lat,mid)=>{const m={...modelRow,latitude:lat,hourly:{...modelRow.hourly,cloud_cover_mid:[mid]}};return {models:{ecmwf_ifs:m,gfs_seamless:m}};};
+          const spatial=records=>pairObservation([{...a,snapshot:{...a.snapshot,records}}],o,t+1000);
+          const p=spatial([nearby(24.36,30),nearby(24.40,70),nearby(24.36,30)]);
+          assert(p && p.gridCount===2 && p.spatialWeight===.2 && p.spatialMethod==='idw-native-grid');
+          assert(p.fields.cloud_cover_mid>30 && p.fields.cloud_cover_mid<50);
+          assert.equal(spatial([nearby(24.46,30),nearby(24.48,70)]),null);
+          assert.equal(spatial([nearby(24.36,30)]),null);
+          console.log('50 km spatial IDW, duplicate rejection, confidence and cutoff PASS (offline fixture)');
           console.log('Worker offline contract, compression and prospective pairing PASS; live evidence separate');
           JS
       - name: Scheduled preview refresh guard regression (offline)
