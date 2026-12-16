@@ -1256,6 +1256,19 @@ jobs:
           report.modelAgreement={status:fusion.some(p=>Number.isFinite(p.candidate))?'proxy-fusion-sample-available':pairs.some(p=>p.comparable>0)?'conditional-score-comparison':'blocked',pairs,fusion,note:'Experimental 80/20 feature blend; fixed azimuth/elevation path proxy; not calibrated or live scoring. Unknown transmission remains null.'};
           const sat=read('preview-dist/preview/satellite/motion/vectors.json')??read('frontend/satellite/motion/vectors.json');
           const motion=ingestMotionSnapshot(sat,{now});
+          const {historicalMotionFeatures}=await import('./backend/weather/preview_satellite_motion.mjs');
+          const frame=(minutes,availableOffset=0)=>({observation_at:new Date(now-minutes*60000).toISOString(),available_at:new Date(now-minutes*60000+availableOffset).toISOString(),previous_observation_at:new Date(now-minutes*60000-600000).toISOString(),interval_seconds:600,verified:true,vectors:[{lat:24,lon:120,speed_kmh:36,direction_deg:90,quality:.9}]});
+          const f=frame(5), g=frame(20);
+          const h=historicalMotionFeatures([f,g,f,frame(1441),frame(2,180000),{...frame(3),verified:false}],{issuedAt:now,lat:24,lon:120});
+          assert.equal(h[0].frameCount,1);
+          assert.equal(h[1].frameCount,2);
+          assert.equal(h[6].frameCount,2);
+          assert.ok(Math.abs(h[1].eastMps-10)<1e-9);
+          assert.equal(h[0].status,'insufficient-history');
+          assert.equal(h[1].status,'historical-motion-feature');
+          assert.equal(historicalMotionFeatures([f,g],{issuedAt:now,lat:22,lon:120})[6].frameCount,0);
+          report.historicalMotionRegression={status:'synthetic-pass',cases:7,note:'No real archived frames or live score integration verified'};
+
           report.satellite={status:motion.status,reason:motion.reason,observation:sat?.observation_at??null,eligible:motion.vectors.length,extrapolated:motion.vectors.filter(v=>extrapolateCloudMotion(v,now+1800000,{now}).status==='motion-proxy').length};
           report.dec16={status:'unverified',reason:'Requires timestamped historical satellite frames and pre-event forecast archive'};
           report.aiPairing={status:'unverified',reason:'No independently verified live observation/forecast pair in this audit'};
