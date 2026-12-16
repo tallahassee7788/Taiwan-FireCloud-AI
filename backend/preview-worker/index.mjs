@@ -18,10 +18,10 @@ export default {
    if(url.searchParams.get('diagnostic')==='pairing'){
     try{const body=await request.json();return Response.json(await pairArchived(env.V50_CACHE,body.observations));}catch(e){return Response.json({status:'error',stage:'pairing',message:String(e.message||e).slice(0,300)},{status:500});}
    }
-   if(env.V50_REFRESH_ENABLED!=='true')return Response.json({status:'disabled'},{status:503});
    let body;try{body=await request.json();}catch{return Response.json({error:'Invalid JSON'},{status:400});}
    const points=body?.points;
    if(!Array.isArray(points)||!points.length||points.length>80||points.some(p=>!Array.isArray(p)||p.length!==2||!p.every(Number.isFinite)||p[0]<15||p[0]>32||p[1]<110||p[1]>135))return Response.json({error:'Invalid bounded points'},{status:400});
+   if(env.V50_REFRESH_ENABLED!=='true')return Response.json({status:'disabled'},{status:503});
    try{return Response.json(await refreshLocked(env,points));}catch(e){console.error('Preview refresh failed',e);return Response.json({status:'error',stage:e.stage||'refresh',message:String(e.message||e).slice(0,300)},{status:500});}
   }
   if(request.method!=='GET'||!['/health','/weather/v50.json'].includes(url.pathname))return new Response('Not found',{status:404});
