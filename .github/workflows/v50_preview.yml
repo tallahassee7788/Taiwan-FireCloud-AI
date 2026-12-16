@@ -16,7 +16,7 @@ permissions:
   contents: write
 jobs:
   acceptance:
-    if: github.event_name != 'push' || github.event.head_commit.message != 'V5.0 observation metadata update [observations-only]'
+    if: github.event_name != 'push' || (github.event.head_commit.message != 'V5.0 observation metadata update [observations-only]' && github.event.head_commit.message != 'V5.0 bounded research matching [research-only]')
     runs-on: ubuntu-24.04
     timeout-minutes: 15
     steps:
@@ -1459,3 +1459,22 @@ jobs:
           CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_V50_API_TOKEN }}
           CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
         run: node backend/preview-worker/import-observations.mjs --sunset
+
+  research-pairing:
+    if: github.event_name == 'push' && github.ref == 'refs/heads/test/v5.0-preview' && github.event.head_commit.message == 'V5.0 bounded research matching [research-only]'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@v5
+      - uses: actions/setup-node@v6
+        with:
+          node-version: '22'
+      - name: Verify research policy and match real archived observations
+        env:
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_V50_API_TOKEN }}
+          CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
+        run: |
+          node backend/preview-worker/research-pairing.test.mjs
+          node backend/preview-worker/run-research-pairing.mjs

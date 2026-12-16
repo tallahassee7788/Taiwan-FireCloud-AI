@@ -1,0 +1,14 @@
+import assert from 'node:assert/strict';
+import {researchMatch} from './research-pairing.mjs';
+const time='2026-12-16T17:00',t=Date.parse(time+'+08:00');const o={id:'test',lat:24,lon:121,observedAt:'2026-12-16T17:10:00+08:00',label:'positive',period:'sunset',verified:false};
+const row=(lat)=>({latitude:lat,longitude:121,utc_offset_seconds:28800,hourly:{time:[time],cloud_cover_low:[20],cloud_cover_mid:[30],cloud_cover_high:[10],relative_humidity_2m:[80],visibility:[10000],precipitation:[0]}});
+const archive=(mins,e=24.1,g=24.1)=>({fetchedAt:t-mins*60000,availableAt:t-mins*60000,records:[{models:{ecmwf_ifs:row(e),gfs_seamless:row(g)}}],sha256:'a'.repeat(64)});
+assert.equal(researchMatch(o,[archive(40)]).selected.track,'B-independent-dual');
+assert.equal(researchMatch(o,[archive(40)]).formalTrainingEligible,false);
+assert.equal(researchMatch(o,[archive(20)]).selected,null);
+assert.equal(researchMatch(o,[archive(40,24.2,24.2)]).selected,null);
+assert.equal(researchMatch(o,[archive(40,24.1,24.2)]).selected.track,'B-independent-ecmwf');
+assert.equal(researchMatch(o,[archive(70,24.01,24.01)]).selected.formalWeatherConditions,true);
+assert.equal(researchMatch(o,[archive(70,24.01,24.01)]).formalTrainingEligible,false);
+assert.equal(researchMatch(o,[archive(-10)]).selected,null);
+console.log('Research pairing: strict gate preserved, bounded research conditions and no leakage PASS');
