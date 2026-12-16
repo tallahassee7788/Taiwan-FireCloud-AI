@@ -97,8 +97,10 @@ export async function refreshCandidate(points,previous,options={}){
 
 async function withCompressionLock(env){
  const db=env.V50_CACHE,now=Date.now(),owner=crypto.randomUUID();
+ // When upstream refresh is disabled, an expired execution cannot renew its lease.
+ // Preserve active leases; expose expiry to the acceptance report rather than force-unlock.
  const lock=await db.prepare("INSERT INTO v50_lock(id,expires_at,owner) VALUES('refresh',?,?) ON CONFLICT(id) DO UPDATE SET expires_at=excluded.expires_at,owner=excluded.owner WHERE v50_lock.expires_at<=?").bind(now+3600000,owner,now).run();
- if(lock.meta.changes!==1)return {status:'locked'};
+ if(lock.meta.changes!==1){const active=await db.prepare("SELECT expires_at FROM v50_lock WHERE id='refresh'").first();return {status:'locked',expiresAt:active?.expires_at??null,retryAfterMs:Math.max(0,(active?.expires_at??now)-now)};}
  try{
   const row=await db.prepare("SELECT payload FROM v50_weather WHERE id='current'").first();
   if(!row)throw Error('No snapshot');
