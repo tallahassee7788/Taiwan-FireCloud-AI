@@ -9,7 +9,7 @@ export async function collectPreview(points,{previous=null,now=Date.now(),fetche
  const samePoints=previous?.records?.length===points.length&&points.every(([lat,lon],i)=>previous.records[i].lat===lat&&previous.records[i].lon===lon);
  if(previous?.cooldownUntil>now)return previous;
  if(Number.isFinite(previous?.lastAttemptAt)&&previous.lastAttemptAt<=now&&now-previous.lastAttemptAt<6*3600000)return previous;
- if(samePoints&&previous?.fetchedAt>now-6*3600000&&previous?.fetchedAt<=now&&previous.records.every(p=>Object.keys(p.models).length))return previous;
+ if(samePoints&&previous?.fetchedAt>now-6*3600000&&previous?.fetchedAt<=now&&previous.records.every(p=>preferredModels.every(model=>usable(p.models?.[model],p))))return previous;
  const records=points.map(([lat,lon])=>({lat,lon,models:{}}));
  const complete=row=>row&&validHours(row)===row.hourly.time.length;
  let requests=0,locations=0,providerError=null;
