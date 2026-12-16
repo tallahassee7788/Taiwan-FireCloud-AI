@@ -12,7 +12,9 @@ const endpoint=root+'/'+dbs[0].uuid+'/query';
 async function sql(sql,params=[]){const r=await req(endpoint,{sql,params});assert(r.length===1&&r[0].success===true);return r[0].results;}
 const batches=['2026-12-16-chat-candidates.json','2026-12-16-sunset-candidates.json'].map(f=>JSON.parse(fs.readFileSync(new URL('../../preview/evidence/'+f,import.meta.url))));
 const source=new Map(batches.map(b=>[b.eventId,b.historicalContext]));
-const rows=await sql("SELECT id,event_id,payload FROM v50_observation_candidates WHERE event_id IN (?,?) ORDER BY id",batches.map(b=>b.eventId));assert.equal(rows.length,36);
+const rows=await sql("SELECT id,event_id,payload FROM v50_observation_candidates WHERE event_id IN (?,?) ORDER BY id",batches.map(b=>b.eventId));const expectedIds=batches.flatMap(b=>b.observations.map(o=>o.id));
+assert.equal(new Set(expectedIds).size,expectedIds.length,'Duplicate source observation IDs');
+assert.deepEqual(rows.map(r=>r.id).sort(),expectedIds.slice().sort(),'D1 observation IDs must exactly match source manifests');
 const obs=rows.map(r=>{const o=JSON.parse(r.payload);assert(o.id===r.id&&o.trainingEligible===false);return {...o,eventId:r.event_id};});
 const meta=await sql("SELECT fetched_at,available_at,sha256 FROM v50_forecast_evidence ORDER BY available_at DESC LIMIT 96");
 const selected=meta.filter(a=>obs.some(o=>{const t=Date.parse(o.observedAt);return a.available_at<=t-30*60000&&a.fetched_at>=t-86400000&&a.fetched_at<=a.available_at;}));
