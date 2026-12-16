@@ -3,7 +3,7 @@ import {collectPreview} from '../weather/preview_cache.mjs';
 import {storeCompressedSnapshot,encodeSnapshot,decodeSnapshot} from './compression.mjs';
 import {archiveCurrent,pairArchived} from './forecast-evidence.mjs';
 export default {
- async scheduled(controller,env,ctx){ctx.waitUntil(runScheduledRefresh(env,controller.scheduledTime));},
+ async scheduled(controller,env,ctx){ctx.waitUntil(env.V50_SHARED_SCHEDULE_ENABLED==='true'?runSharedScheduledArchive(env,controller.scheduledTime):runScheduledRefresh(env,controller.scheduledTime));},
  async fetch(request,env){
   const url=new URL(request.url);
   if(request.method==='POST'&&url.pathname==='/internal/refresh'){
@@ -207,3 +207,15 @@ export async function runScheduledRefresh(env,scheduledAt,{now=Date.now(),refres
  return {status:'shared-archive-roundtrip-pass',records:records.length,providerCalls:0,parts:parts.length,originalBytes:bytes.length,compressedBytes:rows.reduce((n,r)=>n+r.compressed_bytes,0),sha256:digest,availableAt:manifest.available_at};
  }finally{await db.prepare("DELETE FROM v50_lock WHERE id='shared-archive' AND owner=?").bind(owner).run();}
  }
+
+export async function runSharedScheduledArchive(env,scheduledAt,{now=Date.now(),archive=archiveSharedCache}={}){
+ if(env.V50_SHARED_SCHEDULE_ENABLED!=='true')return {status:'disabled'};
+ if(!Number.isFinite(scheduledAt)||scheduledAt>now||now-scheduledAt>3600000)return {status:'invalid-or-delayed-event'};
+ const db=env.V50_CACHE;
+ await db.prepare("CREATE TABLE IF NOT EXISTS v50_shared_schedule (scheduled_at INTEGER PRIMARY KEY,status TEXT NOT NULL,available_at INTEGER)").run();
+ const claim=await db.prepare("INSERT INTO v50_shared_schedule VALUES(?,'started',NULL) ON CONFLICT(scheduled_at) DO NOTHING").bind(scheduledAt).run();
+ if(claim.meta.changes!==1)return {status:'duplicate'};
+ let status='error',availableAt=null;
+ try{const result=await archive(env,now);status=result.status;availableAt=result.availableAt??null;return {status,availableAt,providerCalls:0};}
+ finally{await db.prepare("UPDATE v50_shared_schedule SET status=?,available_at=? WHERE scheduled_at=?").bind(status,availableAt,scheduledAt).run();await db.prepare("DELETE FROM v50_shared_schedule WHERE scheduled_at<?").bind(now-7*86400000).run();}
+}
