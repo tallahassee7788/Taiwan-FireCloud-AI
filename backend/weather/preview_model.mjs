@@ -7,7 +7,7 @@ export async function probe(model){const q=new URLSearchParams({latitude:'24.15'
 export const preferredModels=['ecmwf_ifs','gfs_seamless'];
 // No network calls here: consume existing shared-cache records only.
 export function selectForecast(records,time){
- for(const model of preferredModels){
+ for(const model of [...preferredModels,'shared_unattributed']){
   const h=records?.[model]?.hourly;
   const i=h?.time?.indexOf(time)??-1;
   if(i<0)continue;
@@ -64,6 +64,7 @@ export function scoreIlluminationCandidate(input,{lowCloudIllumination=null}={})
 export function selectBlendedForecast(records,time){
  const primary=selectForecast(records,time);
  if(!primary)return null;
+ if(primary.model==='shared_unattributed')return {...primary,fusion:'shared-unattributed',ecmwfWeight:null};
  const g=selectForecast({gfs_seamless:records?.gfs_seamless},time);
  if(primary.fallback||!g)return {...primary,fusion:primary.fallback?'gfs-fallback':'ecmwf-only',ecmwfWeight:primary.fallback?0:1};
  const values=Object.fromEntries(fields.map(k=>[k,.8*primary.values[k]+.2*g.values[k]]));
