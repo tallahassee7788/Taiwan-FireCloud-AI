@@ -24,3 +24,24 @@ export function ingestMotionSnapshot(snapshot,{now=Date.now()}={}){
  const vectors=snapshot.vectors.slice(0,1000).filter(v=>[v.lat,v.lon,v.speed_kmh,v.direction_deg,v.quality].every(Number.isFinite)&&v.lat>=20&&v.lat<=29&&v.lon>=114&&v.lon<=127&&v.speed_kmh>=1&&v.speed_kmh<=200&&v.direction_deg>=0&&v.direction_deg<360&&v.quality>=.6&&v.quality<=1).map(v=>({...v,observedAt,eastMps:v.speed_kmh/3.6*Math.sin(v.direction_deg*Math.PI/180),northMps:v.speed_kmh/3.6*Math.cos(v.direction_deg*Math.PI/180)}));
  return {status:vectors.length?'verified-motion-input':'unknown',reason:vectors.length?null:'no-eligible-vectors',vectors};
 }
+
+ // Historical features are strictly as-of the forecast issue time, never future frames.
+export function historicalMotionFeatures(snapshots,{issuedAt,lat,lon,radiusKm=50}={}){
+ if(![issuedAt,lat,lon,radiusKm].every(Number.isFinite)||radiusKm<=0||radiusKm>100||Math.abs(lat)>90||Math.abs(lon)>180)throw Error('Invalid history query');
+ const seen=new Set(), frames=[];
+ for(const snapshot of Array.isArray(snapshots)?snapshots:[]){
+ const t=Date.parse(snapshot?.observation_at);
+ const available=Date.parse(snapshot?.available_at);
+ if(!Number.isFinite(t)||!Number.isFinite(available)||available<t||available>issuedAt||t>issuedAt||issuedAt-t>86400000||seen.has(t))continue;
+ const m=ingestMotionSnapshot(snapshot,{now:t});
+ if(m.status!=='verified-motion-input')continue;
+ seen.add(t);
+ const rad=Math.PI/180;
+ const vectors=m.vectors.filter(v=>12742*Math.asin(Math.sqrt(Math.min(1,Math.sin((v.lat-lat)*rad/2)**2+Math.cos(lat*rad)*Math.cos(v.lat*rad)*Math.sin((v.lon-lon)*rad/2)**2)))<=radiusKm);
+ if(vectors.length)frames.push({t,e:vectors.reduce((s,v)=>s+v.eastMps,0)/vectors.length,n:vectors.reduce((s,v)=>s+v.northMps,0)/vectors.length});
+ }
+ return [10,30,60,180,360,720,1440].map(minutes=>{
+ const f=frames.filter(v=>issuedAt-v.t<=minutes*60000);
+ return {minutes,frameCount:f.length,eastMps:f.length?f.reduce((s,v)=>s+v.e,0)/f.length:null,northMps:f.length?f.reduce((s,v)=>s+v.n,0)/f.length:null,status:f.length>=2?'historical-motion-feature':'insufficient-history'};
+ });
+}
