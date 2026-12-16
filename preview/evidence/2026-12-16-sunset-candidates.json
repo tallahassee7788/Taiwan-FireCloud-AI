@@ -2,7 +2,7 @@
   "eventId": "2026-12-16-sunset-chat-batch",
   "timezone": "Asia/Taipei",
   "status": "user-confirmed-metadata-candidates",
-  "source": "User-supplied live camera screenshots; image intensity subjective, no original images redistributed",
+  "source": "User-supplied live camera screenshots and photograph; image intensity subjective, no original images redistributed",
   "trainingEligible": false,
   "notes": [
     "Negative/weak observations describe individual frames only, not all sunset hours.",
@@ -11,8 +11,8 @@
     "Historical shared cache is contextual only, not independent V5 forecast or verified training data."
   ],
   "deduplication": {
-    "sourceRecordCount": 8,
-    "uniqueObservationCount": 6,
+    "sourceRecordCount": 10,
+    "uniqueObservationCount": 8,
     "merged": [
       {
         "id": "dec16-chat-E01",
@@ -304,12 +304,54 @@
         "status": "approximate-research-only",
         "trainingEligible": false
       }
+    },
+    {
+      "id": "dec16-chat-E07",
+      "area": "台北信義區象山",
+      "observedAt": "2026-12-16T17:40:22+08:00",
+      "lat": 25.045349,
+      "lon": 121.573503,
+      "intensityVisual0to10": 1,
+      "label": "point-negative",
+      "features": "日落後局部微弱紅霞",
+      "imageTimestamp": "2026-12-16T17:40:22+08:00",
+      "timePrecision": "second",
+      "timeSource": "camera timestamp",
+      "reportedAt": "2026-12-16T17:40:22+08:00",
+      "coordinateSource": "user-confirmed capture site",
+      "metadataStatus": "user-confirmed-time-and-location",
+      "period": "sunset",
+      "verified": false,
+      "trainingEligible": false,
+      "researchGrade": "pending-context",
+      "formalEligibilityReason": "Independent model/time/space pairing and visual label review pending; no training approval"
+    },
+    {
+      "id": "dec16-chat-E08",
+      "area": "台北市信義區",
+      "observedAt": "2026-12-16T17:30:00+08:00",
+      "lat": 25.0357025,
+      "lon": 121.5715403,
+      "intensityVisual0to10": 8.5,
+      "label": "positive",
+      "features": "大範圍橙紅粉紅破碎雲受光",
+      "imageTimestamp": null,
+      "timePrecision": "minute",
+      "timeSource": "user corrected from 18:30 to 17:30",
+      "reportedAt": "2026-12-16T17:30:00+08:00",
+      "coordinateSource": "user-confirmed capture site",
+      "metadataStatus": "user-confirmed-time-and-location",
+      "period": "sunset",
+      "verified": false,
+      "trainingEligible": false,
+      "researchGrade": "pending-context",
+      "formalEligibilityReason": "Independent model/time/space pairing and visual label review pending; no training approval"
     }
   ],
   "summary": {
-    "candidates": 6,
-    "withTimestamp": 6,
-    "userConfirmedCoordinateCount": 6,
+    "candidates": 8,
+    "withTimestamp": 8,
+    "userConfirmedCoordinateCount": 8,
     "approximateHistoricalResearchCount": 6,
     "nearbySharedResearchCount": 0,
     "formalTrainingEligibleCount": 0
