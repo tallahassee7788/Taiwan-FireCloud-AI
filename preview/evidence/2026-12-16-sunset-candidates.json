@@ -1,0 +1,317 @@
+{
+  "eventId": "2026-12-16-sunset-chat-batch",
+  "timezone": "Asia/Taipei",
+  "status": "user-confirmed-metadata-candidates",
+  "source": "User-supplied live camera screenshots; image intensity subjective, no original images redistributed",
+  "trainingEligible": false,
+  "notes": [
+    "Negative/weak observations describe individual frames only, not all sunset hours.",
+    "Wanggong repeat merged, reported time 17:05 and frame time 17:06 retained.",
+    "Xinyue repeat merged with latest coordinate; original coordinate superseded.",
+    "Historical shared cache is contextual only, not independent V5 forecast or verified training data."
+  ],
+  "deduplication": {
+    "sourceRecordCount": 8,
+    "uniqueObservationCount": 6,
+    "merged": [
+      {
+        "id": "dec16-chat-E01",
+        "reason": "duplicate image; reported and frame times retained"
+      },
+      {
+        "id": "dec16-chat-E05",
+        "reason": "repeated image, latest GPS retained",
+        "previousCoordinate": [
+          24.8670078,
+          120.9325194
+        ]
+      }
+    ]
+  },
+  "historicalContext": {
+    "sourceCommit": "d63e294de839080d3e1801892003772d5fbff464",
+    "sourcePath": "frontend/weather/forecast.json",
+    "publishedAt": "2026-12-15T02:55:44Z",
+    "fetchedAt": 1797303210408,
+    "sourceRecordCount": 426,
+    "sourceModel": "V4.9.5 shared cache; independent V5 provenance absent",
+    "maxFormalDistanceKm": 5,
+    "maxResearchDistanceKm": 15,
+    "maxTimeOffsetMinutes": 30,
+    "trainingEligible": false
+  },
+  "observations": [
+    {
+      "id": "dec16-chat-E01",
+      "area": "彰化王功漁港",
+      "observedAt": "2026-12-16T17:06:00+08:00",
+      "reportedAt": "2026-12-16T17:05:00+08:00",
+      "imageTimestamp": "2026-12-16T17:06:00+08:00",
+      "timePrecision": "second",
+      "timeSource": "camera timestamp (reported time retained)",
+      "lat": 23.968821,
+      "lon": 120.324497,
+      "coordinateSource": "user-confirmed capture site",
+      "metadataStatus": "user-confirmed-time-and-location",
+      "period": "sunset",
+      "intensityVisual0to10": 6,
+      "label": "positive",
+      "features": "橙金色受光雲層；低空厚雲遮蔽",
+      "verified": false,
+      "trainingEligible": false,
+      "researchGrade": "B-candidate-approximate-shared-context",
+      "formalEligibilityReason": "Independent model/time/space pairing and visual label review pending; no training approval",
+      "historicalContext": {
+        "grid": [
+          23.86643,
+          120.38095
+        ],
+        "requestedGrid": [
+          23.85,
+          120.35
+        ],
+        "distanceKm": 12.749664241057316,
+        "validTime": "2026-12-16T17:00:00+08:00",
+        "offsetMinutes": 6,
+        "fields": {
+          "cloud_cover_low": 0,
+          "cloud_cover_mid": 0,
+          "cloud_cover_high": 0,
+          "visibility": 24340,
+          "precipitation": 0,
+          "relative_humidity_2m": 80
+        },
+        "status": "approximate-research-only",
+        "trainingEligible": false
+      }
+    },
+    {
+      "id": "dec16-chat-E02",
+      "area": "台中高美濕地",
+      "observedAt": "2026-12-16T17:03:00+08:00",
+      "reportedAt": "2026-12-16T17:03:00+08:00",
+      "imageTimestamp": null,
+      "timePrecision": "minute",
+      "timeSource": "user report; exact camera timestamp not confirmed",
+      "lat": 24.312137,
+      "lon": 120.549101,
+      "coordinateSource": "user-confirmed capture site",
+      "metadataStatus": "user-confirmed-time-and-location",
+      "period": "sunset",
+      "intensityVisual0to10": 5.5,
+      "label": "positive",
+      "features": "粉紅淡橙色；低空雲層遮蔽",
+      "verified": false,
+      "trainingEligible": false,
+      "researchGrade": "B-candidate-approximate-shared-context",
+      "formalEligibilityReason": "Independent model/time/space pairing and visual label review pending; no training approval",
+      "historicalContext": {
+        "grid": [
+          24.358522,
+          120.60768
+        ],
+        "requestedGrid": [
+          24.35,
+          120.65
+        ],
+        "distanceKm": 7.862963588436881,
+        "validTime": "2026-12-16T17:00:00+08:00",
+        "offsetMinutes": 3,
+        "fields": {
+          "cloud_cover_low": 2,
+          "cloud_cover_mid": 0,
+          "cloud_cover_high": 2,
+          "visibility": 26520,
+          "precipitation": 0,
+          "relative_humidity_2m": 77
+        },
+        "status": "approximate-research-only",
+        "trainingEligible": false
+      }
+    },
+    {
+      "id": "dec16-chat-E03",
+      "area": "桃園虎頭山環保公園",
+      "observedAt": "2026-12-16T17:11:00+08:00",
+      "reportedAt": "2026-12-16T17:11:00+08:00",
+      "imageTimestamp": null,
+      "timePrecision": "minute",
+      "timeSource": "user report; exact camera timestamp not confirmed",
+      "lat": 25.011665,
+      "lon": 121.328472,
+      "coordinateSource": "user-confirmed capture site",
+      "metadataStatus": "user-confirmed-time-and-location",
+      "period": "sunset",
+      "intensityVisual0to10": 8,
+      "label": "positive",
+      "features": "金黃橙色；破碎雲明顯受光",
+      "verified": false,
+      "trainingEligible": false,
+      "researchGrade": "B-candidate-approximate-shared-context",
+      "formalEligibilityReason": "Independent model/time/space pairing and visual label review pending; no training approval",
+      "historicalContext": {
+        "grid": [
+          25.06151,
+          121.42242
+        ],
+        "requestedGrid": [
+          25.1,
+          121.45
+        ],
+        "distanceKm": 10.968358554021195,
+        "validTime": "2026-12-16T17:00:00+08:00",
+        "offsetMinutes": 11,
+        "fields": {
+          "cloud_cover_low": 14,
+          "cloud_cover_mid": 5,
+          "cloud_cover_high": 6,
+          "visibility": 23680,
+          "precipitation": 0,
+          "relative_humidity_2m": 80
+        },
+        "status": "approximate-research-only",
+        "trainingEligible": false
+      }
+    },
+    {
+      "id": "dec16-chat-E04",
+      "area": "淡水漁人碼頭",
+      "observedAt": "2026-12-16T17:13:00+08:00",
+      "reportedAt": "2026-12-16T17:13:00+08:00",
+      "imageTimestamp": null,
+      "timePrecision": "minute",
+      "timeSource": "user report; exact camera timestamp not confirmed",
+      "lat": 25.182286,
+      "lon": 121.412601,
+      "coordinateSource": "user-confirmed capture site",
+      "metadataStatus": "user-confirmed-time-and-location",
+      "period": "sunset",
+      "intensityVisual0to10": 7,
+      "label": "positive",
+      "features": "粉紅橙金色；低空厚雲遮蔽",
+      "verified": false,
+      "trainingEligible": false,
+      "researchGrade": "B-candidate-approximate-shared-context",
+      "formalEligibilityReason": "Independent model/time/space pairing and visual label review pending; no training approval",
+      "historicalContext": {
+        "grid": [
+          25.06151,
+          121.42242
+        ],
+        "requestedGrid": [
+          25.1,
+          121.45
+        ],
+        "distanceKm": 13.466012092808105,
+        "validTime": "2026-12-16T17:00:00+08:00",
+        "offsetMinutes": 13,
+        "fields": {
+          "cloud_cover_low": 14,
+          "cloud_cover_mid": 5,
+          "cloud_cover_high": 6,
+          "visibility": 23680,
+          "precipitation": 0,
+          "relative_humidity_2m": 80
+        },
+        "status": "approximate-research-only",
+        "trainingEligible": false
+      }
+    },
+    {
+      "id": "dec16-chat-E05",
+      "area": "新竹新月沙灣",
+      "observedAt": "2026-12-16T17:13:00+08:00",
+      "reportedAt": "2026-12-16T17:13:00+08:00",
+      "imageTimestamp": null,
+      "timePrecision": "minute",
+      "timeSource": "user report; exact camera timestamp not confirmed",
+      "lat": 24.866521,
+      "lon": 120.943211,
+      "coordinateSource": "user-confirmed capture site",
+      "metadataStatus": "user-confirmed-time-and-location",
+      "period": "sunset",
+      "intensityVisual0to10": 0.5,
+      "label": "point-negative",
+      "features": "灰色雲層，極微弱受光",
+      "verified": false,
+      "trainingEligible": false,
+      "researchGrade": "B-candidate-approximate-shared-context",
+      "formalEligibilityReason": "Independent model/time/space pairing and visual label review pending; no training approval",
+      "historicalContext": {
+        "grid": [
+          24.850615,
+          121.03115
+        ],
+        "requestedGrid": [
+          24.85,
+          121.05
+        ],
+        "distanceKm": 9.046957257504992,
+        "validTime": "2026-12-16T17:00:00+08:00",
+        "offsetMinutes": 13,
+        "fields": {
+          "cloud_cover_low": 3,
+          "cloud_cover_mid": 0,
+          "cloud_cover_high": 2,
+          "visibility": 25540,
+          "precipitation": 0,
+          "relative_humidity_2m": 78
+        },
+        "status": "approximate-research-only",
+        "trainingEligible": false
+      }
+    },
+    {
+      "id": "dec16-chat-E06",
+      "area": "苗栗通霄日落大道",
+      "observedAt": "2026-12-16T17:20:24+08:00",
+      "reportedAt": "2026-12-16T17:20:24+08:00",
+      "imageTimestamp": "2026-12-16T17:20:24+08:00",
+      "timePrecision": "second",
+      "timeSource": "camera timestamp (reported time retained)",
+      "lat": 24.5425818,
+      "lon": 120.6992772,
+      "coordinateSource": "user-confirmed capture site",
+      "metadataStatus": "user-confirmed-time-and-location",
+      "period": "sunset",
+      "intensityVisual0to10": 0,
+      "label": "point-negative",
+      "features": "灰厚雲，交通號誌眩光排除",
+      "verified": false,
+      "trainingEligible": false,
+      "researchGrade": "B-candidate-approximate-shared-context",
+      "formalEligibilityReason": "Independent model/time/space pairing and visual label review pending; no training approval",
+      "historicalContext": {
+        "grid": [
+          24.428822,
+          120.64034
+        ],
+        "requestedGrid": [
+          24.5,
+          120.5
+        ],
+        "distanceKm": 13.985025558417252,
+        "validTime": "2026-12-16T17:00:00+08:00",
+        "offsetMinutes": 20.4,
+        "fields": {
+          "cloud_cover_low": 2,
+          "cloud_cover_mid": 0,
+          "cloud_cover_high": 2,
+          "visibility": 26320,
+          "precipitation": 0,
+          "relative_humidity_2m": 77
+        },
+        "status": "approximate-research-only",
+        "trainingEligible": false
+      }
+    }
+  ],
+  "summary": {
+    "candidates": 6,
+    "withTimestamp": 6,
+    "userConfirmedCoordinateCount": 6,
+    "approximateHistoricalResearchCount": 6,
+    "nearbySharedResearchCount": 0,
+    "formalTrainingEligibleCount": 0
+  }
+}
