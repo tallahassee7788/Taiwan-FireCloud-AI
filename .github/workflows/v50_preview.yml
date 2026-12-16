@@ -84,6 +84,19 @@ jobs:
           assert.equal(score({...x,low:100}),0);
           assert(score({...x,rain:2})<score(x));
           console.log('Score regression PASS');
+          const {scoreIlluminationCandidate}=await import('./backend/weather/preview_model.mjs');
+          const opaque={...x,low:100};
+          assert.equal(scoreIlluminationCandidate(opaque).candidate,0);
+          assert(scoreIlluminationCandidate(opaque,{lowCloudIllumination:0.8}).candidate>0);
+          assert.equal(scoreIlluminationCandidate({...opaque,transmission:null},{lowCloudIllumination:1}).candidate,null);
+          assert.equal(scoreIlluminationCandidate({...opaque,transmission:0},{lowCloudIllumination:1}).candidate,0);
+          assert.equal(scoreIlluminationCandidate(opaque,{lowCloudIllumination:2}).status,'baseline-only');
+          for(let low=0;low<=100;low+=5)for(let illumination=0;illumination<=1;illumination+=0.25){
+            const c=scoreIlluminationCandidate({...x,low},{lowCloudIllumination:illumination});
+            assert(c.candidate>=0&&c.candidate<=100);
+          }
+          console.log('Experimental low-cloud candidate safety regression PASS (synthetic only)');
+
           const time='2026-12-14T17:00';
           const valid={hourly:{time:[time],...Object.fromEntries(fields.map(k=>[k,[k==='visibility'?20000:20]]))}};
           const bad={hourly:{...valid.hourly,visibility:[null]}};
