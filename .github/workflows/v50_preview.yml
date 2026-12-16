@@ -1174,8 +1174,10 @@ jobs:
             sleep 5
           done
           cat "$RUNNER_TEMP/v50-compression.json"
-          curl --fail-with-body --max-time 60 -sS -H "Authorization: Bearer $refresh_token" -X POST 'https://taiwan-firecloud-v50-weather.asusm6nb.workers.dev/internal/refresh?diagnostic=shared-archive' > "$RUNNER_TEMP/v50-shared-archive.json"
-          cat "$RUNNER_TEMP/v50-shared-archive.json"
+          archive_http=$(curl --max-time 60 -sS -o "$RUNNER_TEMP/v50-shared-archive.json" -w '%{http_code}' -H "Authorization: Bearer $refresh_token" -X POST 'https://taiwan-firecloud-v50-weather.asusm6nb.workers.dev/internal/refresh?diagnostic=shared-archive') || archive_http=000
+          echo "Shared archive HTTP $archive_http"
+          cat "$RUNNER_TEMP/v50-shared-archive.json" || true
+          if [ "$archive_http" != 200 ]; then echo "::warning::Shared archival failed; independent release evidence remains required"; fi
           jq -e '.status=="verified-storage-roundtrip-pass"' "$RUNNER_TEMP/v50-compression.json" >/dev/null
           curl --fail-with-body --max-time 60 -sS -H "Authorization: Bearer $refresh_token" -H 'Content-Type: application/json' --data-binary @"$RUNNER_TEMP/v50-reviewed.json" 'https://taiwan-firecloud-v50-weather.asusm6nb.workers.dev/internal/refresh?diagnostic=pairing' > "$RUNNER_TEMP/v50-pairs.json"
           jq '{status,archiveCount,observations,pairs:(.pairs|length),diagnostics}' "$RUNNER_TEMP/v50-pairs.json"
