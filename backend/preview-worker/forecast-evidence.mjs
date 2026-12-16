@@ -32,19 +32,36 @@ export function pairObservation(archives,o,now=Date.now()){
  let best=null;
  for(const a of archives){
   if(!prospective(a,o))continue;
+  const byHour=new Map();
   for(const r of a.snapshot.records??[]){
    const e=r.models?.ecmwf_ifs,g=r.models?.gfs_seamless;
    if(!e||!g||![e.latitude,e.longitude,g.latitude,g.longitude].every(Number.isFinite))continue;
    const km=Math.max(distanceKm(location,{lat:e.latitude,lon:e.longitude}),distanceKm(location,{lat:g.latitude,lon:g.longitude}));
-   if(km>5)continue;
+   if(km>35)continue;
    for(const t of e.hourly?.time??[]){
     const validAt=Date.parse(t+'+08:00'),offset=Math.abs(validAt-o.observedAt);
     if(!Number.isFinite(validAt)||offset>H/2||validAt-a.availableAt<H)continue;
     const selected=selectBlendedForecast(r.models,t);
     if(selected?.fusion!=='ecmwf80-gfs20')continue;
-    const rank=km/5+offset/(H/2);
-    if(!best||rank<best.rank||rank===best.rank&&a.availableAt>best.availableAt)best={rank,availableAt:a.availableAt,fetchedAt:a.snapshot.fetchedAt,validAt,observedAt:o.observedAt,period:o.period,grade:o.grade,fields:Object.fromEntries(fields.map(k=>[k,selected.values[k]])),distanceKm:km,archiveSha256:a.sha256,fusion:selected.fusion};
+    const key=[e.latitude,e.longitude,g.latitude,g.longitude].join(',');
+    if(!byHour.has(validAt))byHour.set(validAt,new Map());
+    const group=byHour.get(validAt);
+    if(!group.has(key))group.set(key,{km,values:selected.values});
    }
+  }
+  for(const [validAt,group] of byHour){
+   const nearest=[...group.values()].sort((x,y)=>x.km-y.km).slice(0,4);
+   const direct=nearest[0].km<=5;
+   const nodes=direct?nearest.slice(0,1):nearest;
+   // Beyond 15 km require multiple distinct native-grid pairs.
+   if(!direct&&nodes[0].km>15&&nodes.length<2)continue;
+   const weights=nodes.map(n=>1/Math.max(1,n.km)**2),sum=weights.reduce((x,y)=>x+y,0);
+   const km=nodes.reduce((v,n,i)=>v+n.km*weights[i],0)/sum;
+   const maxKm=Math.max(...nodes.map(n=>n.km));
+   const spatialWeight=maxKm<=5?1:maxKm<=15?.9:maxKm<=25?.7:.4;
+   const rank=km/35+Math.abs(validAt-o.observedAt)/(H/2);
+   const candidate={rank,availableAt:a.availableAt,fetchedAt:a.snapshot.fetchedAt,validAt,observedAt:o.observedAt,period:o.period,grade:o.grade,fields:Object.fromEntries(fields.map(k=>[k,nodes.reduce((v,n,i)=>v+n.values[k]*weights[i],0)/sum])),distanceKm:km,maxDistanceKm:maxKm,spatialWeight,spatialMethod:direct?'nearest-native-grid':nodes.length>1?'idw-native-grid':'nearby-native-grid',gridCount:nodes.length,archiveSha256:a.sha256,fusion:'ecmwf80-gfs20'};
+   if(better(candidate,best))best=candidate;
   }
  }
  return best;
