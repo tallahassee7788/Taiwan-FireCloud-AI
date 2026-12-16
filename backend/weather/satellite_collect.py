@@ -144,7 +144,7 @@ def run():
         p=json.loads(previous.read_text())
         seconds=(dt.datetime.fromisoformat(m["observation_at"])-dt.datetime.fromisoformat(p["observation_at"])).total_seconds()
         result.update(interval_seconds=seconds,previous_observation_at=p["observation_at"])
-        if p.get("time_quality") in ("embedded_confirmed","metadata_bracketed") and m.get("time_quality") in ("embedded_confirmed","metadata_bracketed") and p["sha256"]!=m["sha256"] and p.get("frame_sha256")!=m.get("frame_sha256") and 300<=seconds<=4500:
+        if p.get("time_quality") in ("embedded_confirmed","metadata_bracketed") and m.get("time_quality") in ("embedded_confirmed","metadata_bracketed") and p["sha256"]!=m["sha256"] and p.get("frame_sha256")!=m.get("frame_sha256") and 300<=seconds<=1800:
             a=cv2.imread(str(P/"previous.png"),0);b=cv2.imread(str(P/"current.png"),0)
             if a is None or b is None or hashlib.sha256(a.tobytes()).hexdigest()!=p.get("frame_sha256") or hashlib.sha256(b.tobytes()).hexdigest()!=m.get("frame_sha256"): raise ValueError("frame integrity")
             diagnostics={}
@@ -152,6 +152,7 @@ def run():
             result.update(algorithm="structure_tensor_v1",diagnostics=diagnostics,verified=bool(p["verified"] and m["verified"]),experimental=True,time_quality="metadata_bracketed" if not (p["verified"] and m["verified"]) else "embedded_confirmed",vectors=vectors,interval_seconds=seconds,reason="experimental IR texture motion; not forecast eligible")
     # Actual availability is after vector computation, never the observation time.
     result["available_at"]=dt.datetime.now(dt.timezone.utc).isoformat()
+    result["forecast_eligible"]=bool(result.get("verified") and 60<=result.get("interval_seconds",0)<=1800 and result.get("vectors"))
     result["current_frame_sha256"]=m["frame_sha256"]
     if previous.exists():
         result["previous_frame_sha256"]=p.get("frame_sha256")
