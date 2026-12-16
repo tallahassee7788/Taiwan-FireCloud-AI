@@ -1626,7 +1626,7 @@ jobs:
 
       - name: Fit historical research LightGBM (no accuracy or promotion claim)
         run: |
-          python -m pip install lightgbm==4.6.0
+          python -m pip install lightgbm==4.6.0 scikit-learn==1.7.2
           python - <<'PY'
           import json, os, math
           from pathlib import Path
