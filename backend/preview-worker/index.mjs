@@ -27,10 +27,19 @@ export default {
    if(env.V50_REFRESH_ENABLED!=='true')return Response.json({status:'disabled'},{status:503});
    try{return Response.json(await refreshLocked(env,points));}catch(e){console.error('Preview refresh failed',e);return Response.json({status:'error',stage:e.stage||'refresh',message:String(e.message||e).slice(0,300)},{status:500});}
   }
-  if(request.method!=='GET'||!['/health','/weather/v50.json'].includes(url.pathname))return new Response('Not found',{status:404});
+  if(request.method!=='GET'||!['/health','/weather/v50.json','/weather/offshore.json'].includes(url.pathname))return new Response('Not found',{status:404});
   if(!env.V50_CACHE)return Response.json({ready:false,reason:'Independent cache binding missing'},{status:503});
   const row=await env.V50_CACHE.prepare("SELECT payload FROM v50_weather WHERE id = ?").bind('current').first();
   const snapshot=row?JSON.parse(row.payload):null;
+  if(url.pathname==='/weather/offshore.json'){
+    try{
+      const row=await env.V50_CACHE.prepare("SELECT * FROM v50_offshore_supplement WHERE id='current'").first();
+      if(!row)return Response.json({error:'Supplement unavailable'},{status:503});
+      const supplement=JSON.parse(await decodeSnapshot(row));
+      if(!Number.isFinite(supplement.fetchedAt)||supplement.fetchedAt>Date.now()||Date.now()-supplement.fetchedAt>43200000)return Response.json({error:'Supplement stale'},{status:503});
+      return Response.json(supplement,{headers:{'Access-Control-Allow-Origin':'https://taiwan-firecloud-v50-preview.pages.dev','Cache-Control':'no-store'}});
+    }catch{return Response.json({error:'Supplement unavailable or invalid'},{status:503});}
+  }
   if(url.pathname==='/weather/v50.json')return snapshot?Response.json(snapshot,{headers:{'Access-Control-Allow-Origin':'https://taiwan-firecloud-v50-preview.pages.dev','Cache-Control':'no-store'}}):Response.json({error:'Snapshot unavailable'},{status:503});
   const day=new Date().toISOString().slice(0,10);
   const quota=await env.V50_CACHE.prepare("SELECT reserved FROM v50_quota WHERE day=?").bind(day).first();
