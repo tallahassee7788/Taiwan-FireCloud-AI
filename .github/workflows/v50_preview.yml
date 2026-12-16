@@ -476,15 +476,12 @@ jobs:
             el.textContent=c.best?'附近取樣點 '+p.lat.toFixed(2)+', '+p.lon.toFixed(2)+'｜建議 '+c.best.time.slice(11)+'（每小時資料取樣；固定遮蔽代理）｜'+c.rows.map(x=>x.time.slice(11)+' '+(x.score??'—')).join(' / ')+'｜模型差 '+(c.best.modelDifference??'未知'):'攝影時段：資料不足';
           }
           map.on('click',e=>{v50Selected=e.latlng;showV50Curve(Array.isArray(latest)?latest:[]);});
-          async function readV50LiveSnapshot(){
-            const read=async(url)=>{const r=await fetch(url,{cache:'no-store',signal:AbortSignal.timeout(8000)});if(!r.ok)throw Error('snapshot unavailable');const x=await r.json();if(!Array.isArray(x.records)||!x.records.length||!Number.isFinite(x.fetchedAt)||x.fetchedAt>Date.now())throw Error('invalid snapshot');return x;};
-            const r=await fetch('./shared-cache/forecast.json',{cache:'no-store',signal:AbortSignal.timeout(15000)});
-            if(!r.ok)throw Error('shared cache unavailable');
-            const j=await r.json();
-            if(!Number.isFinite(j.fetched)||j.fetched>Date.now()||Date.now()-j.fetched>43200000||!Array.isArray(j.points)||!Array.isArray(j.data)||j.points.length!==j.data.length)throw Error('invalid shared cache');
-            return {fetchedAt:j.fetched,source:'shared-unattributed',records:j.points.map(([lat,lon],i)=>({lat,lon,models:{shared_unattributed:j.data[i]}}))};
+          function syncV50SharedSnapshot(){
+            if(!Number.isFinite(fetched)||fetched>Date.now()||Date.now()-fetched>43200000||!Array.isArray(points)||!Array.isArray(data)||points.length!==data.length){v50Snapshot=null;return;}
+            if(v50Snapshot?.fetchedAt===fetched&&v50Snapshot?.sharedData===data)return;
+            v50Snapshot={fetchedAt:fetched,source:'shared-unattributed',sharedData:data,records:points.map(([lat,lon],i)=>({lat,lon,models:{shared_unattributed:data[i]}}))};
           }
-          Promise.all([readV50LiveSnapshot(),import('../backend/weather/preview_samples.mjs'),import('../backend/weather/preview_path_lookup.mjs'),import('../backend/weather/preview_shooting_curve.mjs')]).then(([snapshot,mod,pathMod,curveMod])=>{v50Snapshot=snapshot;v50Adapter=mod.previewSamples;v50LowCloud=mod.lowCloudResearchSignal;v50Screen=pathMod.cachedSolarScreen;v50Curve=curveMod.shootingCurve;heat(latest);}).catch(e=>console.warn('V5 independent snapshot unavailable',e));
+          Promise.all([import('../backend/weather/preview_samples.mjs'),import('../backend/weather/preview_path_lookup.mjs'),import('../backend/weather/preview_shooting_curve.mjs')]).then(([mod,pathMod,curveMod])=>{v50Adapter=mod.previewSamples;v50LowCloud=mod.lowCloudResearchSignal;v50Screen=pathMod.cachedSolarScreen;v50Curve=curveMod.shootingCurve;syncV50SharedSnapshot();heat(latest);}).catch(e=>console.warn('V5 shared snapshot unavailable',e));
           let v50SatelliteBusy=false;
           async function refreshV5Satellite(){
             if(document.hidden||v50SatelliteBusy)return;
@@ -909,6 +906,7 @@ jobs:
           return {...p,s:Math.round(100*(1-Math.exp(-(high+.65*mid)/35))*transmission*Math.pow(1-low/100,.7)*(.35+.65*Math.min(1,visibility/20000))*Math.exp(-rain))};
           });
           let independent=false,pathCoverage=null,independentPathCoverage=null,fullPaths=0;
+          syncV50SharedSnapshot();
           if(v50Snapshot&&v50Adapter){
             const paths=samples.map(p=>v50Screen&&Number.isFinite(p.az)?v50Screen(v50Snapshot,{lat:p.lat,lon:p.lon,time:p.event,azimuth:p.az,elevation:0},{shared:{points,data,fetched}}):null);
             pathCoverage=paths.length?paths.reduce((a,p)=>a+(p?.coverage||0),0)/paths.length:null;
