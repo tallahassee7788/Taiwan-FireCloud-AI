@@ -15,6 +15,9 @@ export default {
    if(url.searchParams.get('diagnostic')==='compression'){
     try{return Response.json(await withCompressionLock(env));}catch(e){return Response.json({status:'error',stage:'compression',message:String(e.message||e).slice(0,300)},{status:500});}
    }
+   if(url.searchParams.get('diagnostic')==='shared-archive'){
+    try{return Response.json(await archiveSharedCache(env));}catch(e){return Response.json({status:'error',stage:'shared-archive',message:String(e.message||e).slice(0,300)},{status:500});}
+   }
    if(url.searchParams.get('diagnostic')==='pairing'){
     try{const body=await request.json();return Response.json(await pairArchived(env.V50_CACHE,body.observations));}catch(e){return Response.json({status:'error',stage:'pairing',message:String(e.message||e).slice(0,300)},{status:500});}
    }
@@ -136,3 +139,28 @@ export async function runScheduledRefresh(env,scheduledAt,{now=Date.now(),refres
   await db.prepare("DELETE FROM v50_schedule_runs WHERE scheduled_at NOT IN (SELECT scheduled_at FROM v50_schedule_runs ORDER BY scheduled_at DESC LIMIT 32)").run();
  }
 }
+
+ // Manual read-only ingestion of the existing production cache; never calls a weather provider.
+ export async function archiveSharedCache(env,now=Date.now(),fetcher=fetch){
+ const response=await fetcher('https://raw.githubusercontent.com/tallahassee7788/Taiwan-FireCloud-AI/main/frontend/weather/forecast.json',{signal:AbortSignal.timeout(20000)});
+ if(!response.ok)throw Error('Shared cache HTTP '+response.status);
+ const raw=await response.text();if(raw.length>12000000)throw Error('Shared cache exceeds input bound');
+ const j=JSON.parse(raw);
+ if(!Number.isFinite(j.fetched)||j.fetched>now||now-j.fetched>43200000||!Array.isArray(j.points)||!Array.isArray(j.data)||j.points.length!==j.data.length||!j.points.length||j.points.length>1000)return {status:'blocked-invalid-shared-cache'};
+ const records=[];const seen=new Set();
+ for(let i=0;i<j.points.length;i++){
+ const p=j.points[i],v=j.data[i];
+ if(!Array.isArray(p)||p.length!==2||!p.every(Number.isFinite)||p[0]<15||p[0]>32||p[1]<110||p[1]>135||!v?.hourly?.time?.length||v.utc_offset_seconds!==28800)continue;
+ const key=p.join(',');if(seen.has(key))continue;seen.add(key);
+ records.push({lat:p[0],lon:p[1],models:{shared_unattributed:v}});
+ }
+ if(!records.length)return {status:'blocked-empty-shared-cache'};
+ const db=env.V50_CACHE,owner=crypto.randomUUID();
+ const lock=await db.prepare("INSERT INTO v50_lock(id,expires_at,owner) VALUES('refresh',?,?) ON CONFLICT(id) DO UPDATE SET expires_at=excluded.expires_at,owner=excluded.owner WHERE v50_lock.expires_at<=?").bind(now+3600000,owner,now).run();
+ if(lock.meta.changes!==1)return {status:'locked'};
+ try{
+ const payload=JSON.stringify({fetchedAt:j.fetched,source:'shared-unattributed',records});
+ const archive=await archiveCurrent(db,payload,owner,Date.now());
+ return {status:archive.status,records:records.length,providerCalls:0,archive};
+ }finally{await db.prepare("DELETE FROM v50_lock WHERE id='refresh' AND owner=?").bind(owner).run();}
+ }
