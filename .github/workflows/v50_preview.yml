@@ -1429,7 +1429,7 @@ jobs:
           }));
           const {offshorePlanReplay}=await import('./tests/preview_seasonal_coverage.test.mjs');
           report.offshorePlanning=offshorePlanReplay;
-          report.opticalPath={status:paths.every(p=>p.coverage===1&&Number.isFinite(p.transmission))?'sample-coverage-pass':'blocked-incomplete-coverage',paths, note:'Geometry proxy only; not observed optical transmission'};
+          report.opticalPath={status:paths.every(p=>p.sharedAssistedCoverage===1&&Number.isFinite(p.sharedAssistedTransmission))?'sample-coverage-pass':'blocked-incomplete-coverage',paths, note:'Model C shared-assisted geometry proxy; requires complete fresh path coverage; not observed optical transmission'};
           const pairs=(x?.records||[]).filter(r=>r.models?.ecmwf_ifs&&r.models?.gfs_seamless).map(r=>{
             const c=shootingCurve(r.models,time,0.8);
             return {lat:r.lat,lon:r.lon,comparable:c.rows.filter(v=>Number.isFinite(v.modelDifference)).length,differences:c.rows.map(v=>v.modelDifference)};
