@@ -1,26 +1,65 @@
 {
   "eventId": "2026-12-16-TW-dawn",
   "timezone": "Asia/Taipei",
-  "source": "User-supplied screenshots of GetOne app, attributed on screen to CWA Himawari enhanced infrared",
+  "source": "User-supplied GetOne screenshots attributed on screen to CWA Himawari; enhanced infrared, grayscale infrared and true-color composite",
   "frames": [
     {
       "start": "2026-12-16T02:20:00+08:00",
       "end": "2026-12-16T02:30:00+08:00",
+      "role": "pre-event",
+      "product": "enhanced-infrared"
+    },
+    {
+      "start": "2026-12-16T03:30:00+08:00",
+      "end": "2026-12-16T03:40:00+08:00",
+      "product": "true-color-composite",
+      "role": "pre-event"
+    },
+    {
+      "start": "2026-12-16T03:40:00+08:00",
+      "end": "2026-12-16T03:50:00+08:00",
+      "product": "grayscale-infrared",
       "role": "pre-event"
     },
     {
       "start": "2026-12-16T05:30:00+08:00",
       "end": "2026-12-16T05:40:00+08:00",
-      "role": "pre-event"
+      "role": "pre-event",
+      "product": "enhanced-infrared"
+    },
+    {
+      "start": "2026-12-16T05:50:00+08:00",
+      "end": "2026-12-16T06:00:00+08:00",
+      "product": "true-color-composite",
+      "role": "before-reported-peak-not-before-all-observations"
     },
     {
       "start": "2026-12-16T06:30:00+08:00",
       "end": "2026-12-16T06:40:00+08:00",
+      "role": "concurrent-or-post-event",
+      "product": "enhanced-infrared"
+    },
+    {
+      "start": "2026-12-16T06:30:00+08:00",
+      "end": "2026-12-16T06:40:00+08:00",
+      "product": "grayscale-infrared",
       "role": "concurrent-or-post-event"
+    },
+    {
+      "start": "2026-12-16T06:30:00+08:00",
+      "end": "2026-12-16T06:40:00+08:00",
+      "product": "true-color-composite",
+      "role": "concurrent-or-post-event"
+    },
+    {
+      "start": "2026-12-16T07:50:00+08:00",
+      "end": "2026-12-16T08:00:00+08:00",
+      "product": "grayscale-infrared",
+      "role": "post-event"
     }
   ],
   "reportedPeak": "06:20–06:30",
-  "qualitative": "Broad blue-toned ocean east/southeast of Taiwan; nearby cloud bands. Blue does not establish clear sky or transmission.",
+  "qualitative": "Broad blue-toned ocean east/southeast of Taiwan; nearby cloud bands. Blue does not establish clear sky or transmission. Grayscale images show a band near southern China and Taiwan; east/southeast ocean has fewer bright cold cloud tops. Nighttime composite colors and terminator brightness changes are not firecloud labels or motion vectors. All nine screenshots belong to one event; no independent sample inflation.",
   "rawFramesArchived": false,
   "georeferenced": false,
   "preEventForecastMatched": false,
