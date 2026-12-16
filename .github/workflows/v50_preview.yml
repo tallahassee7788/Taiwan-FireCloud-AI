@@ -1197,6 +1197,26 @@ jobs:
           const now=Date.now();
           const read=p=>{try{return JSON.parse(fs.readFileSync(p,'utf8'));}catch{return null;}};
           const x=read(process.env.RUNNER_TEMP+'/v50.json');
+          const {gzipSync,gunzipSync}=await import('node:zlib');
+          const {createHash}=await import('node:crypto');
+          const snapshotPath=process.env.RUNNER_TEMP+'/v50.json';
+          report.compression={status:'blocked-no-snapshot'};
+          if(x&&Array.isArray(x.records)){
+            const raw=fs.readFileSync(snapshotPath);
+            const chunks=[];
+            for(let i=0;i<raw.length;i+=262144){
+              const part=raw.subarray(i,i+262144);
+              const zipped=gzipSync(part,{level:6});
+              const decoded=gunzipSync(zipped,{maxOutputLength:262144});
+              if(!decoded.equals(part))throw Error('Compression round-trip mismatch');
+              chunks.push({bytes:zipped.length,decoded,sha256:createHash('sha256').update(part).digest('hex')});
+            }
+            const restored=Buffer.concat(chunks.map(c=>c.decoded));
+            if(!restored.equals(raw))throw Error('Snapshot round-trip mismatch');
+            const compressedBytes=chunks.reduce((n,c)=>n+c.bytes,0);
+            report.compression={status:'real-snapshot-roundtrip-pass',originalBytes:raw.length,compressedBytes,ratio:compressedBytes/raw.length,chunks:chunks.length,sha256:createHash('sha256').update(restored).digest('hex'),note:'Read-only benchmark; not D1 storage migration or measured database overhead'};
+          }
+
           const time=new Date(Math.ceil(now/3600000)*3600000+28800000).toISOString().slice(0,16);
           const sites=[[25.1,121.45],[23.85,120.35],[22.85,120.25],[22.04,121.55]];
           const paths=sites.flatMap(([lat,lon])=>[110,250].map(azimuth=>{
