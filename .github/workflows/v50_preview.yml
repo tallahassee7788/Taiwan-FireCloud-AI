@@ -1623,3 +1623,34 @@ jobs:
           CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_V50_API_TOKEN }}
           CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
         run: node backend/preview-worker/backfill-historical-research.mjs
+
+      - name: Fit historical research LightGBM (no accuracy or promotion claim)
+        run: |
+          python -m pip install lightgbm==4.6.0
+          python - <<'PY'
+          import json, os, math
+          from pathlib import Path
+          import lightgbm as lgb
+          p=Path(os.environ['RUNNER_TEMP'])
+          rows=json.loads((p/'v50-historical-research.json').read_text())
+          assert len(rows)==38 and len({r['id'] for r in rows})==38
+          rows=[r for r in rows if r['status']=='historical-research-paired']
+          assert all(r['formalTrainingEligible'] is False for r in rows)
+          fields=['cloud_cover_low','cloud_cover_mid','cloud_cover_high','visibility','precipitation','relative_humidity_2m']
+          assert all(r['label'] in ('positive','negative') and all(math.isfinite(r['fields'][f]) for f in fields) for r in rows)
+          x=[[r['fields'][f] for f in fields] for r in rows]
+          y=[int(r['label']=='positive') for r in rows]
+          w=[r['spatialWeight'] for r in rows]
+          assert len(set(y))==2 and all(0<v<=1 for v in w)
+          model=lgb.LGBMClassifier(n_estimators=12,num_leaves=5,max_depth=3,min_child_samples=4,learning_rate=.05,random_state=42,n_jobs=2,verbosity=-1)
+          model.fit(x,y,sample_weight=w,feature_name=fields)
+          out=p/'historical-research-model';out.mkdir(exist_ok=True)
+          model.booster_.save_model(str(out/'model.txt'))
+          report=dict(status='experimental-fit-pass',samples=len(rows),positive=sum(y),negative=len(y)-sum(y),effectiveSamples=sum(w),distinctDays=len({r['observedAt'][:10] for r in rows}),holdoutAccuracy=None,operationalPromotion=False,featureImportance=dict(zip(fields,map(int,model.feature_importances_))))
+          (out/'report.json').write_text(json.dumps(report))
+          print(json.dumps(report))
+          PY
+      - uses: actions/upload-artifact@v6
+        with:
+          name: v50-historical-research-model
+          path: ${{ runner.temp }}/historical-research-model/
