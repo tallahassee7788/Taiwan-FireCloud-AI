@@ -1606,3 +1606,20 @@ jobs:
           path: |
             ${{ runner.temp }}/v50-experimental-lightgbm.txt
             ${{ runner.temp }}/v50-experimental-fit.json
+
+  historical-research:
+    if: github.event_name == 'push' && github.ref == 'refs/heads/test/v5.0-preview' && contains(github.event.head_commit.message, '[historical-backfill]')
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@v5
+      - uses: actions/setup-node@v6
+        with:
+          node-version: '22'
+      - name: Backfill actual historical weather and verify D1 research pairs
+        env:
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_V50_API_TOKEN }}
+          CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
+        run: node backend/preview-worker/backfill-historical-research.mjs
