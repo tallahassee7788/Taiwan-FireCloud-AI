@@ -16,7 +16,7 @@ permissions:
   contents: write
 jobs:
   acceptance:
-    if: github.event_name != 'push' || (github.event.head_commit.message != 'V5.0 observation metadata update [observations-only]' && github.event.head_commit.message != 'V5.0 bounded research matching [research-only]' && github.event.head_commit.message != 'V5.0 all-observation weak training [training-only]')
+    if: github.event_name != 'push' || (!contains(github.event.head_commit.message, '[observations-only]') && github.event.head_commit.message != 'V5.0 bounded research matching [research-only]' && github.event.head_commit.message != 'V5.0 all-observation weak training [training-only]')
     runs-on: ubuntu-24.04
     timeout-minutes: 15
     steps:
@@ -1502,7 +1502,7 @@ jobs:
           JS
 
   observation-import:
-    if: github.event_name == 'push' && github.ref == 'refs/heads/test/v5.0-preview' && github.event.head_commit.message == 'V5.0 observation metadata update [observations-only]'
+    if: github.event_name == 'push' && github.ref == 'refs/heads/test/v5.0-preview' && contains(github.event.head_commit.message, '[observations-only]')
     runs-on: ubuntu-24.04
     timeout-minutes: 5
     permissions:
