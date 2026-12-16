@@ -1208,7 +1208,18 @@ jobs:
             const c=shootingCurve(r.models,time,0.8);
             return {lat:r.lat,lon:r.lon,comparable:c.rows.filter(v=>Number.isFinite(v.modelDifference)).length,differences:c.rows.map(v=>v.modelDifference)};
           });
-          report.modelAgreement={status:pairs.some(p=>p.comparable>0)?'conditional-score-comparison':'blocked',pairs,note:'Fixed transmission sensitivity test, not observed accuracy or fusion'};
+          const {selectForecast,score}=await import('./backend/weather/preview_model.mjs');
+          const fusion=(x?.records||[]).flatMap(r=>{
+            const e=selectForecast({ecmwf_ifs:r.models?.ecmwf_ifs},time);
+            const g=selectForecast({gfs_seamless:r.models?.gfs_seamless},time);
+            if(!e||!g)return [];
+            const path=cachedSolarScreen(x,{lat:r.lat,lon:r.lon,azimuth:110,elevation:0,time},{now});
+            const t=path.transmission;
+            const calc=v=>score({low:v.cloud_cover_low,mid:v.cloud_cover_mid,high:v.cloud_cover_high,visibility:v.visibility,rain:v.precipitation,transmission:t});
+            const blended=Object.fromEntries(Object.keys(e.values).map(k=>[k,.8*e.values[k]+.2*g.values[k]]));
+            return [{lat:r.lat,lon:r.lon,coverage:path.coverage,ecmwf:calc(e.values),gfs:calc(g.values),candidate:calc(blended)}];
+          });
+          report.modelAgreement={status:fusion.some(p=>Number.isFinite(p.candidate))?'proxy-fusion-sample-available':pairs.some(p=>p.comparable>0)?'conditional-score-comparison':'blocked',pairs,fusion,note:'Experimental 80/20 feature blend; fixed azimuth/elevation path proxy; not calibrated or live scoring. Unknown transmission remains null.'};
           const sat=read('preview-dist/preview/satellite/motion/vectors.json')??read('frontend/satellite/motion/vectors.json');
           const motion=ingestMotionSnapshot(sat,{now});
           report.satellite={status:motion.status,reason:motion.reason,observation:sat?.observation_at??null,eligible:motion.vectors.length,extrapolated:motion.vectors.filter(v=>extrapolateCloudMotion(v,now+1800000,{now}).status==='motion-proxy').length};
