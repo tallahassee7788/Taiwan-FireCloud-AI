@@ -394,6 +394,8 @@ jobs:
             return {width:Math.max(100,Math.min(310,a.x-84,b.x-84)),height:Math.max(100,Math.min(300,a.y-100,b.y-100))};
           }
           function comparisonPopupOptions(version){
+            // Disable popup fade transitions so rapid GPS/map updates cannot leave duplicate transient popup DOM nodes.
+            for(const m of [map,mapV5]){m.options.fadeAnimation=false;m.getContainer().classList.remove('leaflet-fade-anim');}
             const {width,height}=comparisonPopupSize();
             return {minWidth:width,maxWidth:width,maxHeight:height,autoPan:version==='V4.9.5',autoPanPadding:[36,15],className:'compare-point-popup '+(version==='V4.9.5'?'v49-point-popup':'v50-point-popup')};
           }
