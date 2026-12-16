@@ -24,6 +24,6 @@ export function previewSamples(cache,events,{now=Date.now(),maxAgeMs=12*3600000}
   const interpolated=fraction>0&&next?.model===selected.model&&next?.fusion===selected.fusion;
   const v=interpolated?Object.fromEntries(Object.entries(selected.values).map(([k,x])=>[k,x+(next.values[k]-x)*fraction])):selected.values;
   const value=score({low:v.cloud_cover_low,mid:v.cloud_cover_mid,high:v.cloud_cover_high,visibility:v.visibility,rain:v.precipitation,transmission:e.transmission});
-  return {...base,score:value,model:selected.model,fallback:selected.fallback,fusion:selected.fusion,forecastTime:nearest,temporalMethod:interpolated?'linear-hourly':fraction===0?'exact-hour':'earlier-hour-only',forecastTimeEnd:interpolated?localHour(lower+3600000):nearest,fetchedAt:cache.fetchedAt,reason:value===null?'unknown-transmission':null};
+  return {...base,score:value,values:v,model:selected.model,fallback:selected.fallback,fusion:selected.fusion,forecastTime:nearest,temporalMethod:interpolated?'linear-hourly':fraction===0?'exact-hour':'earlier-hour-only',forecastTimeEnd:interpolated?localHour(lower+3600000):nearest,fetchedAt:cache.fetchedAt,reason:value===null?'unknown-transmission':null};
  });
 }

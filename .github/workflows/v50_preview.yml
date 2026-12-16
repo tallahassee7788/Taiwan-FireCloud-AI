@@ -74,7 +74,16 @@ jobs:
           const row={data:c.data,original_bytes:c.originalBytes,compressed_bytes:c.compressedBytes,sha256:c.sha256};
           assert.equal(await decodeSnapshot(row),raw);
           await assert.rejects(decodeSnapshot({...row,sha256:'invalid'}),/integrity/);
-          console.log('Worker offline contract and compression PASS; deployment and D1 not verified');
+          const {pairObservation}=await import('./backend/preview-worker/forecast-evidence.mjs');
+          const t=Date.parse('2026-12-16T06:00+08:00'),hour='2026-12-16T06:00';
+          const modelRow={latitude:24,longitude:121,hourly:{time:[hour],cloud_cover_low:[10],cloud_cover_mid:[40],cloud_cover_high:[50],visibility:[10000],precipitation:[0],relative_humidity_2m:[80]}};
+          const a={availableAt:t-7200000,sha256:'a'.repeat(64),snapshot:{fetchedAt:t-10800000,records:[{models:{ecmwf_ifs:modelRow,gfs_seamless:modelRow}}]}};
+          const o={verified:true,lat:24,lon:121,observedAt:t,period:'sunrise',grade:4};
+          assert(pairObservation([a],o,t+1000));
+          assert.equal(pairObservation([{...a,availableAt:t}],o,t+1000),null);
+          assert.equal(pairObservation([a],{...o,verified:false},t+1000),null);
+          assert.equal(pairObservation([a],{...o,lat:25},t+1000),null);
+          console.log('Worker offline contract, compression and prospective pairing PASS; live evidence separate');
           JS
       - name: Preview storage policy regression (offline)
         run: node --test tests/preview_storage_guard.test.mjs
@@ -164,10 +173,10 @@ jobs:
             sizes.push(lat.length);
             return {ok:true,status:200,json:async()=>lat.map(latitude=>({...valid,latitude,longitude:121}))};
           }});
-          assert.deepEqual(sizes,[1,10,10,2,1,1]);
-          assert.equal(batched.records.filter(p=>p.models.gfs_seamless).length,2);
+          assert.deepEqual(sizes,[1,10,10,2,1,10,10,2]);
+          assert.equal(batched.records.filter(p=>p.models.gfs_seamless).length,23);
           assert.equal(batched.records.filter(p=>p.models.ecmwf_ifs).length,23);
-          assert.equal(batched.locations,25);
+          assert.equal(batched.locations,46);
           let stopCalls=0;
           const stopped=await collectPreview(grid,{now:400000000,fetcher:async()=>++stopCalls===1?{ok:true,status:200,json:async()=>({...valid,latitude:23,longitude:121})}:{status:429}});
           assert.equal(stopCalls,2);
@@ -252,7 +261,12 @@ jobs:
           assert.equal(sparse.transmission,null);
           const gfsPath={...pathCache,records:pathCache.records.map(p=>({...p,models:{gfs_seamless:valid}}))};
           assert(cachedSolarScreen(gfsPath,pathEvent,{now:100000001}).used.every(p=>p.model==='gfs_seamless'));
-          console.log('Cached offshore path coverage regression PASS');
+          const shared={fetched:100000000,points:route.map(p=>[p.lat,p.lon]),data:route.map(p=>({...valid,latitude:p.lat,longitude:p.lon,utc_offset_seconds:28800}))};
+          const mixed=cachedSolarScreen({records:[]},pathEvent,{now:100000001,shared});
+          assert.equal(mixed.sharedCoverage,1);
+          assert.equal(mixed.independentCoverage,0);
+          assert.equal(cachedSolarScreen({records:[]},pathEvent,{now:200000000,shared}).transmission,null);
+          console.log('Cached offshore path coverage and read-only fallback regression PASS');
           const {offshoreGrid,coverageGrid}=await import('./backend/weather/preview_offshore_grid.mjs');
           const seedGrid=[[24,121],[23,120]];
           const extra=offshoreGrid(seedGrid);
@@ -365,7 +379,35 @@ jobs:
           s=p.read_text().replace("const map=L.map('map').setView([23.7,120.8],7);","""const map=L.map('map').setView([23.7,120.8],7);
           const mapV5=L.map('map-v5').setView(map.getCenter(),map.getZoom());
           L.tileLayer('https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png',{attribution:'&copy; OpenStreetMap contributors',maxZoom:18}).addTo(mapV5);
-          let v50Snapshot=null,v50Adapter=null,v50Screen=null,v50Curve=null,v50Selected=null;
+          let v50Snapshot=null,v50Adapter=null,v50Screen=null,v50Curve=null,v50Selected=null,v50Popup=null;
+          function showV50Popup(ll){
+            if(!ll)return;
+            v50Selected=ll;
+            const p=(Array.isArray(latest)?latest:[]).slice().sort((a,b)=>Math.hypot(a.lat-ll.lat,(a.lon-ll.lng)*.91)-Math.hypot(b.lat-ll.lat,(b.lon-ll.lng)*.91))[0];
+            const root=document.createElement('div');root.style.cssText='font-size:12px;line-height:1.55;color:#253142;overflow-wrap:anywhere';
+            const line=(label,value,em=false)=>{const el=document.createElement(em?'b':'div');el.textContent=label+value;if(em)el.style.cssText='font-size:14px;color:#b92323;display:block';root.append(el);};
+            line('V5.0 火燒雲預測指數：','—',true);
+            line('位置：',ll.lat.toFixed(4)+', '+ll.lng.toFixed(4));
+            if(!p||Math.hypot(p.lat-ll.lat,(p.lon-ll.lng)*.91)>.60||!v50Snapshot||!v50Adapter){
+              line('資料狀態：','附近無有效獨立取樣，請更新預報');
+            }else{
+              const path=v50Screen?.(v50Snapshot,{lat:p.lat,lon:p.lon,time:p.event,azimuth:p.az,elevation:0},{shared:{points,data,fetched}});
+              const transmission=Number.isFinite(path?.transmission)?path.transmission:Number.isFinite(p.block)?1-p.block*shade.value/100:null;
+              const r=v50Adapter(v50Snapshot,[{lat:p.lat,lon:p.lon,time:p.event,transmission}])[0];
+              const v=r?.values;
+              root.firstChild.textContent='V5.0 火燒雲預測指數：'+(Number.isFinite(r?.score)?r.score+' / 100':'無有效資料');
+              line('V4.9.5 最近網格：',Number.isFinite(p.s)?p.s+' / 100':'未知');
+              line('模型：',r?.fusion==='ecmwf80-gfs20'?'ECMWF 80% / GFS 20%（實驗）':r?.fusion==='ecmwf-only'?'ECMWF（無 GFS 同時段）':r?.fusion==='gfs-fallback'?'GFS 備援':'未知');
+              line('晨昏時刻：',p.event.replace('T',' '));
+              line('太陽方位：',Number.isFinite(p.az)?p.az.toFixed(1)+'°':'未知');
+              line('800 km 光路：',path?Math.round(path.coverage*100)+'%（獨立 '+Math.round(path.independentCoverage*100)+'%）':'未知');
+              line('遮蔽來源：',Number.isFinite(path?.transmission)?path.sharedCoverage>0?'獨立＋V4 唯讀遠海快取（代理）':'獨立光路（代理）':Number.isFinite(transmission)?'V4.9.5 遮蔽備援（非獨立光路）':'未知');
+              if(v){line('低／中／高雲：',[v.cloud_cover_low,v.cloud_cover_mid,v.cloud_cover_high].map(x=>x.toFixed(0)).join(' / ')+'%');line('能見度：',(v.visibility/1000).toFixed(1)+' km｜濕度 '+v.relative_humidity_2m.toFixed(0)+'%');line('降水：',v.precipitation.toFixed(1)+' mm');}
+              line('攝影建議：',!Number.isFinite(r?.score)?'資料不足，請以實際天空為準':r.score>=60?'可優先考慮開闊地點':r.score>=40?'出發前再次確認雲況':'建議保留彈性');
+            }
+            if(!v50Popup)v50Popup=L.popup({maxWidth:Math.max(120,Math.min(320,mapV5.getSize().x-80)),minWidth:Math.min(180,Math.max(100,mapV5.getSize().x-80)),maxHeight:Math.max(100,Math.min(320,mapV5.getSize().y-100)),autoPan:false,className:'v50-point-popup'});
+            v50Popup.setLatLng(ll).setContent(root).openOn(mapV5);
+          }
           function showV50Curve(samples){
             const el=document.getElementById('v5-shooting');if(!el)return;
             if(!v50Selected){el.textContent='點選地圖查看攝影時段';return;}
@@ -400,6 +442,9 @@ jobs:
           mapV5.on('click',e=>map.fire('click',{latlng:e.latlng}));
           document.querySelector('.tag').textContent='V5.0 Preview · 雙地圖';
           """)
+          # Show independent V5 popup for every inspect path, including GPS and left/right map clicks.
+          assert 'function inspect(ll){' in s
+          s=s.replace('function inspect(ll){','function inspect(ll){queueMicrotask(()=>showV50Popup(ll));',1)
           # Preview-only popup sizing and safe offline sounding behavior.
           s=s.replace('maxWidth:320,minWidth:210,','maxWidth:Math.max(120,Math.min(320,map.getSize().x-100)),minWidth:Math.min(180,Math.max(100,map.getSize().x-100)),autoPanPadding:[45,15],')
           s=s.replace("syncCloudPopup();queueSounding();", "syncCloudPopup();")
@@ -793,10 +838,11 @@ jobs:
           const transmission=1-p.block*shade.value/100;
           return {...p,s:Math.round(100*(1-Math.exp(-(high+.65*mid)/35))*transmission*Math.pow(1-low/100,.7)*(.35+.65*Math.min(1,visibility/20000))*Math.exp(-rain))};
           });
-          let independent=false,pathCoverage=null,fullPaths=0;
+          let independent=false,pathCoverage=null,independentPathCoverage=null,fullPaths=0;
           if(v50Snapshot&&v50Adapter){
-            const paths=samples.map(p=>v50Screen&&Number.isFinite(p.az)?v50Screen(v50Snapshot,{lat:p.lat,lon:p.lon,time:p.event,azimuth:p.az,elevation:0}):null);
+            const paths=samples.map(p=>v50Screen&&Number.isFinite(p.az)?v50Screen(v50Snapshot,{lat:p.lat,lon:p.lon,time:p.event,azimuth:p.az,elevation:0},{shared:{points,data,fetched}}):null);
             pathCoverage=paths.length?paths.reduce((a,p)=>a+(p?.coverage||0),0)/paths.length:null;
+            independentPathCoverage=paths.length?paths.reduce((a,p)=>a+(p?.independentCoverage||0),0)/paths.length:null;
             fullPaths=paths.filter(p=>Number.isFinite(p?.transmission)).length;
             const results=v50Adapter(v50Snapshot,samples.map((p,i)=>({lat:p.lat,lon:p.lon,time:p.event,transmission:Number.isFinite(paths[i]?.transmission)?paths[i].transmission:Number.isFinite(p.block)?1-p.block*shade.value/100:null})));
             const usable=results.filter(r=>Number.isFinite(r.score));
@@ -806,10 +852,10 @@ jobs:
           if(health){
             const age=Number.isFinite(v50Snapshot?.fetchedAt)?(Date.now()-v50Snapshot.fetchedAt)/3600000:null;
             const cooldown=v50Snapshot?.cooldownUntil>Date.now();
-            health.textContent='獨立氣象：'+(independent?'ECMWF '+candidate.filter(p=>p.model==='ecmwf_ifs').length+' 點／GFS '+candidate.filter(p=>p.model==='gfs_seamless').length+' 點／80:20 融合 '+candidate.filter(p=>p.fusion==='ecmwf80-gfs20').length+' 點':age===null?'尚無有效快取':'所選時段無有效獨立資料')+(age===null?'':'｜快取 '+age.toFixed(1)+' 小時')+(pathCoverage===null?'':'｜800 km 光路覆蓋 '+Math.round(pathCoverage*100)+'%｜完整 '+fullPaths+'/'+samples.length+' 條')+(cooldown?'｜API 冷卻至 '+new Date(v50Snapshot.cooldownUntil).toLocaleString('zh-TW',{timeZone:'Asia/Taipei'}):'');
+            health.textContent='獨立氣象：'+(independent?'ECMWF '+candidate.filter(p=>p.model==='ecmwf_ifs').length+' 點／GFS '+candidate.filter(p=>p.model==='gfs_seamless').length+' 點／80:20 融合 '+candidate.filter(p=>p.fusion==='ecmwf80-gfs20').length+' 點':age===null?'尚無有效快取':'所選時段無有效獨立資料')+(age===null?'':'｜快取 '+age.toFixed(1)+' 小時')+(pathCoverage===null?'':'｜800 km 光路覆蓋 '+Math.round(pathCoverage*100)+'%（獨立 '+Math.round((independentPathCoverage||0)*100)+'%）｜完整 '+fullPaths+'/'+samples.length+' 條')+(cooldown?'｜API 冷卻至 '+new Date(v50Snapshot.cooldownUntil).toLocaleString('zh-TW',{timeZone:'Asia/Taipei'}):'');
           }
           const heading=document.getElementById('v5-source');
-          if(heading)heading.textContent=independent?'V5.0 獨立局地氣象（80:20 實驗融合；缺少光路時共用舊版遮蔽）':'V5.0 指數原型（共用舊版氣象，非獨立預報）';
+          if(heading)heading.textContent=independent?'V5.0 獨立局地氣象（80:20 實驗融合；遠海可用 V4 唯讀備援）':'V5.0 指數原型（共用舊版氣象，非獨立預報）';
           const deltaMode=document.getElementById('v5-delta-toggle')?.checked;
           heatV5(deltaMode?candidate.map(p=>({...p,s:p.s-samples.find(q=>q.index===p.index&&q.event===p.event).s})):candidate);
           const paired=candidate.map(p=>({p,old:samples.find(q=>q.index===p.index&&q.event===p.event)})).filter(x=>Number.isFinite(x.old?.s));
@@ -954,6 +1000,12 @@ jobs:
             fi
           done
           echo 'Read-only capability diagnostic after preview token permission update; no resource created or modified.'
+      - name: Read reviewed observation candidates without production writes
+        env:
+          PROD_READ_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+          CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
+          PROD_DB: ${{ secrets.CLOUDFLARE_D1_DATABASE_ID }}
+        run: node backend/ai/preview_reviewed.mjs
       - name: Provision dedicated preview D1 and read-only Worker
         if: github.ref == 'refs/heads/test/v5.0-preview'
         env:
@@ -1048,6 +1100,8 @@ jobs:
           curl --fail-with-body --max-time 60 -sS -H "Authorization: Bearer $refresh_token" -X POST 'https://taiwan-firecloud-v50-weather.asusm6nb.workers.dev/internal/refresh?diagnostic=compression' > "$RUNNER_TEMP/v50-compression.json"
           cat "$RUNNER_TEMP/v50-compression.json"
           jq -e '.status=="verified-storage-roundtrip-pass"' "$RUNNER_TEMP/v50-compression.json" >/dev/null
+          curl --fail-with-body --max-time 60 -sS -H "Authorization: Bearer $refresh_token" -H 'Content-Type: application/json' --data-binary @"$RUNNER_TEMP/v50-reviewed.json" 'https://taiwan-firecloud-v50-weather.asusm6nb.workers.dev/internal/refresh?diagnostic=pairing' > "$RUNNER_TEMP/v50-pairs.json"
+          jq '{status,archiveCount,observations,pairs:(.pairs|length)}' "$RUNNER_TEMP/v50-pairs.json"
           # Explicit manual refresh only, and only after the persisted cooldown.
           if [ "${{ inputs.refresh_weather || false }}" = true ]; then
             curl --fail --max-time 20 -sS https://taiwan-firecloud-v50-weather.asusm6nb.workers.dev/weather/v50.json > "$RUNNER_TEMP/prior-worker.json"
@@ -1070,6 +1124,13 @@ jobs:
           jq -e '(.records|type=="array") and (.cooldownUntil|type=="number")' "$RUNNER_TEMP/v50-worker-snapshot.json" >/dev/null
           cp "$RUNNER_TEMP/v50-worker-snapshot.json" ../../preview-dist/preview/weather/v50.json
           echo 'Dedicated D1 snapshot endpoint verified; refresh requires explicit manual authorization.'
+      - name: Isolated LightGBM chronological candidate evaluation
+        if: always()
+        run: |
+          if [ -f "$RUNNER_TEMP/v50-pairs.json" ] && [ "$(jq '.pairs|length' "$RUNNER_TEMP/v50-pairs.json")" -ge 150 ]; then
+            python -m pip install lightgbm==4.6.0
+          fi
+          python backend/ai/preview_train.py "$RUNNER_TEMP/v50-pairs.json" "$RUNNER_TEMP/v50-training"
       - name: Deploy isolated Cloudflare Pages project
         if: github.ref == 'refs/heads/test/v5.0-preview'
         env:
@@ -1198,6 +1259,12 @@ jobs:
               assert.equal(await page.locator('#v5-delta-toggle').isChecked(),true);
               await page.locator('#v5-delta-toggle').uncheck();
               await page.locator('#map-v5').click({position:{x:100,y:100}});
+              await page.locator('#map-v5 .v50-point-popup').waitFor({state:'visible',timeout:10000});
+              assert.match(await page.locator('#map-v5 .v50-point-popup').innerText(),/V5.0 火燒雲預測指數/);
+              await page.locator('.gps-search input').fill('23.499492, 119.674072');
+              await page.locator('.gps-search button').click();
+              await page.waitForFunction(()=>document.querySelector('#map-v5 .v50-point-popup')?.textContent.includes('23.4995'));
+              console.log('V5 independent popup and GPS popup PASS',viewport.width);
               await page.waitForTimeout(1500);
               assert.deepEqual(errors,[]);
               console.log('Browser dual map, toggle and map click PASS',viewport.width);
@@ -1253,10 +1320,14 @@ jobs:
           }
 
           const time=new Date(Math.ceil(now/3600000)*3600000+28800000).toISOString().slice(0,16);
+          let shared=null;
+          try{const response=await fetch('https://taiwan-firecloud-v50-preview.pages.dev/preview/shared-cache/forecast.json',{signal:AbortSignal.timeout(20000)});if(response.ok)shared=await response.json();}catch{}
+          report.sharedOffshoreCache={status:shared?'read-only-cache-available':'unavailable-or-expired',records:shared?.points?.length??0,fetchedAt:shared?.fetched??null};
           const sites=[[25.1,121.45],[23.85,120.35],[22.85,120.25],[22.04,121.55]];
           const paths=sites.flatMap(([lat,lon])=>[110,250].map(azimuth=>{
             const p=cachedSolarScreen(x,{lat,lon,azimuth,elevation:0,time},{now});
-            return {lat,lon,azimuth,coverage:p.coverage,transmission:p.transmission};
+            const mixed=cachedSolarScreen(x,{lat,lon,azimuth,elevation:0,time},{now,shared});
+            return {lat,lon,azimuth,coverage:p.coverage,transmission:p.transmission,sharedAssistedCoverage:mixed.coverage,sharedFraction:mixed.sharedCoverage,sharedAssistedTransmission:mixed.transmission};
           }));
           report.opticalPath={status:paths.every(p=>p.coverage===1&&Number.isFinite(p.transmission))?'sample-coverage-pass':'blocked-incomplete-coverage',paths, note:'Geometry proxy only; not observed optical transmission'};
           const pairs=(x?.records||[]).filter(r=>r.models?.ecmwf_ifs&&r.models?.gfs_seamless).map(r=>{
@@ -1293,11 +1364,15 @@ jobs:
           report.satellite={status:motion.status,reason:motion.reason,observation:sat?.observation_at??null,eligible:motion.vectors.length,extrapolated:motion.vectors.filter(v=>extrapolateCloudMotion(v,now+1800000,{now}).status==='motion-proxy').length};
           const history=read('preview-dist/preview/satellite/motion/history.json')??read('frontend/satellite/motion/history.json');
           const hist=sites.map(([lat,lon])=>({lat,lon,windows:historicalMotionFeatures(history?.frames,{issuedAt:now,lat,lon})}));
+          report.researchSatelliteHistory={status:history?.research_frames?.length?'actual-provisional-history':'unavailable',frames:history?.research_frames?.length??0,images:history?.image_index?.length??0,forecastWeight:0};
           report.historicalSatelliteIntegration={status:hist.some(p=>p.windows.some(v=>v.frameCount>=2))?'real-history-features-available':'blocked-insufficient-verified-history',sites:hist,note:'No forecast weight until independent accuracy verification'};
           report.d1CompressionIntegration=read(process.env.RUNNER_TEMP+'/v50-compression.json')??{status:'unverified'};
+          report.prospectiveArchive=report.d1CompressionIntegration.archive??{status:'unverified'};
           report.dec16={status:'unverified',reason:'Requires timestamped historical satellite frames and pre-event forecast archive'};
-          report.aiPairing={status:'unverified',reason:'No independently verified live observation/forecast pair in this audit'};
-          report.lightGBM={status:'unverified',reason:'No verified isolated training artifact or held-out evaluation in this audit'};
+          const actualPairs=read(process.env.RUNNER_TEMP+'/v50-pairs.json');
+          const reviewed=read(process.env.RUNNER_TEMP+'/v50-reviewed.json');
+          report.aiPairing={status:actualPairs?.pairs?.length?'verified-real-pairing-pass':'blocked-no-real-pairs',reviewed:reviewed?.reviewed??null,readStatus:reviewed?.status??'unavailable',eligibleObservations:actualPairs?.observations??null,archiveCount:actualPairs?.archiveCount??null,pairs:actualPairs?.pairs?.length??0};
+          report.lightGBM=read(process.env.RUNNER_TEMP+'/v50-training/report.json')??{status:'unverified'};
           report.continuousLearning={status:'unverified',reason:'No verified promotion and rollback evidence'};
           report.automaticRefresh={status:'unverified',reason:'Manual authorization only; no new schedule authorized'};
           const requiredEvidence={opticalPath:'verified-runtime-pass',modelAgreement:'verified-runtime-pass',satellite:'verified-runtime-pass',dec16:'verified-backtest-pass',aiPairing:'verified-real-pairing-pass',lightGBM:'verified-heldout-pass',continuousLearning:'verified-promotion-rollback-pass',automaticRefresh:'verified-scheduled-refresh-pass',d1CompressionIntegration:'verified-storage-roundtrip-pass',historicalSatelliteIntegration:'verified-history-fusion-pass',compression:'real-snapshot-roundtrip-pass',pairingRegression:'synthetic-pass'};

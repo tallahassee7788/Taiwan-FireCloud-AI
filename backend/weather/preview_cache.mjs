@@ -15,8 +15,8 @@ export async function collectPreview(points,{previous=null,now=Date.now(),fetche
  };
  for(const model of preferredModels){
   const missing=records.filter(p=>!complete(p.models[preferredModels[0]]));
-  // Preserve fallback coverage and collect a bounded independent GFS comparison sample.
-  const pending=model===preferredModels[0]?records:[...new Set([...missing,...records.filter((p,i)=>i%20===0)])];
+  // All 80 points fit the existing reservation of 4 units per point. Prioritize GFS fallback where ECMWF failed.
+  const pending=model===preferredModels[0]?records:[...missing,...records.filter(p=>!missing.includes(p))];
   for(let i=0;i<pending.length;){
    const batch=pending.slice(i,i===0?1: i+10);i+=batch.length;
    const q=new URLSearchParams({latitude:batch.map(p=>p.lat).join(','),longitude:batch.map(p=>p.lon).join(','),models:model,hourly:fields.join(','),forecast_days:'3',timezone:'Asia/Taipei'});

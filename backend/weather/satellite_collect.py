@@ -157,7 +157,8 @@ def run():
         result["previous_frame_sha256"]=p.get("frame_sha256")
     (P/"vectors.json").write_text(json.dumps(result))
     archive=P/"history.json"
-    history=json.loads(archive.read_text()).get("frames",[]) if archive.exists() else []
+    state=json.loads(archive.read_text()) if archive.exists() else {}
+    history=state.get("frames",[])
     available=dt.datetime.fromisoformat(result["available_at"])
     history=[x for x in history if 0<=(available-dt.datetime.fromisoformat(x["observation_at"])).total_seconds()<=86400]
     eligible=result.get("verified") is True and 60<=result.get("interval_seconds",0)<=1800 and bool(result["vectors"])
@@ -165,7 +166,27 @@ def run():
         history.append(result)
     history=sorted(history,key=lambda x:x["observation_at"])[-144:]
     tmp=archive.with_suffix(".tmp")
-    tmp.write_text(json.dumps(dict(frames=history,retention_hours=24,updated_at=available.isoformat())))
+    research=[x for x in state.get("research_frames",[]) if 0<=(available-dt.datetime.fromisoformat(x["observation_at"])).total_seconds()<=86400]
+    if not eligible and not any(x["observation_at"]==result["observation_at"] for x in research):
+        research.append(result)
+    research=sorted(research,key=lambda x:x["observation_at"])[-144:]
+    # Preserve each genuinely acquired, georeferenced normalized frame with hash and actual availability.
+    image_dir=P/"history-frames"
+    image_dir.mkdir(exist_ok=True)
+    name=hashlib.sha256(m["observation_at"].encode()).hexdigest()[:24]+".png"
+    image_file=image_dir/name
+    if not image_file.exists():
+        image_file.write_bytes((P/"current.png").read_bytes())
+    saved=cv2.imread(str(image_file),0)
+    if saved is None or hashlib.sha256(saved.tobytes()).hexdigest()!=m["frame_sha256"]:raise ValueError("history frame integrity")
+    index=[x for x in state.get("image_index",[]) if 0<=(available-dt.datetime.fromisoformat(x["observation_at"])).total_seconds()<=86400]
+    if not any(x["observation_at"]==m["observation_at"] for x in index):
+        index.append(dict(m,available_at=available.isoformat(),path="history-frames/"+name))
+    index=sorted(index,key=lambda x:x["observation_at"])[-144:]
+    keep={x.get("path") for x in index}
+    for f in image_dir.glob("*.png"):
+        if "history-frames/"+f.name not in keep:f.unlink()
+    tmp.write_text(json.dumps(dict(frames=history,research_frames=research,image_index=index,retention_hours=24,updated_at=available.isoformat())))
     tmp.replace(archive)
     from satellite_prospective import process
     if m["observation_at"]==t.isoformat() and digest==m["sha256"]:

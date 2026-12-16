@@ -1,0 +1,53 @@
+import {encodeSnapshot,decodeSnapshot} from './compression.mjs';
+import {distanceKm} from '../weather/preview_path_lookup.mjs';
+import {fields,selectBlendedForecast} from '../weather/preview_model.mjs';
+const H=3600000,DAY=24*H;
+export async function archiveCurrent(db,payload,owner,now=Date.now()){
+ const snapshot=JSON.parse(payload);
+ if(!snapshot.records?.length||!Number.isFinite(snapshot.fetchedAt)||snapshot.fetchedAt>now||now-snapshot.fetchedAt>12*H)return {status:'blocked-stale-or-empty'};
+ const capacity=await db.prepare("SELECT id FROM v50_weather WHERE id='current'").all();
+ if(!Number.isSafeInteger(capacity.meta?.size_after)||capacity.meta.size_after<=0||capacity.meta.size_after>=398000000)return {status:'blocked-capacity'};
+ const c=await encodeSnapshot(payload);
+ // First real durable availability is the insertion time, not an earlier fetchedAt.
+ await db.prepare("INSERT INTO v50_forecast_evidence(fetched_at,available_at,data,original_bytes,compressed_bytes,sha256) SELECT ?,?,?,?,?,? WHERE EXISTS(SELECT 1 FROM v50_lock WHERE id='refresh' AND owner=?) ON CONFLICT(fetched_at) DO NOTHING").bind(snapshot.fetchedAt,now,c.data,c.originalBytes,c.compressedBytes,c.sha256,owner).run();
+ const row=await db.prepare("SELECT * FROM v50_forecast_evidence WHERE fetched_at=?").bind(snapshot.fetchedAt).first();
+ if(!row||row.available_at<row.fetched_at||row.available_at>now)throw Error('Forecast evidence availability invalid');
+ const restored=JSON.parse(await decodeSnapshot(row));
+ if(restored.fetchedAt!==snapshot.fetchedAt||!restored.records?.length)throw Error('Forecast evidence failed round trip');
+ // Bounded preview-only archive, no production reads/writes.
+ await db.prepare("DELETE FROM v50_forecast_evidence WHERE available_at<? AND EXISTS(SELECT 1 FROM v50_lock WHERE id='refresh' AND owner=?)").bind(now-7*DAY,owner).run();
+ await db.prepare("DELETE FROM v50_forecast_evidence WHERE fetched_at NOT IN (SELECT fetched_at FROM v50_forecast_evidence ORDER BY available_at DESC LIMIT 16) AND EXISTS(SELECT 1 FROM v50_lock WHERE id='refresh' AND owner=?)").bind(owner).run();
+ return {status:'real-prospective-archive-pass',fetchedAt:row.fetched_at,availableAt:row.available_at,records:restored.records.length,sha256:row.sha256};
+}
+export function pairObservation(archives,o,now=Date.now()){
+ if(o?.verified!==true||!['sunrise','sunset'].includes(o.period)||!Number.isInteger(o.grade)||o.grade<0||o.grade>5||![o.lat,o.lon,o.observedAt].every(Number.isFinite)||o.observedAt>now||o.lat<21.1||o.lat>27.1||o.lon<117.4||o.lon>123)return null;
+ const location={lat:o.lat,lon:o.lon};
+ let best=null;
+ for(const a of archives){
+  if(!Number.isFinite(a.availableAt)||!Number.isFinite(a.snapshot?.fetchedAt)||a.snapshot.fetchedAt>a.availableAt||a.availableAt>o.observedAt-H||a.snapshot.fetchedAt<o.observedAt-DAY||!/^[a-f0-9]{64}$/.test(a.sha256))continue;
+  for(const r of a.snapshot.records??[]){
+   const e=r.models?.ecmwf_ifs,g=r.models?.gfs_seamless;
+   if(!e||!g||![e.latitude,e.longitude,g.latitude,g.longitude].every(Number.isFinite))continue;
+   const km=Math.max(distanceKm(location,{lat:e.latitude,lon:e.longitude}),distanceKm(location,{lat:g.latitude,lon:g.longitude}));
+   if(km>5)continue;
+   for(const t of e.hourly?.time??[]){
+    const validAt=Date.parse(t+'+08:00'),offset=Math.abs(validAt-o.observedAt);
+    if(!Number.isFinite(validAt)||offset>H/2||validAt-a.availableAt<H)continue;
+    const selected=selectBlendedForecast(r.models,t);
+    if(selected?.fusion!=='ecmwf80-gfs20')continue;
+    const rank=km/5+offset/(H/2);
+    if(!best||rank<best.rank||rank===best.rank&&a.availableAt>best.availableAt)best={rank,availableAt:a.availableAt,fetchedAt:a.snapshot.fetchedAt,validAt,observedAt:o.observedAt,period:o.period,grade:o.grade,fields:Object.fromEntries(fields.map(k=>[k,selected.values[k]])),distanceKm:km,archiveSha256:a.sha256,fusion:selected.fusion};
+   }
+  }
+ }
+ return best;
+}
+export async function pairArchived(db,observations){
+ if(!Array.isArray(observations)||observations.length>500)throw Error('Invalid observation bound');
+ const rows=await db.prepare("SELECT * FROM v50_forecast_evidence ORDER BY available_at DESC LIMIT 16").all(),archives=[];
+ for(const r of rows.results){const snapshot=JSON.parse(await decodeSnapshot(r));if(snapshot.fetchedAt!==r.fetched_at)throw Error('Archive identity mismatch');archives.push({snapshot,availableAt:r.available_at,sha256:r.sha256});}
+ const unique=new Map();
+ for(const o of observations){const k=JSON.stringify([o.lat,o.lon,o.observedAt,o.period]);if(!unique.has(k))unique.set(k,o);}
+ const pairs=[...unique.values()].map(o=>pairObservation(archives,o)).filter(Boolean);
+ return {status:pairs.length?'real-pairs-available':'blocked-no-real-pairs',archiveCount:archives.length,observations:unique.size,pairs};
+}

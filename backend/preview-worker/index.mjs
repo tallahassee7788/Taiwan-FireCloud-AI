@@ -1,6 +1,7 @@
 // Isolated preview worker foundation. No scheduled or public upstream requests.
 import {collectPreview} from '../weather/preview_cache.mjs';
 import {storeCompressedSnapshot} from './compression.mjs';
+import {archiveCurrent,pairArchived} from './forecast-evidence.mjs';
 export default {
  async fetch(request,env){
   const url=new URL(request.url);
@@ -12,6 +13,9 @@ export default {
    }
    if(url.searchParams.get('diagnostic')==='compression'){
     try{return Response.json(await withCompressionLock(env));}catch(e){return Response.json({status:'error',stage:'compression',message:String(e.message||e).slice(0,300)},{status:500});}
+   }
+   if(url.searchParams.get('diagnostic')==='pairing'){
+    try{const body=await request.json();return Response.json(await pairArchived(env.V50_CACHE,body.observations));}catch(e){return Response.json({status:'error',stage:'pairing',message:String(e.message||e).slice(0,300)},{status:500});}
    }
    let body;try{body=await request.json();}catch{return Response.json({error:'Invalid JSON'},{status:400});}
    const points=body?.points;
@@ -79,7 +83,8 @@ export async function refreshCandidate(points,previous,options={}){
  if(write.meta.changes!==1)throw Error('Refresh lock lost');
  // Current JSON remains authoritative for backwards-compatible cooldown and reads.
  const compression=await storeCompressedSnapshot(db,payload,owner);
- return {status:'stored',records:snapshot.records.length,cooldownUntil:snapshot.cooldownUntil,compression};
+ const archive=await archiveCurrent(db,payload,owner);
+ return {status:'stored',records:snapshot.records.length,cooldownUntil:snapshot.cooldownUntil,compression,archive};
  }catch(e){e.stage=stage;throw e;}finally{await db.prepare("DELETE FROM v50_lock WHERE id='refresh' AND owner=?").bind(owner).run();}
  }
 
@@ -92,6 +97,8 @@ async function withCompressionLock(env){
   if(!row)throw Error('No snapshot');
   const snapshot=JSON.parse(row.payload);
   if(!snapshot.records?.length||!Number.isFinite(snapshot.fetchedAt))return {status:'blocked-no-snapshot'};
-  return await storeCompressedSnapshot(db,row.payload,owner);
+  const compressed=await storeCompressedSnapshot(db,row.payload,owner);
+  const archive=await archiveCurrent(db,row.payload,owner);
+  return {...compressed,archive};
  }finally{await db.prepare("DELETE FROM v50_lock WHERE id='refresh' AND owner=?").bind(owner).run();}
 }

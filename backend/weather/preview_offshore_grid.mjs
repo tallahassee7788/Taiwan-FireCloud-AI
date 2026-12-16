@@ -31,9 +31,10 @@ export function coverageGrid(points,{limit=Math.min(24,Math.max(0,80-points.leng
  // Precompute coverage on demand; choose maximum missing path samples first.
  const coverage=candidates.map(q=>uncovered.map((p,i)=>distanceKm(p,q)<=radiusKm?i:-1).filter(i=>i>=0));
  const pending=new Set(uncovered.map((_,i)=>i));
+ const groups=[[0,200000],[200000,500000],[500000,800001]];
  for(let k=0;k<limit&&pending.size;k++){
   let best=-1,gain=0;
-  for(let i=0;i<candidates.length;i++){const n=coverage[i].reduce((sum,j)=>sum+Number(pending.has(j)),0);if(n>gain){gain=n;best=i;}}
+  for(let i=0;i<candidates.length;i++){const [lo,hi]=groups[k%groups.length];const n=coverage[i].reduce((sum,j)=>sum+Number(pending.has(j))*(uncovered[j].distanceM>=lo&&uncovered[j].distanceM<hi?4:1),0);if(n>gain){gain=n;best=i;}}
   if(best<0)break;
   choices.push([candidates[best].lat,candidates[best].lon]);for(const j of coverage[best])pending.delete(j);
  }
