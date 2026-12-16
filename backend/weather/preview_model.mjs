@@ -69,3 +69,32 @@ export function selectBlendedForecast(records,time){
  const values=Object.fromEntries(fields.map(k=>[k,.8*primary.values[k]+.2*g.values[k]]));
  return {...primary,values,fusion:'ecmwf80-gfs20',ecmwfWeight:.8};
 }
+
+// Use one identical event-valid-time selector for local scores and sunward paths.
+// Both forecast hours must come from the same blend; never interpolate across model fallback.
+export function forecastEventHours(time){
+ if(typeof time!=='string'||!/^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}(?::\d{2})?$/.test(time))return null;
+ const target=Date.parse(time+'+08:00');
+ if(!Number.isFinite(target))return null;
+ const lower=Math.floor(target/3600000)*3600000;
+ const local=t=>new Date(t+28800000).toISOString().slice(0,16);
+ return {hour:local(lower),nextHour:local(lower+3600000),fraction:(target-lower)/3600000};
+}
+export function selectForecastAt(records,time){
+ const hours=forecastEventHours(time);
+ if(!hours)return null;
+ const {hour,nextHour,fraction}=hours;
+ const first=selectBlendedForecast(records,hour);
+ if(!first)return null;
+ const next=fraction>0?selectBlendedForecast(records,nextHour):null;
+ const interpolated=!!next&&next.model===first.model&&next.fusion===first.fusion;
+ return {...first,values:interpolated?Object.fromEntries(Object.entries(first.values).map(([k,x])=>[k,x+(next.values[k]-x)*fraction])):first.values,forecastTime:hour,forecastTimeEnd:interpolated?nextHour:hour,temporalMethod:interpolated?'linear-hourly':fraction===0?'exact-hour':'earlier-hour-only'};
+}
+
+// Zero predicted upper cloud is not evidence that a dawn photograph will show no color.
+// Preserve the existing index and expose this blind spot until independently calibrated.
+export function cloudScoreQuality(values){
+ if(!values)return 'missing-model-data';
+ if(values.cloud_cover_mid===0&&values.cloud_cover_high===0)return 'upper-cloud-zero-unresolved';
+ return 'upper-cloud-model-proxy';
+}

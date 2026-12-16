@@ -64,5 +64,478 @@
   "georeferenced": false,
   "preEventForecastMatched": false,
   "trainingEligible": false,
-  "reason": "Screenshot evidence only; require calibrated/georeferenced imagery and prospectively issued forecast, verified observation labels; group all locations by event/date; never use concurrent/post-event imagery as pre-event predictor."
+  "reason": "Real pre-event V4 weather snapshot located; approximate positive-only photograph pairing, no verified exact geolocation or independent V5 archive for event. Satellite screenshots not calibrated/georeferenced. All observations remain research candidates, not training labels.",
+  "groundObservationCandidates": {
+    "source": "User-supplied screenshots, one Taiwan dawn event; no original photos or personal identifiers included.",
+    "candidateCount": 17,
+    "matchedApproximateRegions": 14,
+    "unresolvedAreas": [
+      "草湖寮",
+      "樹王里",
+      "淡江大橋／觀音山景觀區（拍攝位置不明）"
+    ],
+    "observedPositiveOnly": true,
+    "exactCaptureTimesMostlyUnknown": true,
+    "trainingEligible": false
+  },
+  "preEventBaselineReplay": {
+    "sourceCommit": "d63e294de839080d3e1801892003772d5fbff464",
+    "sourcePath": "frontend/weather/forecast.json",
+    "commitPublishedAt": "2026-12-15T02:55:44Z",
+    "fetchedAt": 1797303210408,
+    "sourceRecordCount": 426,
+    "sourceModel": "production shared cache; no independent V5 provenance",
+    "rows": [
+      {
+        "area": "寶山",
+        "grid": [
+          24.85,
+          121.05
+        ],
+        "approximateDistanceKm": 11,
+        "sunrise": "2026-12-16T06:33",
+        "hours": [
+          {
+            "time": "2026-12-16T06:00",
+            "cloud_cover_low": 10,
+            "cloud_cover_mid": 0,
+            "cloud_cover_high": 0,
+            "visibility": 20680,
+            "precipitation": 0,
+            "relative_humidity_2m": 84
+          },
+          {
+            "time": "2026-12-16T07:00",
+            "cloud_cover_low": 14,
+            "cloud_cover_mid": 0,
+            "cloud_cover_high": 0,
+            "visibility": 20600,
+            "precipitation": 0,
+            "relative_humidity_2m": 83
+          }
+        ],
+        "observation": "user-supplied-positive-photo",
+        "verifiedLocation": false,
+        "trainingEligible": false
+      },
+      {
+        "area": "古坑",
+        "grid": [
+          23.6,
+          120.5
+        ],
+        "approximateDistanceKm": 8,
+        "sunrise": "2026-12-16T06:32",
+        "hours": [
+          {
+            "time": "2026-12-16T06:00",
+            "cloud_cover_low": 1,
+            "cloud_cover_mid": 0,
+            "cloud_cover_high": 0,
+            "visibility": 4560,
+            "precipitation": 0,
+            "relative_humidity_2m": 82
+          },
+          {
+            "time": "2026-12-16T07:00",
+            "cloud_cover_low": 1,
+            "cloud_cover_mid": 0,
+            "cloud_cover_high": 0,
+            "visibility": 5540,
+            "precipitation": 0,
+            "relative_humidity_2m": 82
+          }
+        ],
+        "observation": "user-supplied-positive-photo",
+        "verifiedLocation": false,
+        "trainingEligible": false
+      },
+      {
+        "area": "武嶺",
+        "grid": [
+          24.1,
+          121.2
+        ],
+        "approximateDistanceKm": 9,
+        "sunrise": "2026-12-16T06:31",
+        "hours": [
+          {
+            "time": "2026-12-16T06:00",
+            "cloud_cover_low": 1,
+            "cloud_cover_mid": 0,
+            "cloud_cover_high": 0,
+            "visibility": 4560,
+            "precipitation": 0,
+            "relative_humidity_2m": 74
+          },
+          {
+            "time": "2026-12-16T07:00",
+            "cloud_cover_low": 1,
+            "cloud_cover_mid": 0,
+            "cloud_cover_high": 0,
+            "visibility": 7980,
+            "precipitation": 0,
+            "relative_humidity_2m": 68
+          }
+        ],
+        "observation": "user-supplied-positive-photo",
+        "verifiedLocation": false,
+        "trainingEligible": false
+      },
+      {
+        "area": "花蓮港",
+        "grid": [
+          24,
+          121.5
+        ],
+        "approximateDistanceKm": 14,
+        "sunrise": "2026-12-16T06:29",
+        "hours": [
+          {
+            "time": "2026-12-16T06:00",
+            "cloud_cover_low": 14,
+            "cloud_cover_mid": 0,
+            "cloud_cover_high": 0,
+            "visibility": 1100,
+            "precipitation": 0,
+            "relative_humidity_2m": 63
+          },
+          {
+            "time": "2026-12-16T07:00",
+            "cloud_cover_low": 13,
+            "cloud_cover_mid": 0,
+            "cloud_cover_high": 0,
+            "visibility": 1440,
+            "precipitation": 0,
+            "relative_humidity_2m": 63
+          }
+        ],
+        "observation": "user-supplied-positive-photo",
+        "verifiedLocation": false,
+        "trainingEligible": false
+      },
+      {
+        "area": "沙鹿",
+        "grid": [
+          24.35,
+          120.65
+        ],
+        "approximateDistanceKm": 15,
+        "sunrise": "2026-12-16T06:33",
+        "hours": [
+          {
+            "time": "2026-12-16T06:00",
+            "cloud_cover_low": 5,
+            "cloud_cover_mid": 0,
+            "cloud_cover_high": 0,
+            "visibility": 17780,
+            "precipitation": 0,
+            "relative_humidity_2m": 93
+          },
+          {
+            "time": "2026-12-16T07:00",
+            "cloud_cover_low": 4,
+            "cloud_cover_mid": 0,
+            "cloud_cover_high": 0,
+            "visibility": 21060,
+            "precipitation": 0,
+            "relative_humidity_2m": 90
+          }
+        ],
+        "observation": "user-supplied-positive-photo",
+        "verifiedLocation": false,
+        "trainingEligible": false
+      },
+      {
+        "area": "東海大學",
+        "grid": [
+          24.1,
+          120.7
+        ],
+        "approximateDistanceKm": 13,
+        "sunrise": "2026-12-16T06:32",
+        "hours": [
+          {
+            "time": "2026-12-16T06:00",
+            "cloud_cover_low": 5,
+            "cloud_cover_mid": 0,
+            "cloud_cover_high": 0,
+            "visibility": 1120,
+            "precipitation": 0,
+            "relative_humidity_2m": 93
+          },
+          {
+            "time": "2026-12-16T07:00",
+            "cloud_cover_low": 5,
+            "cloud_cover_mid": 0,
+            "cloud_cover_high": 0,
+            "visibility": 1560,
+            "precipitation": 0,
+            "relative_humidity_2m": 89
+          }
+        ],
+        "observation": "user-supplied-positive-photo",
+        "verifiedLocation": false,
+        "trainingEligible": false
+      },
+      {
+        "area": "台中車站",
+        "grid": [
+          24.1,
+          120.7
+        ],
+        "approximateDistanceKm": 5,
+        "sunrise": "2026-12-16T06:32",
+        "hours": [
+          {
+            "time": "2026-12-16T06:00",
+            "cloud_cover_low": 5,
+            "cloud_cover_mid": 0,
+            "cloud_cover_high": 0,
+            "visibility": 1120,
+            "precipitation": 0,
+            "relative_humidity_2m": 93
+          },
+          {
+            "time": "2026-12-16T07:00",
+            "cloud_cover_low": 5,
+            "cloud_cover_mid": 0,
+            "cloud_cover_high": 0,
+            "visibility": 1560,
+            "precipitation": 0,
+            "relative_humidity_2m": 89
+          }
+        ],
+        "observation": "user-supplied-positive-photo",
+        "verifiedLocation": false,
+        "trainingEligible": false
+      },
+      {
+        "area": "頭份",
+        "grid": [
+          24.6,
+          120.85
+        ],
+        "approximateDistanceKm": 12,
+        "sunrise": "2026-12-16T06:33",
+        "hours": [
+          {
+            "time": "2026-12-16T06:00",
+            "cloud_cover_low": 16,
+            "cloud_cover_mid": 0,
+            "cloud_cover_high": 0,
+            "visibility": 5120,
+            "precipitation": 0,
+            "relative_humidity_2m": 85
+          },
+          {
+            "time": "2026-12-16T07:00",
+            "cloud_cover_low": 13,
+            "cloud_cover_mid": 0,
+            "cloud_cover_high": 0,
+            "visibility": 6620,
+            "precipitation": 0,
+            "relative_humidity_2m": 84
+          }
+        ],
+        "observation": "user-supplied-positive-photo",
+        "verifiedLocation": false,
+        "trainingEligible": false,
+        "reportedCaptureWindow": "06:25–06:30"
+      },
+      {
+        "area": "二萬平",
+        "grid": [
+          23.6,
+          120.75
+        ],
+        "approximateDistanceKm": 11,
+        "sunrise": "2026-12-16T06:31",
+        "hours": [
+          {
+            "time": "2026-12-16T06:00",
+            "cloud_cover_low": 1,
+            "cloud_cover_mid": 0,
+            "cloud_cover_high": 0,
+            "visibility": 53300,
+            "precipitation": 0,
+            "relative_humidity_2m": 59
+          },
+          {
+            "time": "2026-12-16T07:00",
+            "cloud_cover_low": 0,
+            "cloud_cover_mid": 0,
+            "cloud_cover_high": 0,
+            "visibility": 53240,
+            "precipitation": 0,
+            "relative_humidity_2m": 60
+          }
+        ],
+        "observation": "user-supplied-positive-photo",
+        "verifiedLocation": false,
+        "trainingEligible": false
+      },
+      {
+        "area": "淡水",
+        "grid": [
+          25.1,
+          121.45
+        ],
+        "approximateDistanceKm": 8,
+        "sunrise": "2026-12-16T06:31",
+        "hours": [
+          {
+            "time": "2026-12-16T06:00",
+            "cloud_cover_low": 95,
+            "cloud_cover_mid": 0,
+            "cloud_cover_high": 0,
+            "visibility": 24200,
+            "precipitation": 0,
+            "relative_humidity_2m": 83
+          },
+          {
+            "time": "2026-12-16T07:00",
+            "cloud_cover_low": 72,
+            "cloud_cover_mid": 0,
+            "cloud_cover_high": 0,
+            "visibility": 24200,
+            "precipitation": 0,
+            "relative_humidity_2m": 84
+          }
+        ],
+        "observation": "user-supplied-positive-photo",
+        "verifiedLocation": false,
+        "trainingEligible": false
+      },
+      {
+        "area": "龍岡",
+        "grid": [
+          24.85,
+          121.3
+        ],
+        "approximateDistanceKm": 10,
+        "sunrise": "2026-12-16T06:31",
+        "hours": [
+          {
+            "time": "2026-12-16T06:00",
+            "cloud_cover_low": 58,
+            "cloud_cover_mid": 0,
+            "cloud_cover_high": 0,
+            "visibility": 16400,
+            "precipitation": 0,
+            "relative_humidity_2m": 85
+          },
+          {
+            "time": "2026-12-16T07:00",
+            "cloud_cover_low": 58,
+            "cloud_cover_mid": 0,
+            "cloud_cover_high": 0,
+            "visibility": 16540,
+            "precipitation": 0,
+            "relative_humidity_2m": 84
+          }
+        ],
+        "observation": "user-supplied-positive-photo",
+        "verifiedLocation": false,
+        "trainingEligible": false
+      },
+      {
+        "area": "硬漢嶺",
+        "grid": [
+          25.1,
+          121.45
+        ],
+        "approximateDistanceKm": 5,
+        "sunrise": "2026-12-16T06:31",
+        "hours": [
+          {
+            "time": "2026-12-16T06:00",
+            "cloud_cover_low": 95,
+            "cloud_cover_mid": 0,
+            "cloud_cover_high": 0,
+            "visibility": 24200,
+            "precipitation": 0,
+            "relative_humidity_2m": 83
+          },
+          {
+            "time": "2026-12-16T07:00",
+            "cloud_cover_low": 72,
+            "cloud_cover_mid": 0,
+            "cloud_cover_high": 0,
+            "visibility": 24200,
+            "precipitation": 0,
+            "relative_humidity_2m": 84
+          }
+        ],
+        "observation": "user-supplied-positive-photo",
+        "verifiedLocation": false,
+        "trainingEligible": false
+      },
+      {
+        "area": "暨南大學",
+        "grid": [
+          24,
+          121
+        ],
+        "approximateDistanceKm": 9,
+        "sunrise": "2026-12-16T06:31",
+        "hours": [
+          {
+            "time": "2026-12-16T06:00",
+            "cloud_cover_low": 2,
+            "cloud_cover_mid": 0,
+            "cloud_cover_high": 0,
+            "visibility": 5780,
+            "precipitation": 0,
+            "relative_humidity_2m": 75
+          },
+          {
+            "time": "2026-12-16T07:00",
+            "cloud_cover_low": 0,
+            "cloud_cover_mid": 0,
+            "cloud_cover_high": 0,
+            "visibility": 48120,
+            "precipitation": 0,
+            "relative_humidity_2m": 71
+          }
+        ],
+        "observation": "user-supplied-positive-photo",
+        "verifiedLocation": false,
+        "trainingEligible": false
+      },
+      {
+        "area": "新竹車站",
+        "grid": [
+          24.85,
+          121.05
+        ],
+        "approximateDistanceKm": 10,
+        "sunrise": "2026-12-16T06:33",
+        "hours": [
+          {
+            "time": "2026-12-16T06:00",
+            "cloud_cover_low": 10,
+            "cloud_cover_mid": 0,
+            "cloud_cover_high": 0,
+            "visibility": 20680,
+            "precipitation": 0,
+            "relative_humidity_2m": 84
+          },
+          {
+            "time": "2026-12-16T07:00",
+            "cloud_cover_low": 14,
+            "cloud_cover_mid": 0,
+            "cloud_cover_high": 0,
+            "visibility": 20600,
+            "precipitation": 0,
+            "relative_humidity_2m": 83
+          }
+        ],
+        "observation": "user-supplied-positive-photo",
+        "verifiedLocation": false,
+        "trainingEligible": false
+      }
+    ],
+    "trainingEligible": false
+  }
 }
