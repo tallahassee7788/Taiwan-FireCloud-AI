@@ -1721,3 +1721,25 @@ jobs:
           assert 'result["forecast_eligible"]' in s
           print('Collector static contract PASS; real frame pair still required')
           PY
+
+  satellite-live-collection:
+    if: github.event_name == 'push' && contains(github.event.head_commit.message, '[satellite-live-preview]')
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v5
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.11'
+      - run: pip install numpy opencv-python-headless pillow
+      - name: Acquire real satellite frame within existing budget and solar window
+        env:
+          CWA_API_KEY: ${{ secrets.CWA_API_KEY }}
+          SATELLITE_SCHEDULED: 'true'
+        run: python backend/weather/satellite_collect.py
+      - name: Preserve acquisition evidence
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: preview-satellite-live-evidence
+          path: frontend/satellite/motion/
