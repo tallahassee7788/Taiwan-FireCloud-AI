@@ -1655,3 +1655,33 @@ jobs:
         with:
           name: v50-historical-research-model
           path: ${{ runner.temp }}/historical-research-model/
+
+  offshore-gap-regression:
+    if: github.event_name == 'push' && github.ref == 'refs/heads/test/v5.0-preview' && contains(github.event.head_commit.message, '[offshore-gap-test]')
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v5
+      - uses: actions/setup-node@v6
+        with:
+          node-version: '22'
+      - name: Verify live shared cache gap planning and quota protection
+        run: |
+          node --input-type=module <<'JS'
+          import assert from 'node:assert/strict';
+          import {planOffshoreGaps,supplementOffshore} from './backend/weather/preview_offshore_gap.mjs';
+          const now=Date.now(),time=new Date(Math.ceil(now/3600000)*3600000+28800000).toISOString().slice(0,16);
+          const response=await fetch('https://taiwan-firecloud-v50-preview.pages.dev/preview/shared-cache/forecast.json',{signal:AbortSignal.timeout(20000)});
+          assert(response.ok);
+          const shared=await response.json();
+          assert(shared.fetched<=now&&now-shared.fetched<=43200000);
+          const events=[[25.1,121.45],[23.85,120.35],[22.85,120.25],[22.04,121.55]].flatMap(([lat,lon])=>[110,250].map(azimuth=>({lat,lon,azimuth,elevation:0,time})));
+          const points=planOffshoreGaps(null,shared,events,now);
+          assert.equal(new Set(points.map(p=>p.join(','))).size,points.length);
+          assert.deepEqual(planOffshoreGaps(null,shared,[...events,...events],now),points);
+          let calls=0;
+          const result=await supplementOffshore(null,shared,events,{now,reserve:async()=>false,fetcher:async()=>{calls++;throw Error('Unexpected provider request')}});
+          assert.equal(calls,0);
+          assert(['blocked-quota','blocked-point-budget','no-gaps'].includes(result.status));
+          console.log(JSON.stringify({status:'live-gap-planning-and-quota-guard-pass',points,providerCalls:calls,coverageVerified:false}));
+          JS
