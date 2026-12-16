@@ -387,39 +387,74 @@ jobs:
           const mapV5=L.map('map-v5').setView(map.getCenter(),map.getZoom());
           L.tileLayer('https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png',{attribution:'&copy; OpenStreetMap contributors',maxZoom:18}).addTo(mapV5);
           let v50Snapshot=null,v50Adapter=null,v50Screen=null,v50Curve=null,v50LowCloud=null,v50Selected=null,v50Popup=null;
+          const popupGrade=n=>!Number.isFinite(n)?'未知':n>=90?'極高':n>=80?'很高':n>=60?'高':n>=40?'普通':n>=20?'偏低':'極低';
+          const popupScore=n=>Number.isFinite(n)?n+' / 100':'無資料';
+          function comparisonPopupSize(){
+            const a=map.getSize(),b=mapV5.getSize();
+            return {width:Math.max(100,Math.min(310,a.x-84,b.x-84)),height:Math.max(100,Math.min(300,a.y-100,b.y-100))};
+          }
+          function comparisonPopupOptions(version){
+            const {width,height}=comparisonPopupSize();
+            return {minWidth:width,maxWidth:width,maxHeight:height,autoPan:version==='V4.9.5',autoPanPadding:[36,15],className:'compare-point-popup '+(version==='V4.9.5'?'v49-point-popup':'v50-point-popup')};
+          }
+          function comparisonPopup(version,ll,x){
+            const root=document.createElement('div');
+            root.className='comparison-popup-body';
+            root.style.cssText='font-size:12px;line-height:1.55;color:#253142;overflow-wrap:anywhere;height:'+comparisonPopupSize().height+'px;overflow-y:auto;overflow-x:hidden;box-sizing:border-box;padding-right:5px';
+            const row=(key,label,value)=>{const el=document.createElement('div');el.dataset.field=key;const b=document.createElement('b');b.textContent=label+'：';el.append(b,document.createTextNode(value??'無資料'));root.append(el);};
+            const sep=()=>{const hr=document.createElement('hr');hr.style.cssText='border:0;border-top:1px solid #ddd;margin:7px 0';root.append(hr);};
+            const title=document.createElement('b');title.dataset.field='score';title.style.cssText='font-size:14px;color:#b92323;display:block';title.textContent=version+' 火燒雲預測指數：'+popupScore(x.score)+'｜'+popupGrade(x.score);root.append(title);
+            row('location','位置',ll.lat.toFixed(4)+', '+ll.lng.toFixed(4));
+            row('sample','取樣方式',x.sample);
+            row('sunrise','日出',x.sunrise);row('sunset','日落',x.sunset);row('azimuth','太陽方位',x.azimuth);
+            row('clear','晨昏完整度指數',x.clear);sep();
+            row('weather','天氣概況',x.weather);row('wind','風速',x.wind);row('probability','降雨機率',x.probability);
+            row('cloud','低／中／高雲',x.cloud);row('visibility','能見度',x.visibility);row('humidity','濕度',x.humidity);row('rain','降水',x.rain);sep();
+            row('model','模型來源',x.model);row('path','光路覆蓋',x.path);row('screen','遮蔽來源',x.screen);row('limitation','預報限制',x.limitation);sep();
+            row('advice','攝影建議',x.advice);
+            const brief=document.createElement('div');brief.dataset.cloudBrief='';brief.dataset.field='sea';brief.style.cssText='border-top:1px solid #ddd;margin-top:7px;padding-top:7px';brief.textContent='雲海預報：共用探空資料尚未取得';root.append(brief);
+            const button=document.createElement('button');button.type='button';button.dataset.soundingOpen='';button.dataset.field='sounding';button.textContent='查看共用探空預報圖';button.style.cssText='margin-top:8px;color:#fff;background:#2563eb;border:0;border-radius:5px;padding:7px';root.append(button);
+            if(version==='V5.0')button.onclick=()=>map.getContainer().querySelector('[data-sounding-open]')?.click();
+            return root;
+          }
+          function mirrorComparisonCloud(){
+            const left=map.getContainer().querySelector('[data-cloud-brief]'),right=mapV5.getContainer().querySelector('[data-cloud-brief]');
+            if(left&&right)right.replaceChildren(...Array.from(left.childNodes,n=>n.cloneNode(true)));
+          }
           function showV50Popup(ll){
             if(!ll)return;
             v50Selected=ll;
             const p=(Array.isArray(latest)?latest:[]).slice().sort((a,b)=>Math.hypot(a.lat-ll.lat,(a.lon-ll.lng)*.91)-Math.hypot(b.lat-ll.lat,(b.lon-ll.lng)*.91))[0];
-            const root=document.createElement('div');root.style.cssText='font-size:12px;line-height:1.55;color:#253142;overflow-wrap:anywhere';
-            const line=(label,value,em=false)=>{const el=document.createElement(em?'b':'div');el.textContent=label+value;if(em)el.style.cssText='font-size:14px;color:#b92323;display:block';root.append(el);};
-            line('V5.0 火燒雲預測指數：','—',true);
-            line('位置：',ll.lat.toFixed(4)+', '+ll.lng.toFixed(4));
-            if(!p||Math.hypot(p.lat-ll.lat,(p.lon-ll.lng)*.91)>.60||!v50Snapshot||!v50Adapter){
-              line('資料狀態：','附近無有效獨立取樣，請更新預報');
-            }else{
-              const path=v50Screen?.(v50Snapshot,{lat:p.lat,lon:p.lon,time:p.event,azimuth:p.az,elevation:0},{shared:{points,data,fetched}});
-              const transmission=Number.isFinite(path?.transmission)?path.transmission:Number.isFinite(p.block)?1-p.block*shade.value/100:null;
-              const r=v50Adapter(v50Snapshot,[{lat:p.lat,lon:p.lon,time:p.event,transmission}])[0];
-              const v=r?.values;
-              root.firstChild.textContent='V5.0 火燒雲預測指數：'+(Number.isFinite(r?.score)?r.score+' / 100':'無有效資料');
-              line('V4.9.5 最近網格：',Number.isFinite(p.s)?p.s+' / 100':'未知');
-              line('模型：',r?.fusion==='ecmwf80-gfs20'?'ECMWF 80% / GFS 20%（實驗）':r?.fusion==='ecmwf-only'?'ECMWF（無 GFS 同時段）':r?.fusion==='gfs-fallback'?'GFS 備援':'未知');
-              line('晨昏時刻：',p.event.replace('T',' '));
-              line('太陽方位：',Number.isFinite(p.az)?p.az.toFixed(1)+'°':'未知');
-              line('800 km 光路：',path?Math.round(path.coverage*100)+'%（獨立 '+Math.round(path.independentCoverage*100)+'%）':'未知');
-              line('遮蔽來源：',Number.isFinite(path?.transmission)?path.sharedCoverage>0?'獨立＋V4 唯讀遠海快取（代理）':'獨立光路（代理）':Number.isFinite(transmission)?'V4.9.5 遮蔽備援（非獨立光路）':'未知');
-              if(v50LowCloud&&v50Screen&&v&&v.cloud_cover_low>0){
-                const cloudPath=v50Screen(v50Snapshot,{lat:p.lat,lon:p.lon,time:p.event,azimuth:p.az,elevation:-0.83,observerAltitude:1000},{shared:{points,data,fetched}});
-                const research=v50LowCloud(v,cloudPath);
-                line('低雲受光研究：',Number.isFinite(research.score)?research.score+' / 100（1 km 假設雲高度；未校準，不計入預測）':'資料不足');
+            const x={sample:'最近獨立預報網格',clear:'V5.0 尚未計算',weather:'V5.0 未提供',wind:'V5.0 未提供',probability:'V5.0 未提供',model:'獨立預報資料不足',advice:'資料不足，請以實際天空為準'};
+            if(p&&Math.hypot(p.lat-ll.lat,(p.lon-ll.lng)*.91)<=.60){
+              const sharedRow=data?.[p.index],d=sharedRow?.daily,idx=d?.time?.indexOf(p.event.slice(0,10))??-1,fmt=t=>t?t.replace('T',' '):'無資料';
+              x.sunrise=fmt(d?.sunrise?.[idx]);x.sunset=fmt(d?.sunset?.[idx]);x.azimuth=Number.isFinite(p.az)?p.az.toFixed(1)+'°':'未知';
+              const h=sharedRow?.hourly,ms=Date.parse(p.event+'+08:00');
+              if(h?.time?.length){
+                const k=h.time.reduce((best,t,i)=>Math.abs(Date.parse(t+'+08:00')-ms)<Math.abs(Date.parse(h.time[best]+'+08:00')-ms)?i:best,0);
+                const wc=h.weather_code?.[k],weather=wc==null?'無資料':wc===0?'晴朗':wc<=2?'晴時多雲':wc===3?'陰天':wc<=48?'霧':wc<=57?'毛毛雨':wc<=67?'雨':wc<=77?'雪':wc<=82?'陣雨':wc<=86?'陣雪':'雷雨';
+                const val=(key,unit)=>Number.isFinite(h[key]?.[k])?h[key][k]+unit:'無資料';
+                x.weather=weather+'｜'+val('temperature_2m','°C')+'（V4 參考）';x.wind=val('wind_speed_10m',' km/h')+'（V4 參考）';x.probability=val('precipitation_probability','%')+'（V4 參考）';
               }
-              if(r?.scoreQuality==='upper-cloud-zero-unresolved')line('預報限制：','模式中高雲為 0；低雲受光尚未驗證，低分不代表不會出現晨霞。');
-              if(v){line('低／中／高雲：',[v.cloud_cover_low,v.cloud_cover_mid,v.cloud_cover_high].map(x=>x.toFixed(0)).join(' / ')+'%');line('能見度：',(v.visibility/1000).toFixed(1)+' km｜濕度 '+v.relative_humidity_2m.toFixed(0)+'%');line('降水：',v.precipitation.toFixed(1)+' mm');}
-              line('攝影建議：',!Number.isFinite(r?.score)?'資料不足，請以實際天空為準':r.score>=60?'可優先考慮開闊地點':r.score>=40?'出發前再次確認雲況':'建議保留彈性');
+              if(v50Snapshot&&v50Adapter){
+                const path=v50Screen?.(v50Snapshot,{lat:p.lat,lon:p.lon,time:p.event,azimuth:p.az,elevation:0},{shared:{points,data,fetched}});
+                const transmission=Number.isFinite(path?.transmission)?path.transmission:Number.isFinite(p.block)?1-p.block*shade.value/100:null;
+                const r=v50Adapter(v50Snapshot,[{lat:p.lat,lon:p.lon,time:p.event,transmission}])[0],v=r?.values;
+                x.score=r?.score;x.model=r?.fusion==='ecmwf80-gfs20'?'ECMWF 80% / GFS 20%（實驗）':r?.fusion==='ecmwf-only'?'ECMWF（無 GFS 同時段）':r?.fusion==='gfs-fallback'?'GFS 備援':'未知';
+                x.path=path?'800 km｜'+Math.round(path.coverage*100)+'%（獨立 '+Math.round(path.independentCoverage*100)+'%）':'未知';
+                x.screen=Number.isFinite(path?.transmission)?path.sharedCoverage>0?'獨立＋V4 唯讀遠海快取（代理）':'獨立光路（代理）':Number.isFinite(transmission)?'V4.9.5 遮蔽備援（非獨立）':'未知';
+                if(v){x.cloud=[v.cloud_cover_low,v.cloud_cover_mid,v.cloud_cover_high].map(n=>n.toFixed(0)).join(' / ')+'%';x.visibility=(v.visibility/1000).toFixed(1)+' km';x.humidity=v.relative_humidity_2m.toFixed(0)+'%';x.rain=v.precipitation.toFixed(1)+' mm';}
+                x.limitation=r?.scoreQuality==='upper-cloud-zero-unresolved'?'中高雲為 0，低雲受光未驗證':'最近網格比較；實驗模型未校準';
+                if(v50LowCloud&&v50Screen&&v&&v.cloud_cover_low>0){
+                  const cloudPath=v50Screen(v50Snapshot,{lat:p.lat,lon:p.lon,time:p.event,azimuth:p.az,elevation:-0.83,observerAltitude:1000},{shared:{points,data,fetched}});
+                  const research=v50LowCloud(v,cloudPath);
+                  if(Number.isFinite(research.score))x.limitation+='；低雲研究 '+research.score+' / 100（未計入）';
+                }
+                x.advice=!Number.isFinite(r?.score)?'資料不足，請以實際天空為準':r.score>=60?'可優先考慮開闊地點':r.score>=40?'出發前再次確認雲況':'建議保留彈性';
+              }
             }
-            if(!v50Popup)v50Popup=L.popup({maxWidth:Math.max(120,Math.min(320,mapV5.getSize().x-80)),minWidth:Math.min(180,Math.max(100,mapV5.getSize().x-80)),maxHeight:Math.max(100,Math.min(320,mapV5.getSize().y-100)),autoPan:false,className:'v50-point-popup'});
-            v50Popup.setLatLng(ll).setContent(root).openOn(mapV5);
+            v50Popup=L.popup(comparisonPopupOptions('V5.0')).setLatLng(ll).setContent(comparisonPopup('V5.0',ll,x)).openOn(mapV5);
+            mirrorComparisonCloud();
           }
           function showV50Curve(samples){
             const el=document.getElementById('v5-shooting');if(!el)return;
@@ -463,7 +498,13 @@ jobs:
           assert 'function inspect(ll){' in s
           s=s.replace('function inspect(ll){','function inspect(ll){queueMicrotask(()=>showV50Popup(ll));',1)
           # Preview-only popup sizing and safe offline sounding behavior.
-          s=s.replace('maxWidth:320,minWidth:210,','maxWidth:Math.max(120,Math.min(320,map.getSize().x-100)),minWidth:Math.min(180,Math.max(100,map.getSize().x-100)),autoPanPadding:[45,15],')
+          old_popup=next(line for line in s.splitlines() if "L.popup({maxWidth:320,minWidth:210," in line)
+          s=s.replace(old_popup,""" L.popup(comparisonPopupOptions('V4.9.5')).setLatLng(ll).setContent(comparisonPopup('V4.9.5',ll,{score:index,sample:'點位加權內插',sunrise:fmt(d.sunrise[idx]),sunset:fmt(d.sunset[idx]),azimuth:az.toFixed(1)+'°',clear:popupScore(sunClear),weather:weather+'｜'+val('temperature_2m','°C'),wind:val('wind_speed_10m',' km/h'),probability:val('precipitation_probability','%'),cloud:p.v.slice(0,3).join(' / ')+'%',visibility:(p.v[3]/1000).toFixed(1)+' km',humidity:p.v[5]+'%',rain:p.v[4]+' mm',model:'V4.9.5 正式演算法',path:'300 km｜'+valid.length+' / 4 取樣',screen:block===null?'無資料':'遠方雲遮蔽代理 '+Math.round(block*100)+'%',limitation:'光路為近似分析',advice})).openOn(map);""")
+          s=s.replace("function syncCloudPopup(){","function syncCloudPopup(){syncCloudPopupV4();mirrorComparisonCloud();} function syncCloudPopupV4(){",1)
+          for message in ('尚無預報，請先取得氣象資料。','超出有效氣象取樣範圍。'):
+            old="analysis.innerHTML=heading+'<p>"+message+"</p>';return;"
+            assert old in s
+            s=s.replace(old,"analysis.innerHTML=heading+'<p>"+message+"</p>';L.popup(comparisonPopupOptions('V4.9.5')).setLatLng(ll).setContent(comparisonPopup('V4.9.5',ll,{sample:'無有效取樣',model:'V4.9.5 正式演算法',limitation:'"+message+"',advice:'資料不足'})).openOn(map);return;",1)
           s=s.replace("syncCloudPopup();queueSounding();", "syncCloudPopup();")
           s=s.replace("map.on('popupclose',e=>{", "map.on('popupclose',e=>{map.getContainer().classList.remove('preview-popup-open');")
           s=s.replace("map.on('popupopen',e=>{", "map.on('popupopen',e=>{map.getContainer().classList.add('preview-popup-open');")
@@ -1294,6 +1335,13 @@ jobs:
               await page.locator('.gps-search input').fill('23.499492, 119.674072');
               await page.locator('.gps-search button').click();
               await page.waitForFunction(()=>document.querySelector('#map-v5 .v50-point-popup')?.textContent.includes('23.4995'));
+              const left=page.locator('#map .v49-point-popup .comparison-popup-body'),right=page.locator('#map-v5 .v50-point-popup .comparison-popup-body');
+              await left.waitFor({state:'visible'});
+              const labels=el=>Array.from(el.querySelectorAll('[data-field]'),n=>n.dataset.field);
+              assert.deepEqual(await left.evaluate(labels),await right.evaluate(labels));
+              const a=await left.boundingBox(),b=await right.boundingBox();
+              assert.ok(a&&b&&Math.abs(a.width-b.width)<=2&&Math.abs(a.height-b.height)<=2,'Comparison popup sizes must match');
+              console.log('Identical popup fields and dimensions PASS',viewport.width,a.width,a.height);
               console.log('V5 independent popup and GPS popup PASS',viewport.width);
               await page.waitForTimeout(1500);
               assert.deepEqual(errors,[]);
