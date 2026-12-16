@@ -50,4 +50,5 @@ const pairs=obs.map(o=>{
 await sql("CREATE TABLE IF NOT EXISTS v50_historical_research_pairs (id TEXT PRIMARY KEY,payload TEXT NOT NULL)");
 for(const p of pairs)await sql('INSERT INTO v50_historical_research_pairs VALUES(?,?) ON CONFLICT(id) DO UPDATE SET payload=excluded.payload',[p.id,JSON.stringify(p)]);
 const stored=await sql('SELECT id,payload FROM v50_historical_research_pairs');for(const p of pairs)assert.equal(stored.find(x=>x.id===p.id)?.payload,JSON.stringify(p));
+fs.writeFileSync(process.env.RUNNER_TEMP+'/v50-historical-research.json',JSON.stringify(pairs));
 console.log(JSON.stringify({status:'historical-research-roundtrip-pass',observations:obs.length,paired:pairs.filter(p=>p.status==='historical-research-paired').length,providerCalls,uniquePoints:points.length,formalTrainingEligible:0,details:pairs.map(p=>({id:p.id,status:p.status,maxDistanceKm:p.maxDistanceKm}))}));
