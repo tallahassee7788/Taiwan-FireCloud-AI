@@ -12,8 +12,9 @@ const rows=observations.map(o=>{
  assert((o.lat===null&&o.lon===null)||([o.lat,o.lon].every(Number.isFinite)&&o.lat>=21.1&&o.lat<=27.1&&o.lon>=117.4&&o.lon<=123));
  return {id:o.id,eventId:batch.eventId,observedAt:at,lat:o.lat,lon:o.lon,metadataStatus:o.metadataStatus,payload:JSON.stringify(o)};
 });
-assert.equal(rows.filter(r=>r.lat!==null).length,7);
-if(process.argv.includes('--validate-only')){console.log('Candidate validation PASS: 15 timestamps, 7 user-confirmed locations, 0 training-approved');process.exit(0);}
+assert.equal(rows.filter(r=>r.lat!==null).length,batch.summary.userConfirmedCoordinateCount);
+assert.equal(rows.length,batch.summary.candidates);
+if(process.argv.includes('--validate-only')){console.log('Candidate validation PASS:',JSON.stringify({timestamps:rows.length,userConfirmedLocations:rows.filter(r=>r.lat!==null).length,trainingApproved:0}));process.exit(0);}
 const {CLOUDFLARE_API_TOKEN,CLOUDFLARE_ACCOUNT_ID}=process.env;
 assert(CLOUDFLARE_API_TOKEN&&CLOUDFLARE_ACCOUNT_ID);
 const root='https://api.cloudflare.com/client/v4/accounts/'+CLOUDFLARE_ACCOUNT_ID+'/d1/database';

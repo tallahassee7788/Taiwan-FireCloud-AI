@@ -1,11 +1,11 @@
 {
   "eventId": "2026-12-16-sunrise-chat-batch",
   "timezone": "Asia/Taipei",
-  "status": "partially-completed-user-confirmed-candidates",
+  "status": "user-confirmed-metadata-candidates",
   "source": "User-supplied image reports; location/time and visual intensity transcribed from conversation, not independently verified.",
   "trainingEligible": false,
   "notes": [
-    "All 15 observation times recorded; 7 capture coordinates supplied directly by user with minute precision, 8 positions unconfirmed. Do not infer seconds from minute-only reports.",
+    "All 15 observation times and capture coordinates supplied or confirmed by user; capture time precision is recorded per observation. Do not infer seconds from minute-only reports.",
     "User-confirmed metadata is not independent image verification or a reviewed 0–5 intensity grade.",
     "Negative labels are instantaneous only; not evidence of no dawn event.",
     "Images are not redistributed; intensity is subjective and may reflect processing.",
@@ -56,13 +56,41 @@
       "id": "dec16-chat-02",
       "area": "雲林（朝玉山）",
       "observedAt": "2026-12-16T06:21:00+08:00",
-      "lat": null,
-      "lon": null,
+      "lat": 23.66529,
+      "lon": 120.322554,
       "intensityVisual0to10": 9.5,
       "label": "positive",
       "verified": false,
       "trainingEligible": false,
-      "metadataStatus": "missing-confirmed-coordinates"
+      "metadataStatus": "user-confirmed-time-and-location",
+      "timePrecision": "minute",
+      "coordinateSource": "user-confirmed capture site",
+      "period": "sunrise",
+      "researchGrade": "B-candidate-approximate-shared-context",
+      "formalEligibilityReason": "No verified independent pre-event archive; shared native grid exceeds 5 km; visual grade not independently reviewed",
+      "historicalContext": {
+        "grid": [
+          23.585236,
+          120.25289
+        ],
+        "requestedGrid": [
+          23.6,
+          120.25
+        ],
+        "distanceKm": 11.38447991827869,
+        "validTime": "2026-12-16T06:00:00+08:00",
+        "offsetMinutes": 21,
+        "fields": {
+          "cloud_cover_low": 0,
+          "cloud_cover_mid": 0,
+          "cloud_cover_high": 0,
+          "visibility": 21720,
+          "precipitation": 0,
+          "relative_humidity_2m": 93
+        },
+        "status": "approximate-research-only",
+        "trainingEligible": false
+      }
     },
     {
       "id": "dec16-chat-03",
@@ -148,13 +176,41 @@
       "id": "dec16-chat-05",
       "area": "宜蘭",
       "observedAt": "2026-12-16T06:52:30+08:00",
-      "lat": null,
-      "lon": null,
+      "lat": 24.801395,
+      "lon": 121.805652,
       "intensityVisual0to10": 0,
       "label": "point-negative",
       "verified": false,
       "trainingEligible": false,
-      "metadataStatus": "missing-confirmed-coordinates"
+      "metadataStatus": "user-confirmed-time-and-location",
+      "timePrecision": "second",
+      "coordinateSource": "user-confirmed capture site",
+      "period": "sunrise",
+      "researchGrade": "B-candidate-approximate-shared-context",
+      "formalEligibilityReason": "No verified independent pre-event archive; shared native grid exceeds 5 km; visual grade not independently reviewed",
+      "historicalContext": {
+        "grid": [
+          24.850615,
+          121.80451
+        ],
+        "requestedGrid": [
+          24.85,
+          121.8
+        ],
+        "distanceKm": 5.474227605473337,
+        "validTime": "2026-12-16T07:00:00+08:00",
+        "offsetMinutes": 7.5,
+        "fields": {
+          "cloud_cover_low": 100,
+          "cloud_cover_mid": 8,
+          "cloud_cover_high": 0,
+          "visibility": 4060,
+          "precipitation": 0.4,
+          "relative_humidity_2m": 97
+        },
+        "status": "approximate-research-only",
+        "trainingEligible": false
+      }
     },
     {
       "id": "dec16-chat-06",
@@ -320,73 +376,241 @@
       "id": "dec16-chat-10",
       "area": "桃園大園",
       "observedAt": "2026-12-16T06:23:00+08:00",
-      "lat": null,
-      "lon": null,
+      "lat": 25.068137,
+      "lon": 121.186746,
       "intensityVisual0to10": 9.5,
       "label": "positive",
       "verified": false,
       "trainingEligible": false,
-      "metadataStatus": "missing-confirmed-coordinates"
+      "metadataStatus": "user-confirmed-time-and-location",
+      "timePrecision": "minute",
+      "coordinateSource": "user-confirmed capture site",
+      "period": "sunrise",
+      "researchGrade": "B-candidate-approximate-shared-context",
+      "formalEligibilityReason": "No verified independent pre-event archive; shared native grid exceeds 5 km; visual grade not independently reviewed",
+      "historicalContext": {
+        "grid": [
+          24.99121,
+          121.09795
+        ],
+        "requestedGrid": [
+          25,
+          121
+        ],
+        "distanceKm": 12.377698630650627,
+        "validTime": "2026-12-16T06:00:00+08:00",
+        "offsetMinutes": 23,
+        "fields": {
+          "cloud_cover_low": 19,
+          "cloud_cover_mid": 0,
+          "cloud_cover_high": 0,
+          "visibility": 21220,
+          "precipitation": 0,
+          "relative_humidity_2m": 82
+        },
+        "status": "approximate-research-only",
+        "trainingEligible": false
+      }
     },
     {
       "id": "dec16-chat-11",
       "area": "彰化埔鹽",
       "observedAt": "2026-12-16T06:21:00+08:00",
-      "lat": null,
-      "lon": null,
+      "lat": 23.991058,
+      "lon": 120.462516,
       "intensityVisual0to10": 8,
       "label": "positive",
       "verified": false,
       "trainingEligible": false,
-      "metadataStatus": "missing-confirmed-coordinates"
+      "metadataStatus": "user-confirmed-time-and-location",
+      "timePrecision": "minute",
+      "coordinateSource": "user-confirmed capture site",
+      "period": "sunrise",
+      "researchGrade": "B-candidate-approximate-shared-context",
+      "formalEligibilityReason": "No verified independent pre-event archive; shared native grid exceeds 5 km; visual grade not independently reviewed",
+      "historicalContext": {
+        "grid": [
+          24.007029,
+          120.540825
+        ],
+        "requestedGrid": [
+          24,
+          120.5
+        ],
+        "distanceKm": 8.15063599041336,
+        "validTime": "2026-12-16T06:00:00+08:00",
+        "offsetMinutes": 21,
+        "fields": {
+          "cloud_cover_low": 0,
+          "cloud_cover_mid": 0,
+          "cloud_cover_high": 0,
+          "visibility": 13880,
+          "precipitation": 0,
+          "relative_humidity_2m": 98
+        },
+        "status": "approximate-research-only",
+        "trainingEligible": false
+      }
     },
     {
       "id": "dec16-chat-12",
       "area": "台東華源曙光觀景台",
       "observedAt": "2026-12-16T06:02:06+08:00",
-      "lat": null,
-      "lon": null,
+      "lat": 22.6549218,
+      "lon": 121.0203117,
       "intensityVisual0to10": 1,
       "label": "point-negative",
       "verified": false,
       "trainingEligible": false,
-      "metadataStatus": "missing-confirmed-coordinates"
+      "metadataStatus": "user-confirmed-time-and-location",
+      "timePrecision": "second",
+      "coordinateSource": "user-confirmed capture site",
+      "period": "sunrise",
+      "researchGrade": "B-candidate-approximate-shared-context",
+      "formalEligibilityReason": "No verified independent pre-event archive; shared native grid exceeds 5 km; visual grade not independently reviewed",
+      "historicalContext": {
+        "grid": [
+          22.601053,
+          120.93458
+        ],
+        "requestedGrid": [
+          22.6,
+          120.85
+        ],
+        "distanceKm": 10.644418145675031,
+        "validTime": "2026-12-16T06:00:00+08:00",
+        "offsetMinutes": 2.1,
+        "fields": {
+          "cloud_cover_low": 74,
+          "cloud_cover_mid": 0,
+          "cloud_cover_high": 1,
+          "visibility": 380,
+          "precipitation": 0,
+          "relative_humidity_2m": 77
+        },
+        "status": "approximate-research-only",
+        "trainingEligible": false
+      }
     },
     {
       "id": "dec16-chat-13",
       "area": "台東金崙大橋",
       "observedAt": "2026-12-16T06:18:35+08:00",
-      "lat": null,
-      "lon": null,
+      "lat": 22.533796,
+      "lon": 120.968555,
       "intensityVisual0to10": 0.5,
       "label": "point-negative",
       "verified": false,
       "trainingEligible": false,
-      "metadataStatus": "missing-confirmed-coordinates"
+      "metadataStatus": "user-confirmed-time-and-location",
+      "timePrecision": "second",
+      "coordinateSource": "user-confirmed capture site",
+      "period": "sunrise",
+      "researchGrade": "B-candidate-approximate-shared-context",
+      "formalEligibilityReason": "No verified independent pre-event archive; shared native grid exceeds 5 km; visual grade not independently reviewed",
+      "historicalContext": {
+        "grid": [
+          22.530754,
+          120.90249
+        ],
+        "requestedGrid": [
+          22.5,
+          121
+        ],
+        "distanceKm": 6.793746038401232,
+        "validTime": "2026-12-16T06:00:00+08:00",
+        "offsetMinutes": 18.583333333333332,
+        "fields": {
+          "cloud_cover_low": 96,
+          "cloud_cover_mid": 0,
+          "cloud_cover_high": 0,
+          "visibility": 520,
+          "precipitation": 0,
+          "relative_humidity_2m": 77
+        },
+        "status": "approximate-research-only",
+        "trainingEligible": false
+      }
     },
     {
       "id": "dec16-chat-14",
       "area": "台東池上天堂路",
       "observedAt": "2026-12-16T06:21:34+08:00",
-      "lat": null,
-      "lon": null,
+      "lat": 23.095487,
+      "lon": 121.215336,
       "intensityVisual0to10": 0.5,
       "label": "point-negative",
       "verified": false,
       "trainingEligible": false,
-      "metadataStatus": "missing-confirmed-coordinates"
+      "metadataStatus": "user-confirmed-time-and-location",
+      "timePrecision": "second",
+      "coordinateSource": "user-confirmed capture site",
+      "period": "sunrise",
+      "researchGrade": "B-candidate-approximate-shared-context",
+      "formalEligibilityReason": "No verified independent pre-event archive; shared native grid exceeds 5 km; visual grade not independently reviewed",
+      "historicalContext": {
+        "grid": [
+          23.163443,
+          121.09947
+        ],
+        "requestedGrid": [
+          23.1,
+          121.15
+        ],
+        "distanceKm": 14.052628846052798,
+        "validTime": "2026-12-16T06:00:00+08:00",
+        "offsetMinutes": 21.566666666666666,
+        "fields": {
+          "cloud_cover_low": 48,
+          "cloud_cover_mid": 0,
+          "cloud_cover_high": 0,
+          "visibility": 540,
+          "precipitation": 0,
+          "relative_humidity_2m": 75
+        },
+        "status": "approximate-research-only",
+        "trainingEligible": false
+      }
     },
     {
       "id": "dec16-chat-15",
       "area": "台東鯉魚山",
       "observedAt": "2026-12-16T06:46:20+08:00",
-      "lat": null,
-      "lon": null,
+      "lat": 22.754981,
+      "lon": 121.142181,
       "intensityVisual0to10": 1,
       "label": "point-negative",
       "verified": false,
       "trainingEligible": false,
-      "metadataStatus": "missing-confirmed-coordinates"
+      "metadataStatus": "user-confirmed-time-and-location",
+      "timePrecision": "second",
+      "coordinateSource": "user-confirmed capture site",
+      "period": "sunrise",
+      "researchGrade": "B-candidate-approximate-shared-context",
+      "formalEligibilityReason": "No verified independent pre-event archive; shared native grid exceeds 5 km; visual grade not independently reviewed",
+      "historicalContext": {
+        "grid": [
+          22.811949,
+          121.03125
+        ],
+        "requestedGrid": [
+          22.85,
+          121
+        ],
+        "distanceKm": 13.01771602618048,
+        "validTime": "2026-12-16T07:00:00+08:00",
+        "offsetMinutes": 13.666666666666666,
+        "fields": {
+          "cloud_cover_low": 32,
+          "cloud_cover_mid": 0,
+          "cloud_cover_high": 0,
+          "visibility": 1400,
+          "precipitation": 0,
+          "relative_humidity_2m": 87
+        },
+        "status": "approximate-research-only",
+        "trainingEligible": false
+      }
     }
   ],
   "historicalContext": {
@@ -404,8 +628,8 @@
   "summary": {
     "candidates": 15,
     "withTimestamp": 15,
-    "userConfirmedCoordinateCount": 7,
-    "approximateHistoricalResearchCount": 7,
+    "userConfirmedCoordinateCount": 15,
+    "approximateHistoricalResearchCount": 15,
     "formalTrainingEligibleCount": 0
   }
 }
