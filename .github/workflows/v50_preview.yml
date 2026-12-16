@@ -395,7 +395,13 @@ jobs:
           }
           function comparisonPopupOptions(version){
             // Disable popup fade transitions so rapid GPS/map updates cannot leave duplicate transient popup DOM nodes.
-            for(const m of [map,mapV5]){m.options.fadeAnimation=false;m.getContainer().classList.remove('leaflet-fade-anim');}
+            const m=version==='V4.9.5'?map:mapV5;
+            m.closePopup();
+            // Leaflet uses the internal fade flag when removing overlays.
+            m._fadeAnimated=false;
+            m.options.fadeAnimation=false;
+            m.getContainer().classList.remove('leaflet-fade-anim');
+            for(const node of m.getPanes().popupPane.querySelectorAll('.compare-point-popup'))node.remove();
             const {width,height}=comparisonPopupSize();
             return {minWidth:width,maxWidth:width,maxHeight:height,autoPan:version==='V4.9.5',autoPanPadding:[36,15],className:'compare-point-popup '+(version==='V4.9.5'?'v49-point-popup':'v50-point-popup')};
           }
