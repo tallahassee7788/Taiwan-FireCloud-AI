@@ -86,6 +86,8 @@ jobs:
           assert.equal(pairObservation([a],{...o,lat:25},t+1000),null);
           console.log('Worker offline contract, compression and prospective pairing PASS; live evidence separate');
           JS
+      - name: Scheduled preview refresh guard regression (offline)
+        run: node --test backend/preview-worker/scheduled-refresh.test.mjs
       - name: Preview storage policy regression (offline)
         run: node --test tests/preview_storage_guard.test.mjs
       - name: Twilight time alignment and real archived dawn replay
@@ -431,7 +433,11 @@ jobs:
             el.textContent=c.best?'附近取樣點 '+p.lat.toFixed(2)+', '+p.lon.toFixed(2)+'｜建議 '+c.best.time.slice(11)+'（每小時資料取樣；固定遮蔽代理）｜'+c.rows.map(x=>x.time.slice(11)+' '+(x.score??'—')).join(' / ')+'｜模型差 '+(c.best.modelDifference??'未知'):'攝影時段：資料不足';
           }
           map.on('click',e=>{v50Selected=e.latlng;showV50Curve(Array.isArray(latest)?latest:[]);});
-          Promise.all([fetch('./weather/v50.json',{cache:'no-store'}).then(r=>{if(!r.ok)throw Error('snapshot unavailable');return r.json();}),import('../backend/weather/preview_samples.mjs'),import('../backend/weather/preview_path_lookup.mjs'),import('../backend/weather/preview_shooting_curve.mjs')]).then(([snapshot,mod,pathMod,curveMod])=>{v50Snapshot=snapshot;v50Adapter=mod.previewSamples;v50LowCloud=mod.lowCloudResearchSignal;v50Screen=pathMod.cachedSolarScreen;v50Curve=curveMod.shootingCurve;heat(latest);}).catch(e=>console.warn('V5 independent snapshot unavailable',e));
+          async function readV50LiveSnapshot(){
+            const read=async(url)=>{const r=await fetch(url,{cache:'no-store',signal:AbortSignal.timeout(8000)});if(!r.ok)throw Error('snapshot unavailable');const x=await r.json();if(!Array.isArray(x.records)||!x.records.length||!Number.isFinite(x.fetchedAt)||x.fetchedAt>Date.now())throw Error('invalid snapshot');return x;};
+            try{return await read('https://taiwan-firecloud-v50-weather.asusm6nb.workers.dev/weather/v50.json');}catch{return read('./weather/v50.json');}
+          }
+          Promise.all([readV50LiveSnapshot(),import('../backend/weather/preview_samples.mjs'),import('../backend/weather/preview_path_lookup.mjs'),import('../backend/weather/preview_shooting_curve.mjs')]).then(([snapshot,mod,pathMod,curveMod])=>{v50Snapshot=snapshot;v50Adapter=mod.previewSamples;v50LowCloud=mod.lowCloudResearchSignal;v50Screen=pathMod.cachedSolarScreen;v50Curve=curveMod.shootingCurve;heat(latest);}).catch(e=>console.warn('V5 independent snapshot unavailable',e));
           let v50SatelliteBusy=false;
           async function refreshV5Satellite(){
             if(document.hidden||v50SatelliteBusy)return;
@@ -1061,7 +1067,7 @@ jobs:
           # Ephemeral credential for this manual deployment run; never printed or committed.
           refresh_token=$(openssl rand -hex 32)
           echo "::add-mask::$refresh_token"
-          npx --yes wrangler@4 deploy --config wrangler.toml --var V50_REFRESH_ENABLED:true
+          npx --yes wrangler@4 deploy --config wrangler.toml --var V50_REFRESH_ENABLED:true --var V50_SCHEDULE_ENABLED:true
           printf '%s' "$refresh_token" | npx --yes wrangler@4 secret put V50_REFRESH_TOKEN --config wrangler.toml
           node --input-type=module <<'JS'
           import fs from 'node:fs';
@@ -1145,7 +1151,9 @@ jobs:
           curl --fail --max-time 20 -sS https://taiwan-firecloud-v50-weather.asusm6nb.workers.dev/weather/v50.json > "$RUNNER_TEMP/v50-worker-snapshot.json"
           jq -e '(.records|type=="array") and (.cooldownUntil|type=="number")' "$RUNNER_TEMP/v50-worker-snapshot.json" >/dev/null
           cp "$RUNNER_TEMP/v50-worker-snapshot.json" ../../preview-dist/preview/weather/v50.json
-          echo 'Dedicated D1 snapshot endpoint verified; refresh requires explicit manual authorization or a single designated repair push.'
+          curl --fail --max-time 20 -sS https://taiwan-firecloud-v50-weather.asusm6nb.workers.dev/health > "$RUNNER_TEMP/v50-worker-health.json"
+          jq -e '.schedule.enabled==true' "$RUNNER_TEMP/v50-worker-health.json" >/dev/null
+          echo 'Dedicated D1 snapshot and schedule configuration verified; actual scheduled success separately gated.'
       - name: Isolated LightGBM chronological candidate evaluation
         if: always()
         run: |
@@ -1262,11 +1270,11 @@ jobs:
               const errors=[];
               await page.route('**/*',route=>{
                 const u=new URL(route.request().url());
-                if(u.hostname.includes('open-meteo.com')||u.hostname.endsWith('workers.dev'))return route.abort();
+                if(u.hostname.includes('open-meteo.com')||(u.hostname.endsWith('workers.dev')&&!(viewport.width===1280&&u.hostname==='taiwan-firecloud-v50-weather.asusm6nb.workers.dev'&&u.pathname==='/weather/v50.json'&&route.request().method()==='GET')))return route.abort();
                 return route.continue();
               });
               page.on('pageerror',e=>errors.push(e.message));
-              const independentResponse=page.waitForResponse(r=>new URL(r.url()).pathname==='/preview/weather/v50.json'&&r.ok(),{timeout:30000});
+              const independentResponse=page.waitForResponse(r=>{const u=new URL(r.url());return r.ok()&&(viewport.width===1280?u.hostname==='taiwan-firecloud-v50-weather.asusm6nb.workers.dev'&&u.pathname==='/weather/v50.json':u.pathname==='/preview/weather/v50.json');},{timeout:30000});
               await page.goto('https://taiwan-firecloud-v50-preview.pages.dev/preview/',{waitUntil:'domcontentloaded',timeout:60000});
               const independent=await (await independentResponse).json();
               assert.ok(independent.records?.length>0,'Real independent snapshot must load in browser');
@@ -1412,7 +1420,9 @@ jobs:
           report.aiPairing={status:actualPairs?.pairs?.length?'verified-real-pairing-pass':'blocked-no-real-pairs',reviewed:reviewed?.reviewed??null,readStatus:reviewed?.status??'unavailable',eligibleObservations:actualPairs?.observations??null,archiveCount:actualPairs?.archiveCount??null,pairs:actualPairs?.pairs?.length??0,diagnostics:actualPairs?.diagnostics??null};
           report.lightGBM=read(process.env.RUNNER_TEMP+'/v50-training/report.json')??{status:'unverified'};
           report.continuousLearning={status:'unverified',reason:'No verified promotion and rollback evidence'};
-          report.automaticRefresh={status:'unverified',reason:'Manual authorization only; no new schedule authorized'};
+          const health=read(process.env.RUNNER_TEMP+'/v50-worker-health.json');
+          const schedule=health?.schedule;
+          report.automaticRefresh={status:schedule?.enabled?(schedule.latestSuccess?.status==='scheduled-stored-fresh'?'verified-scheduled-refresh-pass':'configured-awaiting-first-scheduled-success'):'unverified',schedule:schedule??null};
           const requiredEvidence={opticalPath:'verified-runtime-pass',modelAgreement:'verified-runtime-pass',satellite:'verified-runtime-pass',dec16:'verified-backtest-pass',aiPairing:'verified-real-pairing-pass',lightGBM:'verified-heldout-pass',continuousLearning:'verified-promotion-rollback-pass',automaticRefresh:'verified-scheduled-refresh-pass',d1CompressionIntegration:'verified-storage-roundtrip-pass',historicalSatelliteIntegration:'verified-history-fusion-pass',compression:'real-snapshot-roundtrip-pass',pairingRegression:'synthetic-pass'};
           const blockers=Object.entries(requiredEvidence).filter(([k,v])=>report[k]?.status!==v).map(([k,v])=>({capability:k,actual:report[k]?.status??'missing',required:v}));
           report.fullAcceptance={status:blockers.length?'not-passed':'passed',blockers,note:'Release gate requires runtime evidence; missing evidence fails closed.'};

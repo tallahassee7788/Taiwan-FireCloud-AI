@@ -8,3 +8,6 @@ workers_dev = true
 binding = "V50_CACHE"
 database_name = "taiwan-firecloud-v50-cache"
 database_id = "REPLACE_WITH_VERIFIED_PREVIEW_UUID"
+
+[triggers]
+crons = ["30 5,11,17,23 * * *"] # Taiwan 01:30, 07:30, 13:30, 19:30

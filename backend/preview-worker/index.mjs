@@ -1,8 +1,9 @@
-// Isolated preview worker foundation. No scheduled or public upstream requests.
+// Isolated preview worker. Scheduled and authenticated refresh only; public requests are cache reads.
 import {collectPreview} from '../weather/preview_cache.mjs';
 import {storeCompressedSnapshot} from './compression.mjs';
 import {archiveCurrent,pairArchived} from './forecast-evidence.mjs';
 export default {
+ async scheduled(controller,env,ctx){ctx.waitUntil(runScheduledRefresh(env,controller.scheduledTime));},
  async fetch(request,env){
   const url=new URL(request.url);
   if(request.method==='POST'&&url.pathname==='/internal/refresh'){
@@ -34,7 +35,9 @@ export default {
   for(const p of snapshot?.records||[])for(const m of Object.keys(counts))if(p.models?.[m]?.hourly?.time?.length)counts[m]++;
   const age=Date.now()-snapshot?.fetchedAt;
   const ready=Number.isFinite(snapshot?.fetchedAt)&&age>=0&&age<=43200000&&Object.values(counts).every(n=>n>0);
-  return Response.json({ready,configured:true,quota:{day,reserved,internalLimit:3000,internalRemaining:Math.max(0,3000-reserved),providerRemaining:null,providerVerified:false},records:snapshot?.records?.length||0,counts,fetchedAt:snapshot?.fetchedAt||null,cooldownUntil:snapshot?.cooldownUntil||null,mode:env.V50_REFRESH_ENABLED==='true'?'authenticated manual refresh':'refresh disabled'});
+  const schedule=await env.V50_CACHE.prepare("SELECT scheduled_at,started_at,status,fetched_at FROM v50_schedule_runs ORDER BY scheduled_at DESC LIMIT 1").first();
+  const scheduleSuccess=await env.V50_CACHE.prepare("SELECT scheduled_at,started_at,status,fetched_at FROM v50_schedule_runs WHERE status='scheduled-stored-fresh' ORDER BY scheduled_at DESC LIMIT 1").first();
+  return Response.json({schedule:{enabled:env.V50_SCHEDULE_ENABLED==='true',cron:'30 5,11,17,23 * * *',latest:schedule??null,latestSuccess:scheduleSuccess??null},ready,configured:true,quota:{day,reserved,internalLimit:3000,internalRemaining:Math.max(0,3000-reserved),providerRemaining:null,providerVerified:false},records:snapshot?.records?.length||0,counts,fetchedAt:snapshot?.fetchedAt||null,cooldownUntil:snapshot?.cooldownUntil||null,mode:env.V50_REFRESH_ENABLED==='true'?(env.V50_SCHEDULE_ENABLED==='true'?'scheduled and authenticated refresh':'authenticated manual refresh'):'refresh disabled'});
  }
 };
 // Internal integration entry point only; caller must supply verified prior cooldown,
@@ -101,4 +104,34 @@ async function withCompressionLock(env){
   const archive=await archiveCurrent(db,row.payload,owner);
   return {...compressed,archive};
  }finally{await db.prepare("DELETE FROM v50_lock WHERE id='refresh' AND owner=?").bind(owner).run();}
+}
+
+// Cron uses the last validated grid; existing lock, daily quota, cooldown and 6h
+// freshness rules remain authoritative. A retry of the same scheduled time is inert.
+export async function runScheduledRefresh(env,scheduledAt,{now=Date.now(),refresh=refreshLocked}={}){
+ if(env.V50_SCHEDULE_ENABLED!=='true'||env.V50_REFRESH_ENABLED!=='true')return {status:'disabled'};
+ if(!Number.isFinite(scheduledAt)||scheduledAt>now||now-scheduledAt>3600000)return {status:'invalid-or-delayed-event'};
+ const db=env.V50_CACHE;if(!db)throw Error('Missing preview D1');
+ const claim=await db.prepare("INSERT INTO v50_schedule_runs(scheduled_at,started_at,status) VALUES(?,?,'started') ON CONFLICT(scheduled_at) DO NOTHING").bind(scheduledAt,now).run();
+ if(claim.meta.changes!==1)return {status:'duplicate'};
+ let status='error',fetchedAt=null;
+ try{
+  const row=await db.prepare("SELECT payload FROM v50_weather WHERE id='current'").first();
+  if(!row)throw Error('No independent snapshot');
+  const prior=JSON.parse(row.payload);
+  const points=(prior.records??[]).map(p=>[p.lat,p.lon]);
+  if(points.length!==80||new Set(points.map(p=>p.join(','))).size!==80||points.some(p=>!p.every(Number.isFinite)||p[0]<15||p[0]>32||p[1]<110||p[1]>135))throw Error('Invalid previous grid; no upstream request');
+  const result=await refresh(env,points,now);
+  if(result.status==='stored'){
+   fetchedAt=result.archive?.fetchedAt??null;
+   const current=JSON.parse((await db.prepare("SELECT payload FROM v50_weather WHERE id='current'").first()).payload);
+   const complete=current.records?.length===80&&current.records.every(p=>['ecmwf_ifs','gfs_seamless'].every(m=>p.models?.[m]?.hourly?.time?.length));
+   status=complete&&Number.isFinite(fetchedAt)&&fetchedAt>=now&&result.archive?.status==='real-prospective-archive-pass'?'scheduled-stored-fresh':'scheduled-stored-partial-or-retained';
+  }else status='scheduled-'+result.status;
+  return {status,fetchedAt};
+ }catch(e){console.error('Scheduled V5 refresh failed',String(e.message||e).slice(0,200));throw e;}
+ finally{
+  await db.prepare("UPDATE v50_schedule_runs SET status=?,fetched_at=? WHERE scheduled_at=?").bind(status,fetchedAt,scheduledAt).run();
+  await db.prepare("DELETE FROM v50_schedule_runs WHERE scheduled_at NOT IN (SELECT scheduled_at FROM v50_schedule_runs ORDER BY scheduled_at DESC LIMIT 32)").run();
+ }
 }

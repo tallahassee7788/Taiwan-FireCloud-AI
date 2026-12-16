@@ -31,3 +31,6 @@ CREATE TABLE IF NOT EXISTS v50_forecast_evidence (
  fetched_at INTEGER PRIMARY KEY, available_at INTEGER NOT NULL CHECK(available_at>=fetched_at),
  data TEXT NOT NULL, original_bytes INTEGER NOT NULL, compressed_bytes INTEGER NOT NULL, sha256 TEXT NOT NULL
 );
+
+-- Bounded dedicated preview scheduled execution evidence.
+CREATE TABLE IF NOT EXISTS v50_schedule_runs (scheduled_at INTEGER PRIMARY KEY, started_at INTEGER NOT NULL, status TEXT NOT NULL, fetched_at INTEGER);
