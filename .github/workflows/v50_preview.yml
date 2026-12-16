@@ -1425,8 +1425,11 @@ jobs:
           const paths=sites.flatMap(([lat,lon])=>[110,250].map(azimuth=>{
             const p=cachedSolarScreen(x,{lat,lon,azimuth,elevation:0,time},{now});
             const mixed=cachedSolarScreen(x,{lat,lon,azimuth,elevation:0,time},{now,shared});
-            return {lat,lon,azimuth,coverage:p.coverage,transmission:p.transmission,sharedAssistedCoverage:mixed.coverage,sharedFraction:mixed.sharedCoverage,sharedAssistedTransmission:mixed.transmission};
+            return {lat,lon,azimuth,coverage:p.coverage,transmission:p.transmission,sharedAssistedCoverage:mixed.coverage,sharedFraction:mixed.sharedCoverage,sharedAssistedTransmission:mixed.transmission,missing:mixed.missing};
           }));
+          const gaps=paths.flatMap(p=>p.missing||[]);
+          const uniqueGaps=[...new Map(gaps.map(p=>[`${p.lat.toFixed(4)},${p.lon.toFixed(4)},${p.forecastTime}`,p])).values()];
+          report.offshoreGapPlan={status:uniqueGaps.length?'targeted-points-required':'no-gaps',missingSamples:gaps.length,uniquePoints:uniqueGaps.length,points:uniqueGaps,providerCalls:0};
           const {offshorePlanReplay}=await import('./tests/preview_seasonal_coverage.test.mjs');
           report.offshorePlanning=offshorePlanReplay;
           report.opticalPath={status:paths.every(p=>p.sharedAssistedCoverage===1&&Number.isFinite(p.sharedAssistedTransmission))?'sample-coverage-pass':'blocked-incomplete-coverage',paths, note:'Model C shared-assisted geometry proxy; requires complete fresh path coverage; not observed optical transmission'};
