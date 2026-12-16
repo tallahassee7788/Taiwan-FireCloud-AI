@@ -41,5 +41,24 @@
     "held-out evaluation",
     "promotion rollback",
     "automatic refresh evidence"
-  ]
+  ],
+  "compression": {
+    "status": "design-pending-runtime-and-measurement",
+    "lossless": true,
+    "weatherCache": "gzip",
+    "satelliteFeatures": "gzip-batched",
+    "motionVectors": "gzip",
+    "trainingArchive": "parquet-zstd",
+    "originalImages": "retain-original-format-outside-d1",
+    "d1Encoding": "prefer binary BLOB where supported; measure actual stored bytes and indexes",
+    "guard": "bounded chunks, checksum, decompression size limit, verified round-trip before migration, preserve previous snapshot, no destructive cleanup before verified archive",
+    "metrics": [
+      "originalBytes",
+      "compressedBytes",
+      "storedBytes",
+      "roundTripEquality",
+      "readLatency",
+      "writeLatency"
+    ]
+  }
 }
