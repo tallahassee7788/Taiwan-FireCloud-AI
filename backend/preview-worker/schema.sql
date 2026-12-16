@@ -22,3 +22,6 @@ CREATE TABLE IF NOT EXISTS v50_comparison_control (
  id TEXT PRIMARY KEY CHECK(id='formal'), enabled INTEGER NOT NULL DEFAULT 0 CHECK(enabled IN (0,1)), started_at INTEGER
 );
 INSERT OR IGNORE INTO v50_comparison_control(id,enabled) VALUES('formal',0);
+
+-- Bounded, replace-in-place lossless copy; independent preview only.
+CREATE TABLE IF NOT EXISTS v50_weather_compressed (id TEXT PRIMARY KEY CHECK(id='current'), data TEXT NOT NULL, original_bytes INTEGER NOT NULL, compressed_bytes INTEGER NOT NULL, sha256 TEXT NOT NULL, updated_at INTEGER NOT NULL);

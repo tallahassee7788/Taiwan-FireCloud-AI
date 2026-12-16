@@ -1,4 +1,4 @@
-import {selectForecast,score} from './preview_model.mjs';
+import {selectBlendedForecast,score} from './preview_model.mjs';
 // Events must be supplied by the existing sunrise/sunset calendar.
 // Transmission must come from independently validated cloud-ray inputs.
 export function previewSamples(cache,events,{now=Date.now(),maxAgeMs=12*3600000}={}){
@@ -16,14 +16,14 @@ export function previewSamples(cache,events,{now=Date.now(),maxAgeMs=12*3600000}
   const localHour=t=>new Date(t+8*3600000).toISOString().slice(0,16);
   const nearest=localHour(lower);
   const fraction=(target-lower)/3600000;
-  const selected=selectForecast(record?.models,nearest);
-  const next=selectForecast(record?.models,localHour(lower+3600000));
+  const selected=selectBlendedForecast(record?.models,nearest);
+  const next=selectBlendedForecast(record?.models,localHour(lower+3600000));
   if(!selected)return {...base,reason:'missing-model-data'};
   // Interpolate only within the same model; otherwise retain the earlier sample
   // and expose reduced temporal fidelity. No extra provider requests.
-  const interpolated=fraction>0&&next?.model===selected.model;
+  const interpolated=fraction>0&&next?.model===selected.model&&next?.fusion===selected.fusion;
   const v=interpolated?Object.fromEntries(Object.entries(selected.values).map(([k,x])=>[k,x+(next.values[k]-x)*fraction])):selected.values;
   const value=score({low:v.cloud_cover_low,mid:v.cloud_cover_mid,high:v.cloud_cover_high,visibility:v.visibility,rain:v.precipitation,transmission:e.transmission});
-  return {...base,score:value,model:selected.model,fallback:selected.fallback,forecastTime:nearest,temporalMethod:interpolated?'linear-hourly':fraction===0?'exact-hour':'earlier-hour-only',forecastTimeEnd:interpolated?localHour(lower+3600000):nearest,fetchedAt:cache.fetchedAt,reason:value===null?'unknown-transmission':null};
+  return {...base,score:value,model:selected.model,fallback:selected.fallback,fusion:selected.fusion,forecastTime:nearest,temporalMethod:interpolated?'linear-hourly':fraction===0?'exact-hour':'earlier-hour-only',forecastTimeEnd:interpolated?localHour(lower+3600000):nearest,fetchedAt:cache.fetchedAt,reason:value===null?'unknown-transmission':null};
  });
 }

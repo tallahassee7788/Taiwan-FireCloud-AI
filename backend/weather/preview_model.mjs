@@ -58,3 +58,14 @@ export function scoreIlluminationCandidate(input,{lowCloudIllumination=null}={})
  const candidate=Math.round(100*Math.min(1,upper+lower)*transmission*(.35+.65*Math.min(1,visibility/20000))*Math.exp(-rain));
  return {baseline,candidate,status:'experimental-not-calibrated'};
 }
+
+// Experimental feature fusion: ECMWF primary; GFS is auxiliary only where both
+// complete records refer to the identical valid hour. Missing data stays unknown.
+export function selectBlendedForecast(records,time){
+ const primary=selectForecast(records,time);
+ if(!primary)return null;
+ const g=selectForecast({gfs_seamless:records?.gfs_seamless},time);
+ if(primary.fallback||!g)return {...primary,fusion:primary.fallback?'gfs-fallback':'ecmwf-only',ecmwfWeight:primary.fallback?0:1};
+ const values=Object.fromEntries(fields.map(k=>[k,.8*primary.values[k]+.2*g.values[k]]));
+ return {...primary,values,fusion:'ecmwf80-gfs20',ecmwfWeight:.8};
+}

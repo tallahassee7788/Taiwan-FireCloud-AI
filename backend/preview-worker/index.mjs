@@ -1,5 +1,6 @@
 // Isolated preview worker foundation. No scheduled or public upstream requests.
 import {collectPreview} from '../weather/preview_cache.mjs';
+import {storeCompressedSnapshot} from './compression.mjs';
 export default {
  async fetch(request,env){
   const url=new URL(request.url);
@@ -8,6 +9,9 @@ export default {
    if(env.V50_REFRESH_ENABLED!=='true')return Response.json({status:'disabled'},{status:503});
    if(url.searchParams.get('diagnostic')==='capacity'){
     try{const result=await env.V50_CACHE.prepare("SELECT id FROM v50_weather WHERE id='current'").all();const bytes=result.meta?.size_after;return Response.json({stage:'capacity',bytes:bytes??null,ready:Number.isSafeInteger(bytes)&&bytes>0&&bytes<398000000});}catch(e){return Response.json({stage:'capacity',message:String(e.message||e).slice(0,300)},{status:500});}
+   }
+   if(url.searchParams.get('diagnostic')==='compression'){
+    try{return Response.json(await withCompressionLock(env));}catch(e){return Response.json({status:'error',stage:'compression',message:String(e.message||e).slice(0,300)},{status:500});}
    }
    let body;try{body=await request.json();}catch{return Response.json({error:'Invalid JSON'},{status:400});}
    const points=body?.points;
@@ -73,6 +77,21 @@ export async function refreshCandidate(points,previous,options={}){
  if(new TextEncoder().encode(payload).length>1500000)throw Error('Snapshot exceeds safe row budget');
  const write=await db.prepare("UPDATE v50_weather SET payload=?,updated_at=? WHERE id='current' AND EXISTS(SELECT 1 FROM v50_lock WHERE id='refresh' AND owner=?)").bind(payload,Date.now(),owner).run();
  if(write.meta.changes!==1)throw Error('Refresh lock lost');
- return {status:'stored',records:snapshot.records.length,cooldownUntil:snapshot.cooldownUntil};
+ // Current JSON remains authoritative for backwards-compatible cooldown and reads.
+ const compression=await storeCompressedSnapshot(db,payload,owner);
+ return {status:'stored',records:snapshot.records.length,cooldownUntil:snapshot.cooldownUntil,compression};
  }catch(e){e.stage=stage;throw e;}finally{await db.prepare("DELETE FROM v50_lock WHERE id='refresh' AND owner=?").bind(owner).run();}
  }
+
+async function withCompressionLock(env){
+ const db=env.V50_CACHE,now=Date.now(),owner=crypto.randomUUID();
+ const lock=await db.prepare("INSERT INTO v50_lock(id,expires_at,owner) VALUES('refresh',?,?) ON CONFLICT(id) DO UPDATE SET expires_at=excluded.expires_at,owner=excluded.owner WHERE v50_lock.expires_at<=?").bind(now+3600000,owner,now).run();
+ if(lock.meta.changes!==1)return {status:'locked'};
+ try{
+  const row=await db.prepare("SELECT payload FROM v50_weather WHERE id='current'").first();
+  if(!row)throw Error('No snapshot');
+  const snapshot=JSON.parse(row.payload);
+  if(!snapshot.records?.length||!Number.isFinite(snapshot.fetchedAt))return {status:'blocked-no-snapshot'};
+  return await storeCompressedSnapshot(db,row.payload,owner);
+ }finally{await db.prepare("DELETE FROM v50_lock WHERE id='refresh' AND owner=?").bind(owner).run();}
+}

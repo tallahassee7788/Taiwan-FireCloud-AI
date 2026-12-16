@@ -68,7 +68,13 @@ jobs:
           await assert.rejects(refreshCandidate([[24,121]],null),/cooldown/);
           const prior={records:[],cooldownUntil:200000000};
           assert.deepEqual(await refreshCandidate([[24,121]],prior,{now:100000000,fetcher:()=>{throw Error('Unexpected network');}}),prior);
-          console.log('Worker offline contract PASS; deployment and D1 not verified');
+          const {encodeSnapshot,decodeSnapshot}=await import('./backend/preview-worker/compression.mjs');
+          const raw=JSON.stringify({records:[{value:'氣象'}],cooldownUntil:123});
+          const c=await encodeSnapshot(raw);
+          const row={data:c.data,original_bytes:c.originalBytes,compressed_bytes:c.compressedBytes,sha256:c.sha256};
+          assert.equal(await decodeSnapshot(row),raw);
+          await assert.rejects(decodeSnapshot({...row,sha256:'invalid'}),/integrity/);
+          console.log('Worker offline contract and compression PASS; deployment and D1 not verified');
           JS
       - name: Preview storage policy regression (offline)
         run: node --test tests/preview_storage_guard.test.mjs
@@ -247,7 +253,7 @@ jobs:
           const gfsPath={...pathCache,records:pathCache.records.map(p=>({...p,models:{gfs_seamless:valid}}))};
           assert(cachedSolarScreen(gfsPath,pathEvent,{now:100000001}).used.every(p=>p.model==='gfs_seamless'));
           console.log('Cached offshore path coverage regression PASS');
-          const {offshoreGrid}=await import('./backend/weather/preview_offshore_grid.mjs');
+          const {offshoreGrid,coverageGrid}=await import('./backend/weather/preview_offshore_grid.mjs');
           const seedGrid=[[24,121],[23,120]];
           const extra=offshoreGrid(seedGrid);
           assert.equal(extra.length,24);
@@ -257,7 +263,15 @@ jobs:
           assert(extra.every((p,i)=>seedGrid.concat(extra.slice(0,i)).every(q=>distanceKm({lat:p[0],lon:p[1]},{lat:q[0],lon:q[1]})>=64.8)));
           assert.deepEqual(offshoreGrid(seedGrid,{limit:0}),[]);
           assert.throws(()=>offshoreGrid(seedGrid,{limit:25}));
-          console.log('Bounded offshore grid regression PASS');
+          const chosen=coverageGrid(seedGrid,{limit:6});
+          assert.equal(chosen.length,6);
+          assert.deepEqual(chosen,coverageGrid(seedGrid,{limit:6}));
+          assert(chosen.every(p=>p.every(Number.isFinite)));
+          const {selectBlendedForecast}=await import('./backend/weather/preview_model.mjs');
+          assert.equal(selectBlendedForecast({ecmwf_ifs:valid,gfs_seamless:valid},time).fusion,'ecmwf80-gfs20');
+          assert.equal(selectBlendedForecast({ecmwf_ifs:valid},time).fusion,'ecmwf-only');
+          assert.equal(selectBlendedForecast({gfs_seamless:valid},time).fusion,'gfs-fallback');
+          console.log('Bounded offshore grid and experimental fusion regression PASS');
           const {extrapolateCloudMotion}=await import('./backend/weather/preview_satellite_motion.mjs');
           const vector={lat:24,lon:121,eastMps:10,northMps:0,observedAt:100000000,quality:.9};
           const motion=(v,t=103600000,n=100000001)=>extrapolateCloudMotion(v,t,{now:n});
@@ -364,7 +378,7 @@ jobs:
             el.textContent=c.best?'附近取樣點 '+p.lat.toFixed(2)+', '+p.lon.toFixed(2)+'｜建議 '+c.best.time.slice(11)+'（每小時資料取樣；固定遮蔽代理）｜'+c.rows.map(x=>x.time.slice(11)+' '+(x.score??'—')).join(' / ')+'｜模型差 '+(c.best.modelDifference??'未知'):'攝影時段：資料不足';
           }
           map.on('click',e=>{v50Selected=e.latlng;showV50Curve(Array.isArray(latest)?latest:[]);});
-          Promise.all([fetch('https://taiwan-firecloud-v50-weather.asusm6nb.workers.dev/weather/v50.json',{cache:'no-store'}).then(r=>{if(!r.ok)throw Error('snapshot unavailable');return r.json();}),import('../backend/weather/preview_samples.mjs'),import('../backend/weather/preview_path_lookup.mjs'),import('../backend/weather/preview_shooting_curve.mjs')]).then(([snapshot,mod,pathMod,curveMod])=>{v50Snapshot=snapshot;v50Adapter=mod.previewSamples;v50Screen=pathMod.cachedSolarScreen;v50Curve=curveMod.shootingCurve;heat(latest);}).catch(e=>console.warn('V5 independent snapshot unavailable',e));
+          Promise.all([fetch('./weather/v50.json',{cache:'no-store'}).then(r=>{if(!r.ok)throw Error('snapshot unavailable');return r.json();}),import('../backend/weather/preview_samples.mjs'),import('../backend/weather/preview_path_lookup.mjs'),import('../backend/weather/preview_shooting_curve.mjs')]).then(([snapshot,mod,pathMod,curveMod])=>{v50Snapshot=snapshot;v50Adapter=mod.previewSamples;v50Screen=pathMod.cachedSolarScreen;v50Curve=curveMod.shootingCurve;heat(latest);}).catch(e=>console.warn('V5 independent snapshot unavailable',e));
           let v50SatelliteBusy=false;
           async function refreshV5Satellite(){
             if(document.hidden||v50SatelliteBusy)return;
@@ -786,16 +800,16 @@ jobs:
             fullPaths=paths.filter(p=>Number.isFinite(p?.transmission)).length;
             const results=v50Adapter(v50Snapshot,samples.map((p,i)=>({lat:p.lat,lon:p.lon,time:p.event,transmission:Number.isFinite(paths[i]?.transmission)?paths[i].transmission:Number.isFinite(p.block)?1-p.block*shade.value/100:null})));
             const usable=results.filter(r=>Number.isFinite(r.score));
-            if(usable.length){independent=true;candidate=usable.map(r=>({...samples.find(p=>p.lat===r.lat&&p.lon===r.lon&&p.event===r.time),s:r.score,model:r.model}));}
+            if(usable.length){independent=true;candidate=usable.map(r=>({...samples.find(p=>p.lat===r.lat&&p.lon===r.lon&&p.event===r.time),s:r.score,model:r.model,fusion:r.fusion}));}
           }
           const health=document.getElementById('v5-weather-health');
           if(health){
             const age=Number.isFinite(v50Snapshot?.fetchedAt)?(Date.now()-v50Snapshot.fetchedAt)/3600000:null;
             const cooldown=v50Snapshot?.cooldownUntil>Date.now();
-            health.textContent='獨立氣象：'+(independent?'ECMWF '+candidate.filter(p=>p.model==='ecmwf_ifs').length+' 點／GFS '+candidate.filter(p=>p.model==='gfs_seamless').length+' 點':age===null?'尚無有效快取':'所選時段無有效獨立資料')+(age===null?'':'｜快取 '+age.toFixed(1)+' 小時')+(pathCoverage===null?'':'｜800 km 光路覆蓋 '+Math.round(pathCoverage*100)+'%｜完整 '+fullPaths+'/'+samples.length+' 條')+(cooldown?'｜API 冷卻至 '+new Date(v50Snapshot.cooldownUntil).toLocaleString('zh-TW',{timeZone:'Asia/Taipei'}):'');
+            health.textContent='獨立氣象：'+(independent?'ECMWF '+candidate.filter(p=>p.model==='ecmwf_ifs').length+' 點／GFS '+candidate.filter(p=>p.model==='gfs_seamless').length+' 點／80:20 融合 '+candidate.filter(p=>p.fusion==='ecmwf80-gfs20').length+' 點':age===null?'尚無有效快取':'所選時段無有效獨立資料')+(age===null?'':'｜快取 '+age.toFixed(1)+' 小時')+(pathCoverage===null?'':'｜800 km 光路覆蓋 '+Math.round(pathCoverage*100)+'%｜完整 '+fullPaths+'/'+samples.length+' 條')+(cooldown?'｜API 冷卻至 '+new Date(v50Snapshot.cooldownUntil).toLocaleString('zh-TW',{timeZone:'Asia/Taipei'}):'');
           }
           const heading=document.getElementById('v5-source');
-          if(heading)heading.textContent=independent?'V5.0 獨立局地氣象（完整光路採高度代理，其餘共用舊版遮蔽）':'V5.0 指數原型（共用舊版氣象，非獨立預報）';
+          if(heading)heading.textContent=independent?'V5.0 獨立局地氣象（80:20 實驗融合；缺少光路時共用舊版遮蔽）':'V5.0 指數原型（共用舊版氣象，非獨立預報）';
           const deltaMode=document.getElementById('v5-delta-toggle')?.checked;
           heatV5(deltaMode?candidate.map(p=>({...p,s:p.s-samples.find(q=>q.index===p.index&&q.event===p.event).s})):candidate);
           const paired=candidate.map(p=>({p,old:samples.find(q=>q.index===p.index&&q.event===p.event)})).filter(x=>Number.isFinite(x.old?.s));
@@ -1030,18 +1044,22 @@ jobs:
             echo 'BLOCKED: real Worker capacity diagnostic not ready; no weather request sent.'
             exit 1
           fi
+          # Persist and verify the actual existing independent snapshot without any upstream calls.
+          curl --fail-with-body --max-time 60 -sS -H "Authorization: Bearer $refresh_token" -X POST 'https://taiwan-firecloud-v50-weather.asusm6nb.workers.dev/internal/refresh?diagnostic=compression' > "$RUNNER_TEMP/v50-compression.json"
+          cat "$RUNNER_TEMP/v50-compression.json"
+          jq -e '.status=="verified-storage-roundtrip-pass"' "$RUNNER_TEMP/v50-compression.json" >/dev/null
           # Explicit manual refresh only, and only after the persisted cooldown.
           if [ "${{ inputs.refresh_weather || false }}" = true ]; then
             curl --fail --max-time 20 -sS https://taiwan-firecloud-v50-weather.asusm6nb.workers.dev/weather/v50.json > "$RUNNER_TEMP/prior-worker.json"
             if node -e 'const p=require(process.argv[1]);process.exit(Number.isFinite(p.cooldownUntil)&&p.cooldownUntil<=Date.now()?0:1)' "$RUNNER_TEMP/prior-worker.json"; then
               node --input-type=module <<'JS' > "$RUNNER_TEMP/refresh-points.json"
           import fs from 'node:fs';
-          import {offshoreGrid} from '../weather/preview_offshore_grid.mjs';
+          import {coverageGrid} from '../weather/preview_offshore_grid.mjs';
           const source=fs.readFileSync('../../frontend/app.js','utf8');
           const start=source.indexOf('const points=[];'),end=source.indexOf('const localCount=points.length;',start);
           if(start<0||end<0)throw Error('Point list missing');
           const points=Function(source.slice(start,end)+';return points;')();
-          console.log(JSON.stringify({points:points.concat(offshoreGrid(points,{limit:Math.max(0,Math.min(24,80-points.length))}))}));
+          console.log(JSON.stringify({points:points.concat(coverageGrid(points))}));
           JS
               curl --fail-with-body --max-time 600 -sS -H "Authorization: Bearer $refresh_token" -H 'Content-Type: application/json' --data-binary @"$RUNNER_TEMP/refresh-points.json" https://taiwan-firecloud-v50-weather.asusm6nb.workers.dev/internal/refresh
             else
@@ -1165,7 +1183,10 @@ jobs:
                 return route.continue();
               });
               page.on('pageerror',e=>errors.push(e.message));
+              const independentResponse=page.waitForResponse(r=>new URL(r.url()).pathname==='/preview/weather/v50.json'&&r.ok(),{timeout:30000});
               await page.goto('https://taiwan-firecloud-v50-preview.pages.dev/preview/',{waitUntil:'domcontentloaded',timeout:60000});
+              const independent=await (await independentResponse).json();
+              assert.ok(independent.records?.length>0,'Real independent snapshot must load in browser');
               await page.locator('#map .leaflet-map-pane').waitFor({state:'attached',timeout:30000});
               await page.locator('#map-v5 .leaflet-map-pane').waitFor({state:'attached',timeout:30000});
               for(const id of ['#map','#map-v5']){
@@ -1242,7 +1263,7 @@ jobs:
             const c=shootingCurve(r.models,time,0.8);
             return {lat:r.lat,lon:r.lon,comparable:c.rows.filter(v=>Number.isFinite(v.modelDifference)).length,differences:c.rows.map(v=>v.modelDifference)};
           });
-          const {selectForecast,score}=await import('./backend/weather/preview_model.mjs');
+          const {selectForecast,selectBlendedForecast,score}=await import('./backend/weather/preview_model.mjs');
           const fusion=(x?.records||[]).flatMap(r=>{
             const e=selectForecast({ecmwf_ifs:r.models?.ecmwf_ifs},time);
             const g=selectForecast({gfs_seamless:r.models?.gfs_seamless},time);
@@ -1250,10 +1271,10 @@ jobs:
             const path=cachedSolarScreen(x,{lat:r.lat,lon:r.lon,azimuth:110,elevation:0,time},{now});
             const t=path.transmission;
             const calc=v=>score({low:v.cloud_cover_low,mid:v.cloud_cover_mid,high:v.cloud_cover_high,visibility:v.visibility,rain:v.precipitation,transmission:t});
-            const blended=Object.fromEntries(Object.keys(e.values).map(k=>[k,.8*e.values[k]+.2*g.values[k]]));
+            const blended=selectBlendedForecast(r.models,time).values;
             return [{lat:r.lat,lon:r.lon,coverage:path.coverage,ecmwf:calc(e.values),gfs:calc(g.values),candidate:calc(blended)}];
           });
-          report.modelAgreement={status:fusion.some(p=>Number.isFinite(p.candidate))?'proxy-fusion-sample-available':pairs.some(p=>p.comparable>0)?'conditional-score-comparison':'blocked',pairs,fusion,note:'Experimental 80/20 feature blend; fixed azimuth/elevation path proxy; not calibrated or live scoring. Unknown transmission remains null.'};
+          report.modelAgreement={status:fusion.some(p=>Number.isFinite(p.candidate))?'proxy-fusion-sample-available':pairs.some(p=>p.comparable>0)?'conditional-score-comparison':'blocked',pairs,fusion,note:'Runtime 80/20 feature blend; same selector used by preview samples and cloud path; fixed azimuth/elevation proxy, not calibrated. Unknown transmission remains null.'};
           const sat=read('preview-dist/preview/satellite/motion/vectors.json')??read('frontend/satellite/motion/vectors.json');
           const motion=ingestMotionSnapshot(sat,{now});
           const {historicalMotionFeatures}=await import('./backend/weather/preview_satellite_motion.mjs');
@@ -1270,6 +1291,10 @@ jobs:
           report.historicalMotionRegression={status:'synthetic-pass',cases:7,note:'No real archived frames or live score integration verified'};
 
           report.satellite={status:motion.status,reason:motion.reason,observation:sat?.observation_at??null,eligible:motion.vectors.length,extrapolated:motion.vectors.filter(v=>extrapolateCloudMotion(v,now+1800000,{now}).status==='motion-proxy').length};
+          const history=read('preview-dist/preview/satellite/motion/history.json')??read('frontend/satellite/motion/history.json');
+          const hist=sites.map(([lat,lon])=>({lat,lon,windows:historicalMotionFeatures(history?.frames,{issuedAt:now,lat,lon})}));
+          report.historicalSatelliteIntegration={status:hist.some(p=>p.windows.some(v=>v.frameCount>=2))?'real-history-features-available':'blocked-insufficient-verified-history',sites:hist,note:'No forecast weight until independent accuracy verification'};
+          report.d1CompressionIntegration=read(process.env.RUNNER_TEMP+'/v50-compression.json')??{status:'unverified'};
           report.dec16={status:'unverified',reason:'Requires timestamped historical satellite frames and pre-event forecast archive'};
           report.aiPairing={status:'unverified',reason:'No independently verified live observation/forecast pair in this audit'};
           report.lightGBM={status:'unverified',reason:'No verified isolated training artifact or held-out evaluation in this audit'};

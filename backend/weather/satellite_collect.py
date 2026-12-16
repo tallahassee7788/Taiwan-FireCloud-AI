@@ -150,7 +150,23 @@ def run():
             diagnostics={}
             vectors=motion(a,b,seconds,diagnostics,True,"tensor")
             result.update(algorithm="structure_tensor_v1",diagnostics=diagnostics,verified=bool(p["verified"] and m["verified"]),experimental=True,time_quality="metadata_bracketed" if not (p["verified"] and m["verified"]) else "embedded_confirmed",vectors=vectors,interval_seconds=seconds,reason="experimental IR texture motion; not forecast eligible")
+    # Actual availability is after vector computation, never the observation time.
+    result["available_at"]=dt.datetime.now(dt.timezone.utc).isoformat()
+    result["current_frame_sha256"]=m["frame_sha256"]
+    if previous.exists():
+        result["previous_frame_sha256"]=p.get("frame_sha256")
     (P/"vectors.json").write_text(json.dumps(result))
+    archive=P/"history.json"
+    history=json.loads(archive.read_text()).get("frames",[]) if archive.exists() else []
+    available=dt.datetime.fromisoformat(result["available_at"])
+    history=[x for x in history if 0<=(available-dt.datetime.fromisoformat(x["observation_at"])).total_seconds()<=86400]
+    eligible=result.get("verified") is True and 60<=result.get("interval_seconds",0)<=1800 and bool(result["vectors"])
+    if eligible and not any(x["observation_at"]==result["observation_at"] for x in history):
+        history.append(result)
+    history=sorted(history,key=lambda x:x["observation_at"])[-144:]
+    tmp=archive.with_suffix(".tmp")
+    tmp.write_text(json.dumps(dict(frames=history,retention_hours=24,updated_at=available.isoformat())))
+    tmp.replace(archive)
     from satellite_prospective import process
     if m["observation_at"]==t.isoformat() and digest==m["sha256"]:
         process(P,m,frame,result,evaluate_advection)
