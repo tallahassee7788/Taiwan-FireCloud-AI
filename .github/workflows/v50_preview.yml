@@ -1637,11 +1637,12 @@ jobs:
           rows=[r for r in rows if r['status']=='historical-research-paired']
           assert all(r['formalTrainingEligible'] is False for r in rows)
           fields=['cloud_cover_low','cloud_cover_mid','cloud_cover_high','visibility','precipitation','relative_humidity_2m']
-          assert all(r['label'] in ('positive','negative') and all(math.isfinite(r['fields'][f]) for f in fields) for r in rows)
+          assert all(r['label'] in ('positive','negative','point-negative') and all(math.isfinite(r['fields'][f]) for f in fields) for r in rows)
           x=[[r['fields'][f] for f in fields] for r in rows]
           y=[int(r['label']=='positive') for r in rows]
           w=[r['spatialWeight'] for r in rows]
           assert len(set(y))==2 and all(0<v<=1 for v in w)
+          assert sum(y)==30 and len(y)-sum(y)==8, 'Original observation class counts changed'
           model=lgb.LGBMClassifier(n_estimators=12,num_leaves=5,max_depth=3,min_child_samples=4,learning_rate=.05,random_state=42,n_jobs=2,verbosity=-1)
           model.fit(x,y,sample_weight=w,feature_name=fields)
           out=p/'historical-research-model';out.mkdir(exist_ok=True)
