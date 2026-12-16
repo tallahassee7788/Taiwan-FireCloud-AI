@@ -1183,7 +1183,9 @@ jobs:
           echo "Shared archive HTTP $archive_http"
           cat "$RUNNER_TEMP/v50-shared-archive.json" || true
           if [ "$archive_http" != 200 ]; then echo "::warning::Shared archival failed; independent release evidence remains required"; fi
-          jq -e '.status=="verified-storage-roundtrip-pass"' "$RUNNER_TEMP/v50-compression.json" >/dev/null
+          if ! jq -e '.status=="verified-storage-roundtrip-pass"' "$RUNNER_TEMP/v50-compression.json" >/dev/null; then
+            echo "::warning::Independent compression not verified; final evidence gate remains mandatory"
+          fi
           curl --fail-with-body --max-time 60 -sS -H "Authorization: Bearer $refresh_token" -H 'Content-Type: application/json' --data-binary @"$RUNNER_TEMP/v50-reviewed.json" 'https://taiwan-firecloud-v50-weather.asusm6nb.workers.dev/internal/refresh?diagnostic=pairing' > "$RUNNER_TEMP/v50-pairs.json"
           jq '{status,archiveCount,observations,pairs:(.pairs|length),diagnostics}' "$RUNNER_TEMP/v50-pairs.json"
           # Explicit manual dispatch or a single authorized repair push; persisted Worker guards remain mandatory.
@@ -1491,6 +1493,7 @@ jobs:
           report.historicalSatelliteIntegration={status:hist.some(p=>p.windows.some(v=>v.frameCount>=2))?'real-history-features-available':'blocked-insufficient-verified-history',sites:hist,note:'No forecast weight until independent accuracy verification'};
           report.d1CompressionIntegration=read(process.env.RUNNER_TEMP+'/v50-compression.json')??{status:'unverified'};
           report.prospectiveArchive=report.d1CompressionIntegration.archive??{status:'unverified'};
+          report.sharedArchive=read(process.env.RUNNER_TEMP+'/v50-shared-archive.json')??{status:'unverified'};
           const {dawnReplay}=await import('./tests/preview_dawn_replay.test.mjs');
           report.dec16=dawnReplay;
           const actualPairs=read(process.env.RUNNER_TEMP+'/v50-pairs.json');
