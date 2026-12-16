@@ -1743,3 +1743,31 @@ jobs:
         with:
           name: preview-satellite-live-evidence
           path: frontend/satellite/motion/
+
+  offshore-dual-model-evidence:
+    if: github.event_name == 'push' && contains(github.event.head_commit.message, '[dual-model-evidence]')
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v5
+      - uses: actions/setup-node@v6
+        with:
+          node-version: '22'
+      - name: Verify persisted real dual model forecasts without upstream requests
+        run: |
+          node --input-type=module <<'JS'
+          import assert from 'node:assert/strict';
+          import {selectForecastAt} from './backend/weather/preview_model.mjs';
+          const r=await fetch('https://taiwan-firecloud-v50-weather.asusm6nb.workers.dev/weather/offshore.json',{signal:AbortSignal.timeout(20000)});
+          assert(r.ok,'Fresh supplement unavailable');
+          const s=await r.json();
+          assert(s.records.length>0);
+          const time=new Date(Math.ceil(Date.now()/3600000)*3600000+28800000).toISOString().slice(0,16);
+          let dual=0;
+          for(const row of s.records){
+            if(!row.models?.ecmwf_ifs||!row.models?.gfs_seamless)continue;
+            const e=selectForecastAt(row.models,time);
+            if(e)dual++;
+          }
+          console.log(JSON.stringify({records:s.records.length,dual,providerCalls:0,forecastTime:time}));
+          assert.equal(dual,s.records.length,'Incomplete dual model coverage');
+          JS
