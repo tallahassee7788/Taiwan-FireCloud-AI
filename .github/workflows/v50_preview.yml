@@ -2,7 +2,7 @@ name: V5 Preview isolated acceptance
 on:
   push:
     branches: ['test/v5.0-preview']
-    paths: ['backend/weather/preview_*.mjs','.github/workflows/v50_preview.yml','preview/**','backend/weather/preview_storage_guard.mjs','tests/preview_storage_guard.test.mjs','backend/preview-worker/**','backend/ai/preview_train.py']
+    paths: ['backend/weather/preview_*.mjs','.github/workflows/v50_preview.yml','preview/**','backend/weather/preview_storage_guard.mjs','tests/preview_storage_guard.test.mjs','backend/preview-worker/**','backend/ai/preview_train.py','backend/weather/satellite_collect.py']
   workflow_dispatch:
     inputs:
       refresh_weather:
@@ -1705,3 +1705,19 @@ jobs:
           CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_V50_API_TOKEN }}
           CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
         run: node backend/preview-worker/run-offshore-integration.mjs
+
+  satellite-collector-regression:
+    if: github.event_name == 'push' && contains(github.event.head_commit.message, '[satellite-contract]')
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v5
+      - name: Check collector syntax and strict interval contract
+        run: |
+          python -m py_compile backend/weather/satellite_collect.py
+          python - <<'PY'
+          from pathlib import Path
+          s=Path('backend/weather/satellite_collect.py').read_text()
+          assert '300<=seconds<=1800:' in s
+          assert 'result["forecast_eligible"]' in s
+          print('Collector static contract PASS; real frame pair still required')
+          PY
