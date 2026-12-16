@@ -94,7 +94,7 @@ export function selectForecastAt(records,time){
 // Zero predicted upper cloud is not evidence that a dawn photograph will show no color.
 // Preserve the existing index and expose this blind spot until independently calibrated.
 export function cloudScoreQuality(values){
- if(!values)return 'missing-model-data';
+ if(!values||!['cloud_cover_low','cloud_cover_mid','cloud_cover_high'].every(k=>Number.isFinite(values[k])&&values[k]>=0&&values[k]<=100))return 'missing-model-data';
  if(values.cloud_cover_mid===0&&values.cloud_cover_high===0)return 'upper-cloud-zero-unresolved';
  return 'upper-cloud-model-proxy';
 }

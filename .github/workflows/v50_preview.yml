@@ -1111,7 +1111,7 @@ jobs:
           cat "$RUNNER_TEMP/v50-compression.json"
           jq -e '.status=="verified-storage-roundtrip-pass"' "$RUNNER_TEMP/v50-compression.json" >/dev/null
           curl --fail-with-body --max-time 60 -sS -H "Authorization: Bearer $refresh_token" -H 'Content-Type: application/json' --data-binary @"$RUNNER_TEMP/v50-reviewed.json" 'https://taiwan-firecloud-v50-weather.asusm6nb.workers.dev/internal/refresh?diagnostic=pairing' > "$RUNNER_TEMP/v50-pairs.json"
-          jq '{status,archiveCount,observations,pairs:(.pairs|length)}' "$RUNNER_TEMP/v50-pairs.json"
+          jq '{status,archiveCount,observations,pairs:(.pairs|length),diagnostics}' "$RUNNER_TEMP/v50-pairs.json"
           # Explicit manual refresh only, and only after the persisted cooldown.
           if [ "${{ inputs.refresh_weather || false }}" = true ]; then
             curl --fail --max-time 20 -sS https://taiwan-firecloud-v50-weather.asusm6nb.workers.dev/weather/v50.json > "$RUNNER_TEMP/prior-worker.json"
@@ -1408,7 +1408,7 @@ jobs:
           report.dec16=dawnReplay;
           const actualPairs=read(process.env.RUNNER_TEMP+'/v50-pairs.json');
           const reviewed=read(process.env.RUNNER_TEMP+'/v50-reviewed.json');
-          report.aiPairing={status:actualPairs?.pairs?.length?'verified-real-pairing-pass':'blocked-no-real-pairs',reviewed:reviewed?.reviewed??null,readStatus:reviewed?.status??'unavailable',eligibleObservations:actualPairs?.observations??null,archiveCount:actualPairs?.archiveCount??null,pairs:actualPairs?.pairs?.length??0};
+          report.aiPairing={status:actualPairs?.pairs?.length?'verified-real-pairing-pass':'blocked-no-real-pairs',reviewed:reviewed?.reviewed??null,readStatus:reviewed?.status??'unavailable',eligibleObservations:actualPairs?.observations??null,archiveCount:actualPairs?.archiveCount??null,pairs:actualPairs?.pairs?.length??0,diagnostics:actualPairs?.diagnostics??null};
           report.lightGBM=read(process.env.RUNNER_TEMP+'/v50-training/report.json')??{status:'unverified'};
           report.continuousLearning={status:'unverified',reason:'No verified promotion and rollback evidence'};
           report.automaticRefresh={status:'unverified',reason:'Manual authorization only; no new schedule authorized'};

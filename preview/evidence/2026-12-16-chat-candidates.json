@@ -1,0 +1,180 @@
+{
+  "eventId": "2026-12-16-sunrise-chat-batch",
+  "timezone": "Asia/Taipei",
+  "status": "unverified-candidates",
+  "source": "User-supplied image reports; location/time and visual intensity transcribed from conversation, not independently verified.",
+  "trainingEligible": false,
+  "notes": [
+    "Coordinates not confirmed; time missing for seven records. Do not fabricate timestamps or use upload times.",
+    "Negative labels are instantaneous only; not evidence of no dawn event.",
+    "Images are not redistributed; intensity is subjective and may reflect processing.",
+    "Same weather event; hold together in any train/test split; no independent V5 pre-event forecast verified."
+  ],
+  "observations": [
+    {
+      "id": "dec16-chat-01",
+      "area": "八卦山脈",
+      "observedAt": null,
+      "lat": null,
+      "lon": null,
+      "intensityVisual0to10": 9,
+      "label": "positive",
+      "verified": false,
+      "trainingEligible": false
+    },
+    {
+      "id": "dec16-chat-02",
+      "area": "雲林（朝玉山）",
+      "observedAt": "2026-12-16T06:21:00+08:00",
+      "lat": null,
+      "lon": null,
+      "intensityVisual0to10": 9.5,
+      "label": "positive",
+      "verified": false,
+      "trainingEligible": false
+    },
+    {
+      "id": "dec16-chat-03",
+      "area": "沙崙自行車道",
+      "observedAt": null,
+      "lat": null,
+      "lon": null,
+      "intensityVisual0to10": 9,
+      "label": "positive",
+      "verified": false,
+      "trainingEligible": false
+    },
+    {
+      "id": "dec16-chat-04",
+      "area": "桃園龍潭",
+      "observedAt": null,
+      "lat": null,
+      "lon": null,
+      "intensityVisual0to10": 7.5,
+      "label": "positive",
+      "verified": false,
+      "trainingEligible": false
+    },
+    {
+      "id": "dec16-chat-05",
+      "area": "宜蘭",
+      "observedAt": "2026-12-16T06:52:30+08:00",
+      "lat": null,
+      "lon": null,
+      "intensityVisual0to10": 0,
+      "label": "point-negative",
+      "verified": false,
+      "trainingEligible": false
+    },
+    {
+      "id": "dec16-chat-06",
+      "area": "雲林石龜車站",
+      "observedAt": null,
+      "lat": null,
+      "lon": null,
+      "intensityVisual0to10": 9,
+      "label": "positive",
+      "verified": false,
+      "trainingEligible": false
+    },
+    {
+      "id": "dec16-chat-07",
+      "area": "新竹關西",
+      "observedAt": null,
+      "lat": null,
+      "lon": null,
+      "intensityVisual0to10": 8.5,
+      "label": "positive",
+      "verified": false,
+      "trainingEligible": false
+    },
+    {
+      "id": "dec16-chat-08",
+      "area": "新竹寶山",
+      "observedAt": null,
+      "lat": null,
+      "lon": null,
+      "intensityVisual0to10": 7.5,
+      "label": "positive",
+      "verified": false,
+      "trainingEligible": false
+    },
+    {
+      "id": "dec16-chat-09",
+      "area": "南投草屯",
+      "observedAt": null,
+      "lat": null,
+      "lon": null,
+      "intensityVisual0to10": 8.5,
+      "label": "positive",
+      "verified": false,
+      "trainingEligible": false
+    },
+    {
+      "id": "dec16-chat-10",
+      "area": "桃園大園",
+      "observedAt": "2026-12-16T06:23:00+08:00",
+      "lat": null,
+      "lon": null,
+      "intensityVisual0to10": 9.5,
+      "label": "positive",
+      "verified": false,
+      "trainingEligible": false
+    },
+    {
+      "id": "dec16-chat-11",
+      "area": "彰化埔鹽",
+      "observedAt": "2026-12-16T06:21:00+08:00",
+      "lat": null,
+      "lon": null,
+      "intensityVisual0to10": 8,
+      "label": "positive",
+      "verified": false,
+      "trainingEligible": false
+    },
+    {
+      "id": "dec16-chat-12",
+      "area": "台東華源曙光觀景台",
+      "observedAt": "2026-12-16T06:02:06+08:00",
+      "lat": null,
+      "lon": null,
+      "intensityVisual0to10": 1,
+      "label": "point-negative",
+      "verified": false,
+      "trainingEligible": false
+    },
+    {
+      "id": "dec16-chat-13",
+      "area": "台東金崙大橋",
+      "observedAt": "2026-12-16T06:18:35+08:00",
+      "lat": null,
+      "lon": null,
+      "intensityVisual0to10": 0.5,
+      "label": "point-negative",
+      "verified": false,
+      "trainingEligible": false
+    },
+    {
+      "id": "dec16-chat-14",
+      "area": "台東池上天堂路",
+      "observedAt": "2026-12-16T06:21:34+08:00",
+      "lat": null,
+      "lon": null,
+      "intensityVisual0to10": 0.5,
+      "label": "point-negative",
+      "verified": false,
+      "trainingEligible": false
+    },
+    {
+      "id": "dec16-chat-15",
+      "area": "台東鯉魚山",
+      "observedAt": "2026-12-16T06:46:20+08:00",
+      "lat": null,
+      "lon": null,
+      "intensityVisual0to10": 1,
+      "label": "point-negative",
+      "verified": false,
+      "trainingEligible": false
+    }
+  ]
+}

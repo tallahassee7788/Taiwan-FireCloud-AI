@@ -2,6 +2,10 @@ import {encodeSnapshot,decodeSnapshot} from './compression.mjs';
 import {distanceKm} from '../weather/preview_path_lookup.mjs';
 import {fields,selectBlendedForecast} from '../weather/preview_model.mjs';
 const H=3600000,DAY=24*H;
+// Retain enough prospective history for the trainer's >=10 distinct-date gate.
+// The six-hour refresh guard bounds this to at most four snapshots per day.
+export const EVIDENCE_RETENTION_DAYS=21, EVIDENCE_MAX_SNAPSHOTS=96;
+const PAIR_BATCH=8;
 export async function archiveCurrent(db,payload,owner,now=Date.now()){
  const snapshot=JSON.parse(payload);
  if(!snapshot.records?.length||!Number.isFinite(snapshot.fetchedAt)||snapshot.fetchedAt>now||now-snapshot.fetchedAt>12*H)return {status:'blocked-stale-or-empty'};
@@ -15,16 +19,19 @@ export async function archiveCurrent(db,payload,owner,now=Date.now()){
  const restored=JSON.parse(await decodeSnapshot(row));
  if(restored.fetchedAt!==snapshot.fetchedAt||!restored.records?.length)throw Error('Forecast evidence failed round trip');
  // Bounded preview-only archive, no production reads/writes.
- await db.prepare("DELETE FROM v50_forecast_evidence WHERE available_at<? AND EXISTS(SELECT 1 FROM v50_lock WHERE id='refresh' AND owner=?)").bind(now-7*DAY,owner).run();
- await db.prepare("DELETE FROM v50_forecast_evidence WHERE fetched_at NOT IN (SELECT fetched_at FROM v50_forecast_evidence ORDER BY available_at DESC LIMIT 16) AND EXISTS(SELECT 1 FROM v50_lock WHERE id='refresh' AND owner=?)").bind(owner).run();
+ await db.prepare("DELETE FROM v50_forecast_evidence WHERE available_at<? AND EXISTS(SELECT 1 FROM v50_lock WHERE id='refresh' AND owner=?)").bind(now-EVIDENCE_RETENTION_DAYS*DAY,owner).run();
+ await db.prepare("DELETE FROM v50_forecast_evidence WHERE fetched_at NOT IN (SELECT fetched_at FROM v50_forecast_evidence ORDER BY available_at DESC LIMIT ?) AND EXISTS(SELECT 1 FROM v50_lock WHERE id='refresh' AND owner=?)").bind(EVIDENCE_MAX_SNAPSHOTS,owner).run();
  return {status:'real-prospective-archive-pass',fetchedAt:row.fetched_at,availableAt:row.available_at,records:restored.records.length,sha256:row.sha256};
 }
+function eligibleObservation(o,now){return !(o?.verified!==true||!['sunrise','sunset'].includes(o.period)||!Number.isInteger(o.grade)||o.grade<0||o.grade>5||![o.lat,o.lon,o.observedAt].every(Number.isFinite)||o.observedAt>now||o.lat<21.1||o.lat>27.1||o.lon<117.4||o.lon>123);}
+function prospective(a,o){return Number.isFinite(a.availableAt)&&Number.isFinite(a.snapshot?.fetchedAt)&&a.snapshot.fetchedAt<=a.availableAt&&a.availableAt<=o.observedAt-H&&a.snapshot.fetchedAt>=o.observedAt-DAY&&/^[a-f0-9]{64}$/.test(a.sha256);}
+function better(candidate,best){return candidate&&(!best||candidate.rank<best.rank||candidate.rank===best.rank&&candidate.availableAt>best.availableAt);}
 export function pairObservation(archives,o,now=Date.now()){
- if(o?.verified!==true||!['sunrise','sunset'].includes(o.period)||!Number.isInteger(o.grade)||o.grade<0||o.grade>5||![o.lat,o.lon,o.observedAt].every(Number.isFinite)||o.observedAt>now||o.lat<21.1||o.lat>27.1||o.lon<117.4||o.lon>123)return null;
+ if(!eligibleObservation(o,now))return null;
  const location={lat:o.lat,lon:o.lon};
  let best=null;
  for(const a of archives){
-  if(!Number.isFinite(a.availableAt)||!Number.isFinite(a.snapshot?.fetchedAt)||a.snapshot.fetchedAt>a.availableAt||a.availableAt>o.observedAt-H||a.snapshot.fetchedAt<o.observedAt-DAY||!/^[a-f0-9]{64}$/.test(a.sha256))continue;
+  if(!prospective(a,o))continue;
   for(const r of a.snapshot.records??[]){
    const e=r.models?.ecmwf_ifs,g=r.models?.gfs_seamless;
    if(!e||!g||![e.latitude,e.longitude,g.latitude,g.longitude].every(Number.isFinite))continue;
@@ -42,12 +49,28 @@ export function pairObservation(archives,o,now=Date.now()){
  }
  return best;
 }
-export async function pairArchived(db,observations){
+export async function pairArchived(db,observations,now=Date.now()){
  if(!Array.isArray(observations)||observations.length>500)throw Error('Invalid observation bound');
- const rows=await db.prepare("SELECT * FROM v50_forecast_evidence ORDER BY available_at DESC LIMIT 16").all(),archives=[];
- for(const r of rows.results){const snapshot=JSON.parse(await decodeSnapshot(r));if(snapshot.fetchedAt!==r.fetched_at)throw Error('Archive identity mismatch');archives.push({snapshot,availableAt:r.available_at,sha256:r.sha256});}
  const unique=new Map();
- for(const o of observations){const k=JSON.stringify([o.lat,o.lon,o.observedAt,o.period]);if(!unique.has(k))unique.set(k,o);}
- const pairs=[...unique.values()].map(o=>pairObservation(archives,o)).filter(Boolean);
- return {status:pairs.length?'real-pairs-available':'blocked-no-real-pairs',archiveCount:archives.length,observations:unique.size,pairs};
+ for(const o of observations){const k=JSON.stringify([o?.lat,o?.lon,o?.observedAt,o?.period]);if(!unique.has(k))unique.set(k,o);}
+ const valid=[...unique.values()].filter(o=>eligibleObservation(o,now));
+ // First read metadata only; never load all compressed archives into memory.
+ const meta=await db.prepare("SELECT fetched_at,available_at,sha256 FROM v50_forecast_evidence ORDER BY available_at DESC LIMIT ?").bind(EVIDENCE_MAX_SNAPSHOTS).all();
+ const states=valid.map(o=>({o,best:null,prior:false}));
+ const needed=meta.results.filter(r=>states.some(s=>prospective({availableAt:r.available_at,snapshot:{fetchedAt:r.fetched_at},sha256:r.sha256},s.o)));
+ for(const s of states)s.prior=needed.some(r=>prospective({availableAt:r.available_at,snapshot:{fetchedAt:r.fetched_at},sha256:r.sha256},s.o));
+ for(let i=0;i<needed.length;i+=PAIR_BATCH){
+  const ids=needed.slice(i,i+PAIR_BATCH).map(r=>r.fetched_at);
+  const rows=await db.prepare("SELECT * FROM v50_forecast_evidence WHERE fetched_at IN ("+ids.map(()=>'?').join(',')+")").bind(...ids).all();
+  if(rows.results.length!==ids.length)throw Error('Archive changed during pairing; retry with stable snapshot');
+  for(const r of rows.results){
+   const snapshot=JSON.parse(await decodeSnapshot(r));
+   if(snapshot.fetchedAt!==r.fetched_at)throw Error('Archive identity mismatch');
+   const a={snapshot,availableAt:r.available_at,sha256:r.sha256};
+   for(const s of states){if(!prospective(a,s.o))continue;const c=pairObservation([a],s.o,now);if(better(c,s.best))s.best=c;}
+  }
+ }
+ const pairs=states.map(s=>s.best).filter(Boolean);
+ const diagnostics={invalidOrUnverified:unique.size-valid.length,noProspectiveArchive:states.filter(s=>!s.prior).length,noCompatibleGridHourOrBlend:states.filter(s=>s.prior&&!s.best).length,matched:pairs.length,retentionDays:EVIDENCE_RETENTION_DAYS,maxSnapshots:EVIDENCE_MAX_SNAPSHOTS};
+ return {status:pairs.length?'real-pairs-available':'blocked-no-real-pairs',archiveCount:meta.results.length,observations:unique.size,pairs,diagnostics};
 }

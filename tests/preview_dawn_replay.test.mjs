@@ -63,3 +63,30 @@ assert(fallback.used.every(r=>r.temporalMethod==='linear-hourly'));
 assert.equal(sharedCloudLookup(shared,route[0],hours[0],{now,nextHour:hours[1],fraction:.5}).values.cloud_cover_low,50);
 assert.equal(cachedSolarScreen({fetchedAt:cache.fetchedAt,records:[]},event,{now}).transmission,null);
 console.log('Twilight time alignment regression PASS (synthetic only); pre-event real baseline replay:',JSON.stringify(dawnReplay));
+
+ // Prospective archive retention and matching regressions (synthetic data only).
+import {pairArchived,EVIDENCE_RETENTION_DAYS,EVIDENCE_MAX_SNAPSHOTS} from '../backend/preview-worker/forecast-evidence.mjs';
+import {encodeSnapshot} from '../backend/preview-worker/compression.mjs';
+assert(EVIDENCE_RETENTION_DAYS>=10);
+assert(EVIDENCE_MAX_SNAPSHOTS>=40);
+const hist=[],obs=[];
+for(let day=1;day<=12;day++){
+ const time='2026-12-'+String(day).padStart(2,'0')+'T06:00';
+ const observedAt=Date.parse(time+'+08:00'),fetchedAt=observedAt-3*3600000;
+ const model={latitude:24,longitude:121,hourly:{time:[time],...Object.fromEntries(fields.map(k=>[k,[k==='visibility'?20000:10]]))}};
+ const snapshot={fetchedAt,records:[{models:{ecmwf_ifs:model,gfs_seamless:model}}]};
+ const c=await encodeSnapshot(JSON.stringify(snapshot));
+ hist.push({fetched_at:fetchedAt,available_at:fetchedAt+1000,sha256:c.sha256,data:c.data,original_bytes:c.originalBytes,compressed_bytes:c.compressedBytes});
+ obs.push({verified:true,lat:24,lon:121,observedAt,period:'sunrise',grade:day%6});
+}
+const future={...obs[11],observedAt:Date.parse('2026-12-16T06:00+08:00')};
+let loads=0;
+const mock={prepare(sql){return {bind(...args){return {async all(){if(sql.startsWith('SELECT fetched_at'))return {results:hist.map(({fetched_at,available_at,sha256})=>({fetched_at,available_at,sha256}))};assert(args.length<=8);loads++;return {results:hist.filter(r=>args.includes(r.fetched_at))};}};}};}};
+const audit=await pairArchived(mock,[...obs,obs[0],future,{...obs[0],lat:24.5},{...obs[0],lat:24.1,verified:false}],Date.parse('2026-12-16T08:00+08:00'));
+assert.equal(audit.pairs.length,12);assert.equal(loads,2);assert.equal(audit.diagnostics.noProspectiveArchive,1);assert.equal(audit.diagnostics.noCompatibleGridHourOrBlend,1);assert.equal(audit.diagnostics.invalidOrUnverified,1);
+assert.equal(new Set(audit.pairs.map(r=>new Date(r.observedAt).toISOString().slice(0,10))).size,12);
+console.log('Prospective retention and bounded archive matching PASS (synthetic only)');
+
+assert.equal(cloudScoreQuality({cloud_cover_low:20,cloud_cover_mid:null,cloud_cover_high:0}),'missing-model-data');
+assert.equal(cloudScoreQuality({cloud_cover_low:20,cloud_cover_mid:0,cloud_cover_high:0}),'upper-cloud-zero-unresolved');
+assert.equal(score({low:20,mid:null,high:0,transmission:1,visibility:20000,rain:0}),null);
