@@ -156,7 +156,7 @@ export async function runScheduledRefresh(env,scheduledAt,{now=Date.now(),refres
  }
  if(!records.length)return {status:'blocked-empty-shared-cache'};
  const db=env.V50_CACHE,owner=crypto.randomUUID();
- const lock=await db.prepare("INSERT INTO v50_lock(id,expires_at,owner) VALUES('refresh',?,?) ON CONFLICT(id) DO UPDATE SET expires_at=excluded.expires_at,owner=excluded.owner WHERE v50_lock.expires_at<=?").bind(now+3600000,owner,now).run();
+ const lock=await db.prepare("INSERT INTO v50_lock(id,expires_at,owner) VALUES('shared-archive',?,?) ON CONFLICT(id) DO UPDATE SET expires_at=excluded.expires_at,owner=excluded.owner WHERE v50_lock.expires_at<=?").bind(now+3600000,owner,now).run();
  if(lock.meta.changes!==1)return {status:'locked'};
  try{
  const payload=JSON.stringify({fetchedAt:j.fetched,source:'shared-unattributed',records});
@@ -182,17 +182,17 @@ export async function runScheduledRefresh(env,scheduledAt,{now=Date.now(),refres
  if(!prior){
  for(let i=0;i<parts.length;i++){
  const c=await encodeSnapshot(parts[i]);
- await db.prepare("INSERT INTO v50_shared_archive_parts(fetched_at,part,data,original_bytes,compressed_bytes,sha256) SELECT ?,?,?,?,?,? WHERE EXISTS(SELECT 1 FROM v50_lock WHERE id='refresh' AND owner=?) ON CONFLICT(fetched_at,part) DO UPDATE SET data=excluded.data,original_bytes=excluded.original_bytes,compressed_bytes=excluded.compressed_bytes,sha256=excluded.sha256").bind(j.fetched,i,c.data,c.originalBytes,c.compressedBytes,c.sha256,owner).run();
+ await db.prepare("INSERT INTO v50_shared_archive_parts(fetched_at,part,data,original_bytes,compressed_bytes,sha256) SELECT ?,?,?,?,?,? WHERE EXISTS(SELECT 1 FROM v50_lock WHERE id='shared-archive' AND owner=?) ON CONFLICT(fetched_at,part) DO UPDATE SET data=excluded.data,original_bytes=excluded.original_bytes,compressed_bytes=excluded.compressed_bytes,sha256=excluded.sha256").bind(j.fetched,i,c.data,c.originalBytes,c.compressedBytes,c.sha256,owner).run();
  }
  }
  const rows=(await db.prepare("SELECT * FROM v50_shared_archive_parts WHERE fetched_at=? ORDER BY part").bind(j.fetched).all()).results;
  if(rows.length!==parts.length)throw Error('Shared archive incomplete');
  for(let i=0;i<rows.length;i++)if(rows[i].part!==i||await decodeSnapshot(rows[i])!==parts[i])throw Error('Shared archive roundtrip mismatch');
- await db.prepare("INSERT INTO v50_shared_archive(fetched_at,available_at,parts,records,sha256) SELECT ?,?,?,?,? WHERE EXISTS(SELECT 1 FROM v50_lock WHERE id='refresh' AND owner=?) ON CONFLICT(fetched_at) DO NOTHING").bind(j.fetched,Date.now(),parts.length,records.length,digest,owner).run();
+ await db.prepare("INSERT INTO v50_shared_archive(fetched_at,available_at,parts,records,sha256) SELECT ?,?,?,?,? WHERE EXISTS(SELECT 1 FROM v50_lock WHERE id='shared-archive' AND owner=?) ON CONFLICT(fetched_at) DO NOTHING").bind(j.fetched,Date.now(),parts.length,records.length,digest,owner).run();
  const manifest=await db.prepare("SELECT * FROM v50_shared_archive WHERE fetched_at=?").bind(j.fetched).first();
  if(!manifest||manifest.sha256!==digest)throw Error('Shared archive manifest missing');
- await db.prepare("DELETE FROM v50_shared_archive_parts WHERE fetched_at IN (SELECT fetched_at FROM v50_shared_archive WHERE available_at<?) AND EXISTS(SELECT 1 FROM v50_lock WHERE id='refresh' AND owner=?)").bind(now-21*86400000,owner).run();
- await db.prepare("DELETE FROM v50_shared_archive WHERE available_at<? AND EXISTS(SELECT 1 FROM v50_lock WHERE id='refresh' AND owner=?)").bind(now-21*86400000,owner).run();
+ await db.prepare("DELETE FROM v50_shared_archive_parts WHERE fetched_at IN (SELECT fetched_at FROM v50_shared_archive WHERE available_at<?) AND EXISTS(SELECT 1 FROM v50_lock WHERE id='shared-archive' AND owner=?)").bind(now-21*86400000,owner).run();
+ await db.prepare("DELETE FROM v50_shared_archive WHERE available_at<? AND EXISTS(SELECT 1 FROM v50_lock WHERE id='shared-archive' AND owner=?)").bind(now-21*86400000,owner).run();
  return {status:'shared-archive-roundtrip-pass',records:records.length,providerCalls:0,parts:parts.length,originalBytes:bytes.length,compressedBytes:rows.reduce((n,r)=>n+r.compressed_bytes,0),sha256:digest,availableAt:manifest.available_at};
- }finally{await db.prepare("DELETE FROM v50_lock WHERE id='refresh' AND owner=?").bind(owner).run();}
+ }finally{await db.prepare("DELETE FROM v50_lock WHERE id='shared-archive' AND owner=?").bind(owner).run();}
  }
