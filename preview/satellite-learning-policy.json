@@ -1,0 +1,45 @@
+{
+  "status": "approved-design-not-runtime-enforced",
+  "rawImagesInD1": false,
+  "rawImageRetentionHours": 24,
+  "motionRetentionHours": 48,
+  "featureRetentionDays": 90,
+  "featureIntervalMinutes": 30,
+  "historyWindowsMinutes": [
+    10,
+    30,
+    60,
+    180,
+    360,
+    720,
+    1440
+  ],
+  "reuseExistingAcquisitionWindows": true,
+  "newSchedules": false,
+  "paidServices": false,
+  "d1": {
+    "hardLimitMB": 400,
+    "cleanupMB": 250,
+    "archiveMB": 300,
+    "reduceNonessentialWritesMB": 350,
+    "pauseNonessentialWritesMB": 380
+  },
+  "training": {
+    "preserveEligibleSamples": true,
+    "requirePreEventForecast": true,
+    "requireVerifiedObservation": true,
+    "groupByEventAndDate": true,
+    "includeNegativeReports": true,
+    "holdoutByDate": true,
+    "requireImprovementBeforePromotion": true,
+    "rollback": true
+  },
+  "releaseGate": [
+    "historical satellite features",
+    "storage budget measured",
+    "real observation pairing",
+    "held-out evaluation",
+    "promotion rollback",
+    "automatic refresh evidence"
+  ]
+}
