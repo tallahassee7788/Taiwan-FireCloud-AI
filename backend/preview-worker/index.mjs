@@ -8,7 +8,7 @@ export default {
   const url=new URL(request.url);
   if(request.method==='POST'&&url.pathname==='/internal/refresh'){
    if(!env.V50_REFRESH_TOKEN||request.headers.get('Authorization')!=='Bearer '+env.V50_REFRESH_TOKEN)return new Response('Not found',{status:404});
-   if(env.V50_REFRESH_ENABLED!=='true')return Response.json({status:'disabled'},{status:503});
+
    if(url.searchParams.get('diagnostic')==='capacity'){
     try{const result=await env.V50_CACHE.prepare("SELECT id FROM v50_weather WHERE id='current'").all();const bytes=result.meta?.size_after;return Response.json({stage:'capacity',bytes:bytes??null,ready:Number.isSafeInteger(bytes)&&bytes>0&&bytes<398000000});}catch(e){return Response.json({stage:'capacity',message:String(e.message||e).slice(0,300)},{status:500});}
    }
@@ -18,6 +18,7 @@ export default {
    if(url.searchParams.get('diagnostic')==='pairing'){
     try{const body=await request.json();return Response.json(await pairArchived(env.V50_CACHE,body.observations));}catch(e){return Response.json({status:'error',stage:'pairing',message:String(e.message||e).slice(0,300)},{status:500});}
    }
+   if(env.V50_REFRESH_ENABLED!=='true')return Response.json({status:'disabled'},{status:503});
    let body;try{body=await request.json();}catch{return Response.json({error:'Invalid JSON'},{status:400});}
    const points=body?.points;
    if(!Array.isArray(points)||!points.length||points.length>80||points.some(p=>!Array.isArray(p)||p.length!==2||!p.every(Number.isFinite)||p[0]<15||p[0]>32||p[1]<110||p[1]>135))return Response.json({error:'Invalid bounded points'},{status:400});
