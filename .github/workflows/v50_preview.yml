@@ -1212,7 +1212,8 @@ jobs:
           jq -e '(.records|type=="array") and (.cooldownUntil|type=="number")' "$RUNNER_TEMP/v50-worker-snapshot.json" >/dev/null
           cp "$RUNNER_TEMP/v50-worker-snapshot.json" ../../preview-dist/preview/weather/v50.json
           curl --fail --max-time 20 -sS https://taiwan-firecloud-v50-weather.asusm6nb.workers.dev/health > "$RUNNER_TEMP/v50-worker-health.json"
-          jq -e '.schedule.enabled==true' "$RUNNER_TEMP/v50-worker-health.json" >/dev/null
+          # Verify the disabled legacy upstream schedule; shared automatic refresh remains a separate release gate.
+          jq -e '.schedule.enabled==false and .mode=="refresh disabled"' "$RUNNER_TEMP/v50-worker-health.json" >/dev/null
           echo 'Dedicated D1 snapshot and schedule configuration verified; actual scheduled success separately gated.'
       - name: Isolated LightGBM chronological candidate evaluation
         if: always()
