@@ -37,7 +37,8 @@ export function cachedSolarScreen(cache,event,{now=Date.now(),maxAgeMs=12*360000
  if(fallback){used.push({distanceM:p.distanceM,offsetKm:fallback.offsetKm,source:fallback.source,fetchedAt:fallback.fetchedAt,temporalMethod:fallback.temporalMethod,forecastTimeEnd:fallback.forecastTimeEnd});return fallback.values;}
  return null;
  },event.elevation,event.observerAltitude??0);
- return {...result,used,coverage:used.length/path.length,independentCoverage:used.filter(x=>x.source==="v5-independent").length/path.length,sharedCoverage:used.filter(x=>x.source==="v4.9.5-shared-readonly").length/path.length,forecastTime:hour};
+ const missing=path.filter(p=>!used.some(u=>u.distanceM===p.distanceM)).map(p=>({lat:p.lat,lon:p.lon,distanceM:p.distanceM,forecastTime:hour}));
+ return {...result,used,missing,coverage:used.length/path.length,independentCoverage:used.filter(x=>x.source==="v5-independent").length/path.length,sharedCoverage:used.filter(x=>x.source==="v4.9.5-shared-readonly").length/path.length,forecastTime:hour};
 }
 
 // Read-only V4 cache is a distinct, explicitly labelled fallback, never an ECMWF/GFS record.
