@@ -14,3 +14,19 @@ export function evaluatePaired(archive,observations){
  const leadBands=[[60,360],[360,1440],[1440,4321]].map(([min,max])=>{const rows=pairs.filter(p=>p.leadMinutes>=min&&p.leadMinutes<max);return {minMinutes:min,maxMinutesExclusive:max,count:rows.length,baselineMAE:rows.length?rows.reduce((s,p)=>s+Math.abs(p.baseline-p.observed),0)/rows.length:null,previewMAE:rows.length?rows.reduce((s,p)=>s+Math.abs(p.score-p.observed),0)/rows.length:null};});
  return {count:pairs.length,days,baselineMAE:mae('baseline'),previewMAE:mae('score'),leadBands,status:days>=30?'initial-comparison':'insufficient-observation-days'};
 }
+
+ // Candidate matching only; does not change existing evaluation or promote a model.
+export function matchVerifiedObservation(archive,observation,{maxKm=5,maxMinutes=30}={}){
+ if(!Number.isFinite(maxKm)||maxKm<=0||maxKm>5||!Number.isFinite(maxMinutes)||maxMinutes<=0||maxMinutes>30)throw Error('Invalid matching bounds');
+ const o=observation;
+ if(o?.verified!==true||!validScore(o.observed)||![o.lat,o.lon,o.observedAt].every(Number.isFinite)||Math.abs(o.lat)>90||Math.abs(o.lon)>180||typeof o.eventId!=='string'||!o.eventId.trim())return null;
+ const rad=Math.PI/180;
+ const candidates=archive.flatMap(p=>{
+ if(!archiveForecast([p],p.issuedAt).length||Math.abs(p.lat)>90||Math.abs(p.lon)>180||o.observedAt-p.issuedAt<3600000)return [];
+ const dt=Math.abs(Date.parse(p.time+'+08:00')-o.observedAt)/60000;
+ const h=Math.sin((p.lat-o.lat)*rad/2)**2+Math.cos(o.lat*rad)*Math.cos(p.lat*rad)*Math.sin((p.lon-o.lon)*rad/2)**2;
+ const km=12742*Math.asin(Math.sqrt(Math.min(1,Math.max(0,h))));
+ return km<=maxKm&&dt<=maxMinutes?[{forecast:p,distanceKm:km,timeOffsetMinutes:dt}]:[];
+ }).sort((a,b)=>a.distanceKm/maxKm+a.timeOffsetMinutes/maxMinutes-b.distanceKm/maxKm-b.timeOffsetMinutes/maxMinutes||b.forecast.issuedAt-a.forecast.issuedAt);
+ return candidates.length?{...candidates[0],eventId:o.eventId,observed:o.observed,observedAt:o.observedAt,status:'candidate-match-not-training-approved'}:null;
+}
