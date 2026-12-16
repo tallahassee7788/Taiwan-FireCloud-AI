@@ -1,3 +1,4 @@
+import {rayAltitude} from './preview_model.mjs';
 import {cloudRay} from './preview_cloud_ray.mjs';
 const R=6371000,rad=Math.PI/180;
 export function solarPath(lat,lon,azimuth,distances=[25,50,100,150,200,300,400,500,600,700,800]){
@@ -12,5 +13,12 @@ export function cloudHeightProxy(values){
 }
 export function screenSolarPath(path,lookup,elevation,observerAltitude=0){
  const samples=path.map(p=>({...p,layers:cloudHeightProxy(lookup(p))}));
- return {...cloudRay(samples,elevation,observerAltitude),heightSource:'fixed-altitude-proxy-not-observed-cloud-base',requested:samples.length};
+ const full=cloudRay(samples,elevation,observerAltitude);
+ // Secondary geometry-only proxy: missing samples above the model's fixed 13 km
+ // cloud ceiling cannot screen this proxy ray. This is NOT complete 800 km coverage.
+ const heights=samples.map(p=>rayAltitude(p.distanceM,elevation,observerAltitude));
+ const relevant=samples.filter((p,i)=>heights[i]!==null&&heights[i]<=13000);
+ const valid=heights.every(h=>h!==null&&h>=0)&&relevant.length>0;
+ const proxy=valid?cloudRay(relevant,elevation,observerAltitude):null;
+ return {...full,relevantProxy:{status:!valid?'geometry-unknown':proxy.transmission===null?'incomplete-model-layer-path':'experimental-fixed-layer-proxy',transmission:proxy?.transmission??null,relevant:relevant.length,covered:proxy?.covered??0,ceilingM:13000},heightSource:'fixed-altitude-proxy-not-observed-cloud-base',requested:samples.length};
 }

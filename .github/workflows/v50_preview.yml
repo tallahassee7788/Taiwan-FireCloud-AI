@@ -89,6 +89,8 @@ jobs:
         run: node --test tests/preview_storage_guard.test.mjs
       - name: Twilight time alignment and real archived dawn replay
         run: node --test tests/preview_dawn_replay.test.mjs
+      - name: Seasonal offshore plan and low-cloud research regression
+        run: node --test tests/preview_seasonal_coverage.test.mjs
       - name: Score regression (offline; live capability separately gated)
         run: |
           node --input-type=module <<'JS'
@@ -381,7 +383,7 @@ jobs:
           s=p.read_text().replace("const map=L.map('map').setView([23.7,120.8],7);","""const map=L.map('map').setView([23.7,120.8],7);
           const mapV5=L.map('map-v5').setView(map.getCenter(),map.getZoom());
           L.tileLayer('https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png',{attribution:'&copy; OpenStreetMap contributors',maxZoom:18}).addTo(mapV5);
-          let v50Snapshot=null,v50Adapter=null,v50Screen=null,v50Curve=null,v50Selected=null,v50Popup=null;
+          let v50Snapshot=null,v50Adapter=null,v50Screen=null,v50Curve=null,v50LowCloud=null,v50Selected=null,v50Popup=null;
           function showV50Popup(ll){
             if(!ll)return;
             v50Selected=ll;
@@ -404,6 +406,11 @@ jobs:
               line('太陽方位：',Number.isFinite(p.az)?p.az.toFixed(1)+'°':'未知');
               line('800 km 光路：',path?Math.round(path.coverage*100)+'%（獨立 '+Math.round(path.independentCoverage*100)+'%）':'未知');
               line('遮蔽來源：',Number.isFinite(path?.transmission)?path.sharedCoverage>0?'獨立＋V4 唯讀遠海快取（代理）':'獨立光路（代理）':Number.isFinite(transmission)?'V4.9.5 遮蔽備援（非獨立光路）':'未知');
+              if(v50LowCloud&&v50Screen&&v&&v.cloud_cover_low>0){
+                const cloudPath=v50Screen(v50Snapshot,{lat:p.lat,lon:p.lon,time:p.event,azimuth:p.az,elevation:-0.83,observerAltitude:1000},{shared:{points,data,fetched}});
+                const research=v50LowCloud(v,cloudPath);
+                line('低雲受光研究：',Number.isFinite(research.score)?research.score+' / 100（1 km 假設雲高度；未校準，不計入預測）':'資料不足');
+              }
               if(r?.scoreQuality==='upper-cloud-zero-unresolved')line('預報限制：','模式中高雲為 0；低雲受光尚未驗證，低分不代表不會出現晨霞。');
               if(v){line('低／中／高雲：',[v.cloud_cover_low,v.cloud_cover_mid,v.cloud_cover_high].map(x=>x.toFixed(0)).join(' / ')+'%');line('能見度：',(v.visibility/1000).toFixed(1)+' km｜濕度 '+v.relative_humidity_2m.toFixed(0)+'%');line('降水：',v.precipitation.toFixed(1)+' mm');}
               line('攝影建議：',!Number.isFinite(r?.score)?'資料不足，請以實際天空為準':r.score>=60?'可優先考慮開闊地點':r.score>=40?'出發前再次確認雲況':'建議保留彈性');
@@ -423,7 +430,7 @@ jobs:
             el.textContent=c.best?'附近取樣點 '+p.lat.toFixed(2)+', '+p.lon.toFixed(2)+'｜建議 '+c.best.time.slice(11)+'（每小時資料取樣；固定遮蔽代理）｜'+c.rows.map(x=>x.time.slice(11)+' '+(x.score??'—')).join(' / ')+'｜模型差 '+(c.best.modelDifference??'未知'):'攝影時段：資料不足';
           }
           map.on('click',e=>{v50Selected=e.latlng;showV50Curve(Array.isArray(latest)?latest:[]);});
-          Promise.all([fetch('./weather/v50.json',{cache:'no-store'}).then(r=>{if(!r.ok)throw Error('snapshot unavailable');return r.json();}),import('../backend/weather/preview_samples.mjs'),import('../backend/weather/preview_path_lookup.mjs'),import('../backend/weather/preview_shooting_curve.mjs')]).then(([snapshot,mod,pathMod,curveMod])=>{v50Snapshot=snapshot;v50Adapter=mod.previewSamples;v50Screen=pathMod.cachedSolarScreen;v50Curve=curveMod.shootingCurve;heat(latest);}).catch(e=>console.warn('V5 independent snapshot unavailable',e));
+          Promise.all([fetch('./weather/v50.json',{cache:'no-store'}).then(r=>{if(!r.ok)throw Error('snapshot unavailable');return r.json();}),import('../backend/weather/preview_samples.mjs'),import('../backend/weather/preview_path_lookup.mjs'),import('../backend/weather/preview_shooting_curve.mjs')]).then(([snapshot,mod,pathMod,curveMod])=>{v50Snapshot=snapshot;v50Adapter=mod.previewSamples;v50LowCloud=mod.lowCloudResearchSignal;v50Screen=pathMod.cachedSolarScreen;v50Curve=curveMod.shootingCurve;heat(latest);}).catch(e=>console.warn('V5 independent snapshot unavailable',e));
           let v50SatelliteBusy=false;
           async function refreshV5Satellite(){
             if(document.hidden||v50SatelliteBusy)return;
@@ -1111,12 +1118,23 @@ jobs:
             if node -e 'const p=require(process.argv[1]);process.exit(Number.isFinite(p.cooldownUntil)&&p.cooldownUntil<=Date.now()?0:1)' "$RUNNER_TEMP/prior-worker.json"; then
               node --input-type=module <<'JS' > "$RUNNER_TEMP/refresh-points.json"
           import fs from 'node:fs';
-          import {coverageGrid} from '../weather/preview_offshore_grid.mjs';
+          import {seasonalCoverageGrid} from '../weather/preview_offshore_grid.mjs';
           const source=fs.readFileSync('../../frontend/app.js','utf8');
           const start=source.indexOf('const points=[];'),end=source.indexOf('const localCount=points.length;',start);
           if(start<0||end<0)throw Error('Point list missing');
           const points=Function(source.slice(start,end)+';return points;')();
-          console.log(JSON.stringify({points:points.concat(coverageGrid(points))}));
+          const now=Date.now(),date=new Date(now+28800000).toISOString().slice(0,10);
+          let sharedPoints=[];
+          try{
+            const response=await fetch('https://taiwan-firecloud-v50-preview.pages.dev/preview/shared-cache/forecast.json',{signal:AbortSignal.timeout(20000)});
+            if(response.ok){
+              const s=await response.json();
+              if(Number.isFinite(s.fetched)&&s.fetched<=now&&now-s.fetched<=43200000&&Array.isArray(s.points)&&Array.isArray(s.data)&&s.points.length===s.data.length&&s.points.length<=1000)sharedPoints=s.data.flatMap((r,i)=>{
+                const p=s.points[i];return Array.isArray(p)&&p.length===2&&p.every(Number.isFinite)&&r.utc_offset_seconds===28800&&[r.latitude,r.longitude].every(Number.isFinite)&&Math.hypot(r.latitude-p[0],(r.longitude-p[1])*.91)*111<=35?[[r.latitude,r.longitude]]:[];
+              });
+            }
+          }catch{}
+          console.log(JSON.stringify({points:points.concat(seasonalCoverageGrid(points,{date,sharedPoints}))}));
           JS
               curl --fail-with-body --max-time 600 -sS -H "Authorization: Bearer $refresh_token" -H 'Content-Type: application/json' --data-binary @"$RUNNER_TEMP/refresh-points.json" https://taiwan-firecloud-v50-weather.asusm6nb.workers.dev/internal/refresh
             else
@@ -1332,12 +1350,27 @@ jobs:
             const mixed=cachedSolarScreen(x,{lat,lon,azimuth,elevation:0,time},{now,shared});
             return {lat,lon,azimuth,coverage:p.coverage,transmission:p.transmission,sharedAssistedCoverage:mixed.coverage,sharedFraction:mixed.sharedCoverage,sharedAssistedTransmission:mixed.transmission};
           }));
+          const {offshorePlanReplay}=await import('./tests/preview_seasonal_coverage.test.mjs');
+          report.offshorePlanning=offshorePlanReplay;
           report.opticalPath={status:paths.every(p=>p.coverage===1&&Number.isFinite(p.transmission))?'sample-coverage-pass':'blocked-incomplete-coverage',paths, note:'Geometry proxy only; not observed optical transmission'};
           const pairs=(x?.records||[]).filter(r=>r.models?.ecmwf_ifs&&r.models?.gfs_seamless).map(r=>{
             const c=shootingCurve(r.models,time,0.8);
             return {lat:r.lat,lon:r.lon,comparable:c.rows.filter(v=>Number.isFinite(v.modelDifference)).length,differences:c.rows.map(v=>v.modelDifference)};
           });
-          const {selectForecast,selectBlendedForecast,score}=await import('./backend/weather/preview_model.mjs');
+          const {selectForecast,selectBlendedForecast,selectForecastAt,lowCloudResearchSignal,score}=await import('./backend/weather/preview_model.mjs');
+          const research=sites.flatMap(([lat,lon])=>{
+            const i=shared?.points?.findIndex(p=>p[0]===lat&&p[1]===lon)??-1;
+            const time=shared?.data?.[i]?.daily?.sunrise?.find(t=>Date.parse(t+'+08:00')>now);
+            const record=x?.records?.find(r=>r.lat===lat&&r.lon===lon);
+            if(!time||!record)return [];
+            const v=selectForecastAt(record.models,time)?.values;
+            const day=(Date.parse(time.slice(0,10)+'T00:00:00Z')-Date.UTC(Number(time.slice(0,4)),0,0))/86400000;
+            const dec=23.44*Math.sin(2*Math.PI*(day-81)/365)*Math.PI/180;
+            const azimuth=Math.acos(Math.max(-1,Math.min(1,Math.sin(dec)/Math.cos(lat*Math.PI/180))))*180/Math.PI;
+            const path=cachedSolarScreen(x,{lat,lon,azimuth,time,elevation:-0.83,observerAltitude:1000},{now,shared});
+            return [{lat,lon,time,coverage:path.coverage,relevantProxy:path.relevantProxy,...lowCloudResearchSignal(v,path)}];
+          });
+          report.lowCloudResearch={status:research.some(r=>Number.isFinite(r.score))?'real-forecast-experimental-proxy':'blocked-incomplete-model-layer-path',rows:research,note:'No observed cloud height or terrain/calibration; no operational score change'};
           const fusion=(x?.records||[]).flatMap(r=>{
             const e=selectForecast({ecmwf_ifs:r.models?.ecmwf_ifs},time);
             const g=selectForecast({gfs_seamless:r.models?.gfs_seamless},time);

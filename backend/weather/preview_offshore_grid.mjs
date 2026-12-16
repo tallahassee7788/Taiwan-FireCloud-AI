@@ -40,3 +40,48 @@ export function coverageGrid(points,{limit=Math.min(24,Math.max(0,80-points.leng
  }
  return choices;
 }
+
+// Plan the next three days' real seasonal sunrise/sunset directions rather than
+// spreading the six available offshore slots over every season at once.
+export function seasonalPaths(points,date){
+ if(typeof date!=='string'||!/^\d{4}-\d{2}-\d{2}$/.test(date)||!Number.isFinite(Date.parse(date+'T00:00:00Z')))throw Error('Invalid seasonal date');
+ const day=Date.parse(date+'T00:00:00Z'),rad=Math.PI/180;
+ return points.flatMap(([lat,lon])=>[0,1,2].flatMap(offset=>{
+  const t=new Date(day+offset*86400000),n=(t-Date.UTC(t.getUTCFullYear(),0,0))/86400000;
+  const dec=23.44*Math.sin(2*Math.PI*(n-81)/365)*rad;
+  const a=Math.acos(Math.max(-1,Math.min(1,Math.sin(dec)/Math.cos(lat*rad))))/rad;
+  return [a,360-a].map(az=>solarPath(lat,lon,az));
+ }));
+}
+const asLocation=([lat,lon])=>({lat,lon});
+const covered=(p,locations)=>locations.some(q=>distanceKm(p,q)<=35);
+export function coveragePlanMetrics(points,extras,sharedPoints,date){
+ const paths=seasonalPaths(points,date), own=points.concat(extras).map(asLocation),shared=sharedPoints.map(asLocation);
+ const total=paths.reduce((n,path)=>n+path.length,0);
+ const ownCounts=paths.map(path=>path.filter(p=>covered(p,own)).length);
+ const combined=paths.map(path=>path.filter(p=>covered(p,own)||covered(p,shared)).length);
+ return {paths:paths.length,total,independentSamples:ownCounts.reduce((a,b)=>a+b,0),combinedSamples:combined.reduce((a,b)=>a+b,0),completeCombinedPaths:combined.filter(n=>n===11).length};
+}
+export function seasonalCoverageGrid(points,{date,sharedPoints=[],limit=Math.min(24,Math.max(0,80-points.length))}={}){
+ if(!Array.isArray(points)||!points.length||!Array.isArray(sharedPoints)||!Number.isInteger(limit)||limit<0||limit>24||points.length+limit>80||sharedPoints.length>1000||points.concat(sharedPoints).some(p=>!Array.isArray(p)||p.length!==2||!p.every(Number.isFinite)))throw Error('Invalid seasonal coverage budget');
+ const own=points.map(asLocation),shared=sharedPoints.map(asLocation);
+ const flat=seasonalPaths(points,date).flat();
+ const pending=flat.map(p=>!covered(p,own));
+ const combined=flat.map((p,i)=>pending[i]&&!covered(p,shared));
+ const candidates=[...new Map(flat.filter((p,i)=>pending[i]&&p.lat>=15&&p.lat<=32&&p.lon>=110&&p.lon<=135).map(p=>{const q={lat:+p.lat.toFixed(3),lon:+p.lon.toFixed(3)};return [q.lat+','+q.lon,q];})).values()];
+ const hits=candidates.map(q=>flat.map((p,i)=>pending[i]&&distanceKm(p,q)<=35?i:-1).filter(i=>i>=0));
+ const output=[];
+ for(let j=0;j<limit;j++){
+  let best=-1,bestScore=0;
+  for(let i=0;i<candidates.length;i++){
+   // Fill gaps in both independent and combined paths; never count shared
+   // geometry as independent model data. Weighted toward otherwise uncovered gaps.
+   const gain=hits[i].reduce((s,k)=>s+(pending[k]?1:0)+(combined[k]?8:0),0);
+   if(gain>bestScore){bestScore=gain;best=i;}
+  }
+  if(best<0)break;
+  output.push([candidates[best].lat,candidates[best].lon]);
+  for(const k of hits[best]){pending[k]=false;combined[k]=false;}
+ }
+ return output;
+}

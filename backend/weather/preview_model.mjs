@@ -98,3 +98,13 @@ export function cloudScoreQuality(values){
  if(values.cloud_cover_mid===0&&values.cloud_cover_high===0)return 'upper-cloud-zero-unresolved';
  return 'upper-cloud-model-proxy';
 }
+
+// Standalone research signal for potentially sunlit low clouds. A separate
+// cloud-origin path is required; ground-ray fallback must never be substituted.
+// This candidate is not added to the operational score or used for training.
+export function lowCloudResearchSignal(values,path){
+ const v=[values?.cloud_cover_low,values?.visibility,values?.precipitation];
+ const t=path?.relevantProxy?.transmission;
+ if(!v.every(Number.isFinite)||v[0]<0||v[0]>100||v[1]<0||v[2]<0||path?.relevantProxy?.status!=='experimental-fixed-layer-proxy'||!Number.isFinite(t)||t<0||t>1)return {status:'insufficient-model-layer-path',score:null};
+ return {status:'experimental-unvalidated-low-cloud-proxy',score:Math.round(100*(1-Math.exp(-v[0]/35))*t*(.35+.65*Math.min(1,v[1]/20000))*Math.exp(-v[2])),note:'Fixed 1 km cloud-origin proxy; no observed cloud height, terrain or calibration'};
+}

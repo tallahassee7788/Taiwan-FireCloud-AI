@@ -17,3 +17,5 @@ export function previewSamples(cache,events,{now=Date.now(),maxAgeMs=12*3600000}
   return {...base,score:value,values:v,model:selected.model,fallback:selected.fallback,fusion:selected.fusion,forecastTime:selected.forecastTime,temporalMethod:selected.temporalMethod,forecastTimeEnd:selected.forecastTimeEnd,scoreQuality:cloudScoreQuality(v),fetchedAt:cache.fetchedAt,reason:value===null?'unknown-transmission':null};
  });
 }
+
+export {lowCloudResearchSignal} from './preview_model.mjs';
