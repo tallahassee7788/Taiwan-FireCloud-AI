@@ -11,12 +11,12 @@ raw=json.loads(source.read_text()) if source.exists() else {}
 rows=[]
 for r in raw.get("pairs",[]):
     try:
-        if r["fusion"]!="ecmwf80-gfs20" or not (r["fetchedAt"]<=r["availableAt"]<=r["observedAt"]-3600000 and r["validAt"]-r["availableAt"]>=3600000 and abs(r["validAt"]-r["observedAt"])<=1800000 and 0<=r["distanceKm"]<=35) or type(r["grade"]) is not int or not 0<=r["grade"]<=5: continue
+        if r["fusion"]!="ecmwf80-gfs20" or not (r["fetchedAt"]<=r["availableAt"]<=r["observedAt"]-3600000 and r["validAt"]-r["availableAt"]>=3600000 and abs(r["validAt"]-r["observedAt"])<=1800000 and 0<=r["distanceKm"]<50) or type(r["grade"]) is not int or not 0<=r["grade"]<=5: continue
         maxkm=r.get("maxDistanceKm",r["distanceKm"])
         count=r.get("gridCount",1)
-        if not (0<=r["distanceKm"]<=maxkm<=35 and type(count) is int and 1<=count<=4):continue
+        if not (0<=r["distanceKm"]<=maxkm<50 and type(count) is int and 1<=count<=4):continue
         if maxkm>15 and count<2:continue
-        weight=1 if maxkm<=5 else .9 if maxkm<=15 else .7 if maxkm<=25 else .4
+        weight=1 if maxkm<=5 else .9 if maxkm<=15 else .7 if maxkm<=25 else .4 if maxkm<=35 else .2
         if r.get("spatialWeight",weight)!=weight:continue
         x=[r["fields"][f] for f in FIELDS]
         if not all(isinstance(v,(int,float)) and math.isfinite(v) for v in x):continue
