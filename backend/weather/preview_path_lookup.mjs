@@ -32,7 +32,7 @@ export function cachedSolarScreen(cache,event,{now=Date.now(),maxAgeMs=12*360000
  // Primary ECMWF preferred when in range; nearest native-grid distance breaks ties.
  candidates.sort((a,b)=>Number(a.selected.fallback)-Number(b.selected.fallback)||a.d-b.d);
  const x=candidates[0];
- if(x){const selected=x.selected;used.push({distanceM:p.distanceM,offsetKm:x.d,model:selected.model,fusion:selected.fusion,temporalMethod:selected.temporalMethod,forecastTimeEnd:selected.forecastTimeEnd,source:"v5-independent"});return selected.values;}
+ if(x){const selected=x.selected;used.push({distanceM:p.distanceM,offsetKm:x.d,model:selected.model,fusion:selected.fusion,temporalMethod:selected.temporalMethod,forecastTimeEnd:selected.forecastTimeEnd,source:selected.model==="shared_unattributed"?"v4.9.5-shared-readonly":"v5-independent"});return selected.values;}
  const fallback=sharedCloudLookup(shared,p,hour,{now,maxAgeMs,maxDistanceKm,nextHour:hours.nextHour,fraction:hours.fraction});
  if(fallback){used.push({distanceM:p.distanceM,offsetKm:fallback.offsetKm,source:fallback.source,fetchedAt:fallback.fetchedAt,temporalMethod:fallback.temporalMethod,forecastTimeEnd:fallback.forecastTimeEnd});return fallback.values;}
  return null;
