@@ -1771,3 +1771,28 @@ jobs:
           console.log(JSON.stringify({records:s.records.length,dual,providerCalls:0,forecastTime:time}));
           assert.equal(dual,s.records.length,'Incomplete dual model coverage');
           JS
+
+  shared-schedule-regression:
+    if: github.event_name == 'push' && contains(github.event.head_commit.message, '[shared-schedule-test]')
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v5
+      - uses: actions/setup-node@v6
+        with:
+          node-version: '22'
+      - name: Verify shared scheduler guards and deduplication
+        run: |
+          node --input-type=module <<'JS'
+          import assert from 'node:assert/strict';
+          import {runSharedScheduledArchive} from './backend/preview-worker/index.mjs';
+          const now=Date.now(), seen=new Set();let calls=0;
+          const db={prepare(sql){let args=[];return {bind(...a){args=a;return this},async run(){if(sql.startsWith('INSERT INTO v50_shared_schedule')){if(seen.has(args[0]))return {meta:{changes:0}};seen.add(args[0]);}return {meta:{changes:1}};}}}};
+          const env={V50_CACHE:db,V50_SHARED_SCHEDULE_ENABLED:'true'};
+          const archive=async()=>{calls++;return {status:'shared-archive-roundtrip-pass',availableAt:now}};
+          assert.equal((await runSharedScheduledArchive({},now,{now,archive})).status,'disabled');
+          assert.equal((await runSharedScheduledArchive(env,now+1,{now,archive})).status,'invalid-or-delayed-event');
+          assert.equal((await runSharedScheduledArchive(env,now,{now,archive})).status,'shared-archive-roundtrip-pass');
+          assert.equal((await runSharedScheduledArchive(env,now,{now,archive})).status,'duplicate');
+          assert.equal(calls,1);
+          console.log('Shared schedule guard and duplicate regression PASS; simulated D1 only');
+          JS
