@@ -95,7 +95,30 @@ jobs:
           console.log('Worker offline contract, compression and prospective pairing PASS; live evidence separate');
           JS
       - name: Scheduled preview refresh guard regression (offline)
-        run: node --test backend/preview-worker/scheduled-refresh.test.mjs
+        run: |
+          node --test backend/preview-worker/scheduled-refresh.test.mjs
+          node --input-type=module <<'JS'
+          import assert from 'node:assert/strict';
+          import {sharedProviderDecision,refreshLocked} from './backend/preview-worker/index.mjs';
+          const now=Date.parse('2026-12-17T20:30:00+08:00'),h=3600000,t=now-h;
+          const status={updated_at:new Date(t).toISOString(),next_eligible_at:new Date(t+6*h).toISOString()};
+          const quota={updated_at:new Date(t+60000).toISOString(),utc_day:new Date(now).toISOString().slice(0,10),archive:{latest:t+30000},reason:'comparison_reserved',estimated_openmeteo_units:808,estimated_daily_budget:8000,estimated_next_refresh_units:512};
+          const opt={now,reserved:0,reserve:320,notBefore:'2026-12-17T19:40:48+08:00'};
+          assert.equal(sharedProviderDecision(status,quota,opt).status,'shared-budget-pass');
+          assert.equal(sharedProviderDecision(status,quota,{...opt,notBefore:'2026-12-17T22:00:00+08:00'}).status,'shared-not-before');
+          assert.equal(sharedProviderDecision(status,{...quota,estimated_openmeteo_units:7900},opt).status,'shared-quota-headroom');
+          assert.equal(sharedProviderDecision({...status,next_eligible_at:new Date(now+24*h).toISOString()},quota,opt).status,'shared-update-or-backoff');
+          assert.equal(sharedProviderDecision(status,{...quota,archive:{latest:now-8*h}},opt).status,'shared-accounting-stale');
+          assert.equal(sharedProviderDecision(null,quota,opt).status,'shared-guard-unavailable');
+          assert.equal(sharedProviderDecision(status,{...quota,updated_at:new Date(now-1000).toISOString()},opt).status,'shared-update-or-backoff');
+          assert.equal(sharedProviderDecision(status,{...quota,utc_day:'2026-12-16'},opt).status,'shared-accounting-stale');
+          const seen=[];
+          const db={prepare(sql){seen.push(sql);return {bind(){return this},run:async()=>({meta:{changes:1}}),first:async()=>({payload:JSON.stringify({records:[],cooldownUntil:0})}),all:async()=>({meta:{size_after:1000}})};}};
+          const result=await refreshLocked({V50_CACHE:db,V50_REFRESH_ENABLED:'true',V50_REFRESH_NOT_BEFORE:'2026-12-17T22:00:00+08:00'},[[24,121]],now);
+          assert.equal(result.status,'shared-not-before');
+          assert(!seen.some(sql=>sql.includes('INSERT INTO v50_quota')||sql.includes('UPDATE v50_weather')));
+          console.log('Shared budget, backoff, stale accounting and no-provider-before-gate regression PASS (offline)');
+          JS
       - name: Preview storage policy regression (offline)
         run: node --test tests/preview_storage_guard.test.mjs
       - name: Twilight time alignment and real archived dawn replay
@@ -1175,7 +1198,7 @@ jobs:
           # Ephemeral credential for this manual deployment run; never printed or committed.
           refresh_token=$(openssl rand -hex 32)
           echo "::add-mask::$refresh_token"
-          npx --yes wrangler@4 deploy --config wrangler.toml --var V50_REFRESH_ENABLED:false --var V50_SCHEDULE_ENABLED:false --var V50_SHARED_SCHEDULE_ENABLED:true
+          npx --yes wrangler@4 deploy --config wrangler.toml --var V50_REFRESH_ENABLED:true --var V50_SCHEDULE_ENABLED:true --var V50_SHARED_SCHEDULE_ENABLED:true --var 'V50_REFRESH_NOT_BEFORE:2026-12-17T11:40:48.324Z'
           printf '%s' "$refresh_token" | npx --yes wrangler@4 secret put V50_REFRESH_TOKEN --config wrangler.toml
           node --input-type=module <<'JS'
           import fs from 'node:fs';
@@ -1278,8 +1301,8 @@ jobs:
           jq -e '(.records|type=="array") and (.cooldownUntil|type=="number")' "$RUNNER_TEMP/v50-worker-snapshot.json" >/dev/null
           cp "$RUNNER_TEMP/v50-worker-snapshot.json" ../../preview-dist/preview/weather/v50.json
           curl --fail --max-time 20 -sS https://taiwan-firecloud-v50-weather.asusm6nb.workers.dev/health > "$RUNNER_TEMP/v50-worker-health.json"
-          # Verify the disabled legacy upstream schedule; shared automatic refresh remains a separate release gate.
-          jq -e '.schedule.enabled==false and .sharedSchedule.enabled==true and .mode=="refresh disabled"' "$RUNNER_TEMP/v50-worker-health.json" >/dev/null
+          # Enabled scheduling does not imply an actual provider update; the Worker gates every attempt.
+          jq -e '.schedule.enabled==true and .sharedSchedule.enabled==true and .mode=="scheduled and authenticated refresh"' "$RUNNER_TEMP/v50-worker-health.json" >/dev/null
           echo 'Dedicated D1 snapshot and schedule configuration verified; actual scheduled success separately gated.'
       - name: Isolated LightGBM chronological candidate evaluation
         if: always()
