@@ -1817,6 +1817,34 @@ jobs:
           CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
         run: node backend/preview-worker/run-offshore-integration.mjs
 
+  offline-priority-fusion:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v5
+      - uses: actions/setup-node@v6
+        with:
+          node-version: '22'
+      - name: Verify exact model weights and geometry without API calls
+        run: |
+          node --input-type=module <<'JS'
+          import assert from 'node:assert/strict';
+          import {fields,selectBlendedForecast,selectForecastAt,rayAltitude} from './backend/weather/preview_model.mjs';
+          const time='2026-12-17T22:00', next='2026-12-17T23:00';
+          const row=(a,b)=>({hourly:{time:[time,next],...Object.fromEntries(fields.map(k=>[k,[a,b]]))}});
+          const records={ecmwf_ifs:row(20,40),gfs_seamless:row(80,100)};
+          const x=selectBlendedForecast(records,time);
+          assert.equal(x.fusion,'ecmwf80-gfs20');
+          for(const k of fields)assert.equal(x.values[k],32);
+          const y=selectForecastAt(records,'2026-12-17T22:30');
+          assert.equal(y.values.cloud_cover_high,42);
+          assert.equal(y.values.precipitation,52);
+          assert.equal(selectBlendedForecast({gfs_seamless:records.gfs_seamless},time).ecmwfWeight,0);
+          assert.equal(selectBlendedForecast({ecmwf_ifs:records.ecmwf_ifs},time).ecmwfWeight,1);
+          assert.ok(Number.isFinite(rayAltitude(800000,0)));
+          assert.equal(rayAltitude(800001,0),null);
+          console.log('Offline fusion and geometry PASS; real coverage not asserted');
+          JS
+
   satellite-collector-regression:
     if: github.event_name == 'push' && contains(github.event.head_commit.message, '[satellite-contract]')
     runs-on: ubuntu-24.04
