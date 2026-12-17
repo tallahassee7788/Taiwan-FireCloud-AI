@@ -1087,6 +1087,38 @@ jobs:
             return Response.json(j,{headers:{'Cache-Control':'no-store','X-Forecast-Source':'v4.9.5-read-only'}});
           }
           JS
+          mkdir -p preview-dist/functions/preview/satellite-live
+          cat > 'preview-dist/functions/preview/satellite-live/[name].js' <<'JS'
+          export async function onRequestGet({params}){
+            const name=params.name;
+            const keys={'vectors.json':'observation_at','acquisition.json':'last_checked_at','history.json':'updated_at'};
+            if(!Object.hasOwn(keys,name))return new Response('Not found',{status:404});
+            const base='https://raw.githubusercontent.com/tallahassee7788/Taiwan-FireCloud-AI/';
+            const now=Date.now();
+            const rows=await Promise.all(['main','test/v5.0-preview'].map(async branch=>{
+              try{
+                const r=await fetch(base+branch+'/frontend/satellite/motion/'+name,{signal:AbortSignal.timeout(10000),cache:'no-store'});
+                if(!r.ok)return null;
+                const data=await r.json(),t=Date.parse(data?.[keys[name]]);
+                if(!Number.isFinite(t)||t>now)return null;
+                return {branch,data,t};
+              }catch{return null;}
+            }));
+            const best=rows.filter(Boolean).sort((a,b)=>b.t-a.t)[0];
+            if(!best)return new Response('Satellite data unavailable',{status:503});
+            return Response.json(best.data,{headers:{'Cache-Control':'no-store','X-Satellite-Source':best.branch}});
+          }
+          JS
+          python - <<'PY'
+          from pathlib import Path
+          p=Path('preview-dist/preview/app.js')
+          s=p.read_text()
+          for name in ('vectors.json','acquisition.json'):
+              old='./satellite/motion/'+name
+              assert old in s
+              s=s.replace(old,'./satellite-live/'+name)
+          p.write_text(s)
+          PY
           node --check preview-dist/preview/app.js
           for dir in weather satellite terrain; do
             if [ -d "frontend/$dir" ]; then cp -r "frontend/$dir" preview-dist/preview/; fi
