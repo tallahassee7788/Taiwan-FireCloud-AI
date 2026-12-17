@@ -14,7 +14,7 @@ export async function collectPreview(points,{previous=null,now=Date.now(),fetche
  if(samePoints&&previous?.fetchedAt>now-refreshIntervalMs&&previous?.fetchedAt<=now&&previous.records.every(p=>preferredModels.every(model=>usable(p.models?.[model],p))))return previous;
  const records=points.map(([lat,lon])=>({lat,lon,models:{}}));
  const complete=row=>row&&validHours(row)===row.hourly.time.length;
- let requests=0,locations=0,providerError=null;
+ let requests=0,locations=0,providerError=null; const modelDiagnostics={};
  const finish=(error=null,cooldownUntil=0)=>{
  const count=records.filter(p=>Object.keys(p.models).length).length;
  const byKey=new Map(records.map(p=>[p.lat+','+p.lon,p]));
@@ -23,29 +23,32 @@ export async function collectPreview(points,{previous=null,now=Date.now(),fetche
   const old=p.models?.[model],next=byKey.get(p.lat+','+p.lon).models[model];
   return usable(old,p)&&(!usable(next,p)||validHours(next)<validHours(old));
  }));
- if((samePoints||lostCommon)&&previous?.records?.some(p=>Object.keys(p.models).length)&&(lostCommon||count<previous.records.filter(p=>Object.keys(p.models).length).length)&&Number.isFinite(previous.fetchedAt)&&previous.fetchedAt<=now&&now-previous.fetchedAt<=12*3600000){return {...previous,lastAttemptAt:now,cooldownUntil,lastError:error||'Partial refresh: retained more complete previous snapshot',requests,locations};}
- return {...(count?{records,fetchedAt:now}:samePoints?previous||{records:[]}:{records:[]}),lastAttemptAt:now,cooldownUntil,lastError:error,requests,locations};
+ if((samePoints||lostCommon)&&previous?.records?.some(p=>Object.keys(p.models).length)&&(lostCommon||count<previous.records.filter(p=>Object.keys(p.models).length).length)&&Number.isFinite(previous.fetchedAt)&&previous.fetchedAt<=now&&now-previous.fetchedAt<=12*3600000){return {...previous,lastAttemptAt:now,cooldownUntil,lastError:error||'Partial refresh: retained more complete previous snapshot',requests,locations,modelDiagnostics};}
+ return {...(count?{records,fetchedAt:now}:samePoints?previous||{records:[]}:{records:[]}),lastAttemptAt:now,cooldownUntil,lastError:error,requests,locations,modelDiagnostics};
  };
  for(const model of preferredModels){
+  const diag=modelDiagnostics[model]={accepted:0,attempted:0,reason:null};
   const missing=records.filter(p=>!complete(p.models[preferredModels[0]]));
   // All 80 points fit the existing reservation of 4 units per point. Prioritize GFS fallback where ECMWF failed.
   const pending=model===preferredModels[0]?records:[...missing,...records.filter(p=>!missing.includes(p))];
   for(let i=0;i<pending.length;){
    const batch=pending.slice(i,i===0?1: i+10);i+=batch.length;
    const q=new URLSearchParams({latitude:batch.map(p=>p.lat).join(','),longitude:batch.map(p=>p.lon).join(','),models:model,hourly:fields.join(','),forecast_days:'3',timezone:'Asia/Taipei'});
-   let r;requests++;locations+=batch.length;
-   try{r=await fetcher('https://api.open-meteo.com/v1/forecast?'+q,{signal:AbortSignal.timeout(30000)});}catch{break;}
+   let r;requests++;locations+=batch.length;diag.attempted+=batch.length;
+   try{r=await fetcher('https://api.open-meteo.com/v1/forecast?'+q,{signal:AbortSignal.timeout(30000)});}catch(e){diag.reason='transport: '+String(e?.name||'error');providerError=model+' '+diag.reason;break;}
    if(r.status===429){
+    diag.reason='HTTP 429';
     const raw=r.headers?.get?.('Retry-After');
     const delay=raw&&/^\d+$/.test(raw)?Number(raw)*1000:raw?Date.parse(raw)-now:NaN;
     return finish('HTTP 429 '+model,now+(Number.isFinite(delay)&&delay>0?Math.max(60000,delay):86400000));
    }
-   if(!r.ok){providerError='HTTP '+r.status+' '+model;break;}
-   let j;try{j=await r.json();}catch{break;}const rows=Array.isArray(j)?j:[j];
-   if(rows.length!==batch.length)break;
+   if(!r.ok){diag.reason='HTTP '+r.status;providerError=diag.reason+' '+model;break;}
+   let j;try{j=await r.json();}catch{diag.reason='invalid JSON';providerError=model+' '+diag.reason;break;}const rows=Array.isArray(j)?j:[j];
+   if(rows.length!==batch.length){diag.reason='row count mismatch';providerError=model+' '+diag.reason;break;}
    let accepted=0;
    rows.forEach((row,k)=>{const p=batch[k];if(usable(row,p)){p.models[model]=row;accepted++;}});
-   if(!accepted)break;
+   diag.accepted+=accepted;
+   if(!accepted){diag.reason='no usable rows';diag.fields=Object.fromEntries(fields.map(f=>[f,rows[0]?.hourly?.[f]?.filter?.(Number.isFinite)?.length||0]));diag.coordinateValid=coordinateValid(rows[0],batch[0]);diag.validHours=validHours(rows[0]);providerError=model+' '+diag.reason;break;}
   }
  }
  return finish(providerError||(records.some(p=>Object.keys(p.models).length)?null:'No valid model data'));
