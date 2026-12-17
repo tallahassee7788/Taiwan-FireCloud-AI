@@ -1904,3 +1904,5 @@ jobs:
           jq --argjson expected "$expected" '{expectedScheduledAt:$expected,records:.result[0].results,providerCalls:0}' history.json
           jq -e '.result[0].results|length==1 and .[0].status=="shared-archive-roundtrip-pass" and (.[0].available_at|type=="number") and (.[0].fetched_at|type=="number") and (.[0].fetched_at<=.[0].scheduled_at) and (.[0].scheduled_at-.[0].fetched_at<=43200000) and (.[0].available_at>=.[0].fetched_at) and (.[0].available_at<=.[0].scheduled_at+3600000) and (.[0].records>0) and (.[0].parts>0) and (.[0].stored_parts==.[0].parts)' history.json >/dev/null
           echo '08:30 recorded scheduled archive PASS (read-only historical evidence)'
+
+# Re-run read-only capability checks on current preview revision.
