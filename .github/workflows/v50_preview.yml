@@ -215,15 +215,21 @@ jobs:
           console.log('Cloud ray sampled geometry regression PASS');
           const {previewSamples}=await import('./backend/weather/preview_samples.mjs');
           const event={lat:24,lon:121,time:'2026-12-14T17:15',transmission:.8};
-          const snapshot={fetchedAt:100000000,records:[{lat:24,lon:121,models:{ecmwf_ifs:valid,gfs_seamless:valid}}]};
+          // Fractional event needs both boundary hours; a missing ending hour is not dry weather.
+          const complete={hourly:{time:[time,'2026-12-14T18:00'],...Object.fromEntries(fields.map(k=>[k,[valid.hourly[k][0],k==='precipitation'?2:valid.hourly[k][0]]]))}};
+          const missingEnd={fetchedAt:100000000,records:[{lat:24,lon:121,models:{ecmwf_ifs:valid,gfs_seamless:valid}}]};
+          assert.equal(previewSamples(missingEnd,[event],{now:100000001})[0].score,null);
+          const snapshot={...missingEnd,records:[{lat:24,lon:121,models:{ecmwf_ifs:complete,gfs_seamless:complete}}]};
           const result=previewSamples(snapshot,[event],{now:100000001})[0];
           assert.equal(result.model,'ecmwf_ifs');
           assert.equal(result.forecastTime,time);
+          assert.equal(result.forecastTimeEnd,'2026-12-14T18:00');
+          assert.equal(result.values.precipitation,2);
           assert(Number.isFinite(result.score));
           assert.equal(previewSamples(snapshot,[{...event,transmission:null}],{now:100000001})[0].score,null);
           assert.equal(previewSamples(snapshot,[event],{now:200000000})[0].reason,'stale-or-missing-cache');
           assert.equal(previewSamples(snapshot,[{...event,lat:25}],{now:100000001})[0].reason,'missing-model-data');
-          const fallbackSnapshot={...snapshot,records:[{lat:24,lon:121,models:{ecmwf_ifs:bad,gfs_seamless:valid}}]};
+          const fallbackSnapshot={...snapshot,records:[{lat:24,lon:121,models:{ecmwf_ifs:bad,gfs_seamless:complete}}]};
           assert.equal(previewSamples(fallbackSnapshot,[event],{now:100000001})[0].model,'gfs_seamless');
           console.log('Independent event score and provenance regression PASS');
           const {archiveForecast,evaluatePaired}=await import('./backend/weather/preview_archive.mjs');
