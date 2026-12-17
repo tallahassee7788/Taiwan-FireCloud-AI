@@ -1554,7 +1554,8 @@ jobs:
           });
           report.modelAgreement={status:fusion.some(p=>Number.isFinite(p.candidate))?'proxy-fusion-sample-available':pairs.some(p=>p.comparable>0)?'conditional-score-comparison':'blocked',pairs,fusion,note:'Runtime 80/20 feature blend; same selector used by preview samples and cloud path; fixed azimuth/elevation proxy, not calibrated. Unknown transmission remains null.'};
           async function readMainSatellite(name){try{const r=await fetch('https://raw.githubusercontent.com/tallahassee7788/Taiwan-FireCloud-AI/main/frontend/satellite/motion/'+name,{signal:AbortSignal.timeout(20000)});return r.ok?await r.json():null;}catch{return null;}}
-          const sat=await readMainSatellite('vectors.json')??read('preview-dist/preview/satellite/motion/vectors.json')??read('frontend/satellite/motion/vectors.json');
+          const newest=(items,key)=>items.filter(x=>Number.isFinite(Date.parse(x?.[key]))&&Date.parse(x[key])<=now).sort((a,b)=>Date.parse(b[key])-Date.parse(a[key]))[0]??null;
+          const sat=newest([await readMainSatellite('vectors.json'),read('preview-dist/preview/satellite/motion/vectors.json'),read('frontend/satellite/motion/vectors.json')],'observation_at');
           const motion=ingestMotionSnapshot(sat,{now});
           const {historicalMotionFeatures}=await import('./backend/weather/preview_satellite_motion.mjs');
           const frame=(minutes,availableOffset=0)=>({observation_at:new Date(now-minutes*60000).toISOString(),available_at:new Date(now-minutes*60000+availableOffset).toISOString(),previous_observation_at:new Date(now-minutes*60000-600000).toISOString(),interval_seconds:600,verified:true,vectors:[{lat:24,lon:120,speed_kmh:36,direction_deg:90,quality:.9}]});
@@ -1570,7 +1571,7 @@ jobs:
           report.historicalMotionRegression={status:'synthetic-pass',cases:7,note:'No real archived frames or live score integration verified'};
 
           report.satellite={status:motion.status,reason:motion.reason,observation:sat?.observation_at??null,eligible:motion.vectors.length,extrapolated:motion.vectors.filter(v=>extrapolateCloudMotion(v,now+1800000,{now}).status==='motion-proxy').length};
-          const history=await readMainSatellite('history.json')??read('preview-dist/preview/satellite/motion/history.json')??read('frontend/satellite/motion/history.json');
+          const history=newest([await readMainSatellite('history.json'),read('preview-dist/preview/satellite/motion/history.json'),read('frontend/satellite/motion/history.json')],'updated_at');
           const hist=sites.map(([lat,lon])=>({lat,lon,windows:historicalMotionFeatures(history?.frames,{issuedAt:now,lat,lon})}));
           report.researchSatelliteHistory={status:history?.research_frames?.length?'actual-provisional-history':'unavailable',frames:history?.research_frames?.length??0,images:history?.image_index?.length??0,forecastWeight:0};
           report.historicalSatelliteIntegration={status:hist.some(p=>p.windows.some(v=>v.frameCount>=2))?'real-history-features-available':'blocked-insufficient-verified-history',sites:hist,note:'No forecast weight until independent accuracy verification'};
