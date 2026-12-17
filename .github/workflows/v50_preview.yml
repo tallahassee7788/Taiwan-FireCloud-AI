@@ -16,7 +16,7 @@ permissions:
   contents: write
 jobs:
   acceptance:
-    if: github.event_name != 'push' || (!contains(github.event.head_commit.message, '[observations-only]') && github.event.head_commit.message != 'V5.0 bounded research matching [research-only]' && github.event.head_commit.message != 'V5.0 all-observation weak training [training-only]')
+    if: github.event_name != 'push' || (!contains(github.event.head_commit.message, '[observations-only]') && !contains(github.event.head_commit.message, '[shared-live-evidence]') && github.event.head_commit.message != 'V5.0 bounded research matching [research-only]' && github.event.head_commit.message != 'V5.0 all-observation weak training [training-only]')
     runs-on: ubuntu-24.04
     timeout-minutes: 15
     steps:
@@ -1843,9 +1843,26 @@ jobs:
     permissions:
       contents: read
     steps:
-      - name: Read deployed Worker scheduled evidence without refresh
+      - name: Read deployed Worker and exact historical 08:30 schedule evidence without refresh
+        env:
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_V50_API_TOKEN }}
+          CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
         run: |
           set -euo pipefail
           curl --fail --retry 2 --max-time 20 -sS 'https://taiwan-firecloud-v50-weather.asusm6nb.workers.dev/health' -o health.json
           jq '{sharedSchedule,schedule,mode,quota,fetchedAt}' health.json
-          jq -e --argjson expected 1797467400000 '.sharedSchedule.enabled == true and .sharedSchedule.latest.scheduled_at == $expected and .sharedSchedule.latest.status == "shared-archive-roundtrip-pass" and (.sharedSchedule.latest.available_at|type=="number")' health.json
+          jq -e '.sharedSchedule.enabled == true' health.json >/dev/null
+          api="https://api.cloudflare.com/client/v4/accounts/$CLOUDFLARE_ACCOUNT_ID/d1/database"
+          auth="Authorization: Bearer $CLOUDFLARE_API_TOKEN"
+          curl --fail --max-time 20 -sS -H "$auth" "$api?name=taiwan-firecloud-v50-cache" > db.json
+          id=$(jq -er 'select(.success==true)|[.result[]|select(.name=="taiwan-firecloud-v50-cache")]|if length==1 then .[0].uuid else error("Missing or ambiguous isolated database") end' db.json)
+          [[ "$id" =~ ^[0-9a-fA-F-]{36}$ ]]
+          # SELECT only: query the recorded scheduled event, never invoke or synthesize it.
+          expected=1797467400000
+          end=$((expected+60000))
+          query=$(jq -n --arg sql "SELECT scheduled_at,status,available_at FROM v50_shared_schedule WHERE scheduled_at >= $expected AND scheduled_at < $end ORDER BY scheduled_at" '{sql:$sql}')
+          curl --fail --max-time 20 -sS -H "$auth" -H 'Content-Type: application/json' --data "$query" "$api/$id/query" > history.json
+          jq -e '.success==true and .result[0].success==true' history.json >/dev/null
+          jq --argjson expected "$expected" '{expectedScheduledAt:$expected,records:.result[0].results,providerCalls:0}' history.json
+          jq -e '.result[0].results|length==1 and .[0].status=="shared-archive-roundtrip-pass" and (.[0].available_at|type=="number") and (.[0].available_at>=.[0].scheduled_at)' history.json >/dev/null
+          echo '08:30 recorded scheduled archive PASS (read-only historical evidence)'
