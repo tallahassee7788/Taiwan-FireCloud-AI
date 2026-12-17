@@ -50,7 +50,9 @@ export default {
   const ready=Number.isFinite(snapshot?.fetchedAt)&&age>=0&&age<=43200000&&Object.values(counts).every(n=>n>0);
   const schedule=await env.V50_CACHE.prepare("SELECT scheduled_at,started_at,status,fetched_at FROM v50_schedule_runs ORDER BY scheduled_at DESC LIMIT 1").first();
   const scheduleSuccess=await env.V50_CACHE.prepare("SELECT scheduled_at,started_at,status,fetched_at FROM v50_schedule_runs WHERE status='scheduled-stored-fresh' ORDER BY scheduled_at DESC LIMIT 1").first();
-  return Response.json({schedule:{enabled:env.V50_SCHEDULE_ENABLED==='true',cron:'30 * * * *',latest:schedule??null,latestSuccess:scheduleSuccess??null},ready,configured:true,quota:{day,reserved,internalLimit:3000,internalRemaining:Math.max(0,3000-reserved),providerRemaining:null,providerVerified:false},records:snapshot?.records?.length||0,counts,fetchedAt:snapshot?.fetchedAt||null,cooldownUntil:snapshot?.cooldownUntil||null,mode:env.V50_REFRESH_ENABLED==='true'?(env.V50_SCHEDULE_ENABLED==='true'?'scheduled and authenticated refresh':'authenticated manual refresh'):'refresh disabled'});
+  const sharedEnabled=env.V50_SHARED_SCHEDULE_ENABLED==='true';
+  const sharedLatest=sharedEnabled?await env.V50_CACHE.prepare("SELECT scheduled_at,status,available_at FROM v50_shared_schedule ORDER BY scheduled_at DESC LIMIT 1").first().catch(()=>null):null;
+  return Response.json({sharedSchedule:{enabled:sharedEnabled,latest:sharedLatest},schedule:{enabled:env.V50_SCHEDULE_ENABLED==='true',cron:'30 * * * *',latest:schedule??null,latestSuccess:scheduleSuccess??null},ready,configured:true,quota:{day,reserved,internalLimit:3000,internalRemaining:Math.max(0,3000-reserved),providerRemaining:null,providerVerified:false},records:snapshot?.records?.length||0,counts,fetchedAt:snapshot?.fetchedAt||null,cooldownUntil:snapshot?.cooldownUntil||null,mode:env.V50_REFRESH_ENABLED==='true'?(env.V50_SCHEDULE_ENABLED==='true'?'scheduled and authenticated refresh':'authenticated manual refresh'):'refresh disabled'});
  }
 };
 // Internal integration entry point only; caller must supply verified prior cooldown,
