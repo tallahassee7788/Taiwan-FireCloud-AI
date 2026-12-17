@@ -1119,6 +1119,35 @@ jobs:
               s=s.replace(old,'./satellite-live/'+name)
           p.write_text(s)
           PY
+          python - <<'PY'
+          from pathlib import Path
+          p=Path('preview-dist/preview/app.js')
+          s=p.read_text()
+          old='deviceControl.addTo(map);'
+          assert s.count(old)==1
+          s=s.replace(old,old+"""
+          const v5DeviceControl=L.control({position:'bottomright'});
+          const v5DevicePane=mapV5.createPane('deviceLocation');v5DevicePane.style.zIndex='680';v5DevicePane.style.pointerEvents='none';
+          let v5DeviceDot=null,v5DeviceCircle=null;
+          v5DeviceControl.onAdd=()=>{
+            const original=deviceControl.getContainer();
+            const el=original.cloneNode(true),btn=el.querySelector('button'),source=original.querySelector('button');
+            L.DomEvent.disableClickPropagation(el);L.DomEvent.disableScrollPropagation(el);
+            const sync=()=>{btn.disabled=source.disabled;btn.title=source.title;btn.style.color=source.style.color;el.querySelector('[role=status]').textContent=original.querySelector('[role=status]').textContent;};
+            new MutationObserver(sync).observe(original,{attributes:true,childList:true,characterData:true,subtree:true});
+            btn.onclick=()=>source.click();sync();return el;
+          };
+          v5DeviceControl.addTo(mapV5);
+          """)
+          old='map.setView(ll,Math.max(map.getZoom(),10));'
+          assert s.count(old)==1
+          s=s.replace(old,old+"""
+          if(!v5DeviceDot){v5DeviceCircle=L.circle(ll,{pane:'deviceLocation',radius:f.accuracy,color:'#60a5fa',fillColor:'#258aff',fillOpacity:.18,weight:1,interactive:false}).addTo(mapV5);v5DeviceDot=L.circleMarker(ll,{pane:'deviceLocation',radius:8,color:'#fff',weight:3,fillColor:'#1684ff',fillOpacity:1,interactive:false}).addTo(mapV5);}
+          else{v5DeviceDot.setLatLng(ll);v5DeviceCircle.setLatLng(ll).setRadius(f.accuracy);}
+          mapV5.setView(ll,Math.max(mapV5.getZoom(),10));
+          """)
+          p.write_text(s)
+          PY
           node --check preview-dist/preview/app.js
           for dir in weather satellite terrain; do
             if [ -d "frontend/$dir" ]; then cp -r "frontend/$dir" preview-dist/preview/; fi
@@ -1467,6 +1496,7 @@ jobs:
                 const rect=await page.locator(id).boundingBox();
                 assert.ok(rect&&rect.width>100&&rect.height>100,'Map container must have usable dimensions');
               }
+              for(const id of ['#map','#map-v5']) await page.locator(id+' .leaflet-bottom.leaflet-right button[aria-label="定位我的位置"]').waitFor({state:'visible'});
               await page.locator('#v5-delta-toggle').check();
               assert.equal(await page.locator('#v5-delta-toggle').isChecked(),true);
               await page.locator('#v5-delta-toggle').uncheck();
