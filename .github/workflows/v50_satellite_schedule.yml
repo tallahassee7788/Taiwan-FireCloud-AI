@@ -1,0 +1,66 @@
+name: V5 Preview satellite scheduled acquisition
+on:
+  schedule:
+    - cron: '0,30 * * * *'
+  workflow_dispatch:
+permissions:
+  contents: write
+concurrency:
+  group: v50-isolated-preview
+  cancel-in-progress: false
+jobs:
+  collect:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 12
+    steps:
+      - name: Check Taiwan acquisition window
+        id: window
+        run: |
+          python - <<'PY'
+          import os
+          from datetime import datetime
+          from zoneinfo import ZoneInfo
+          t=datetime.now(ZoneInfo('Asia/Taipei'))
+          m=t.hour*60+t.minute
+          with open(os.environ['GITHUB_OUTPUT'],'a') as f:
+              print('active='+str(m>=1230 or m<=450 or 660<=m<=1080).lower(),file=f)
+          PY
+      - uses: actions/checkout@v5
+        if: steps.window.outputs.active == 'true'
+        with:
+          ref: test/v5.0-preview
+      - uses: actions/setup-python@v5
+        if: steps.window.outputs.active == 'true'
+        with:
+          python-version: '3.11'
+      - if: steps.window.outputs.active == 'true'
+        run: pip install numpy opencv-python-headless pillow
+      - name: Acquire satellite with existing budget guards
+        if: steps.window.outputs.active == 'true'
+        env:
+          CWA_API_KEY: ${{ secrets.CWA_API_KEY }}
+          SATELLITE_SCHEDULED: 'true'
+        run: python backend/weather/satellite_collect.py
+      - name: Persist preview state only
+        if: always() && steps.window.outputs.active == 'true'
+        run: |
+          set -euo pipefail
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add frontend/satellite/motion/
+          if ! git diff --cached --quiet; then
+            git commit -m "Persist scheduled preview satellite state"
+            git push origin HEAD:refs/heads/test/v5.0-preview
+          fi
+      - name: Check strict forecast eligibility and history
+        if: steps.window.outputs.active == 'true'
+        run: |
+          python - <<'PY'
+          import json
+          from pathlib import Path
+          p=Path('frontend/satellite/motion')
+          v=json.loads((p/'vectors.json').read_text())
+          h=json.loads((p/'history.json').read_text())
+          assert not v.get('forecast_eligible') or (v.get('verified') is True and 60<=v.get('interval_seconds',0)<=1800 and bool(v.get('vectors')))
+          print(json.dumps(dict(observation=v.get('observation_at'),eligible=v.get('forecast_eligible'),verified_frames=len(h.get('frames',[])),research_frames=len(h.get('research_frames',[])))))
+          PY
