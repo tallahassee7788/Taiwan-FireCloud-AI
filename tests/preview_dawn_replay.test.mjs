@@ -43,7 +43,13 @@ assert.equal(selected.values.cloud_cover_low,50);
 assert.equal(selected.temporalMethod,'linear-hourly');
 assert.equal(selectForecastAt(models,'2026-12-16T06:00').values.cloud_cover_low,0);
 const gap={hourly:{...valid.hourly,cloud_cover_low:[0,null]}};
-assert.equal(selectForecastAt({ecmwf_ifs:gap,gfs_seamless:valid},time).temporalMethod,'earlier-hour-only');
+// Never reuse previous interval's precipitation when model/fusion changes at the ending hour.
+assert.equal(selectForecastAt({ecmwf_ifs:gap,gfs_seamless:valid},time),null);
+const rainy={hourly:{...valid.hourly,precipitation:[0,4]}};
+const rainModels={ecmwf_ifs:rainy,gfs_seamless:rainy};
+assert.equal(selectForecastAt(rainModels,time).values.precipitation,4);
+assert.equal(selectForecastAt(rainModels,hours[0]).values.precipitation,0);
+assert.equal(selectForecastAt(rainModels,'2026-12-16T07:10'),null);
 assert.equal(selectForecastAt(models,'2026-12-16T05:30'),null);
 const event={lat:24,lon:121,time,azimuth:90,elevation:0,transmission:1};
 const route=solarPath(event.lat,event.lon,event.azimuth);
