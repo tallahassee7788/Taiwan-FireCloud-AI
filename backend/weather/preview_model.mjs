@@ -89,7 +89,9 @@ export function selectForecastAt(records,time){
  if(!first)return null;
  const next=fraction>0?selectBlendedForecast(records,nextHour):null;
  const interpolated=!!next&&next.model===first.model&&next.fusion===first.fusion;
- return {...first,values:interpolated?Object.fromEntries(Object.entries(first.values).map(([k,x])=>[k,x+(next.values[k]-x)*fraction])):first.values,forecastTime:hour,forecastTimeEnd:interpolated?nextHour:hour,temporalMethod:interpolated?'linear-hourly':fraction===0?'exact-hour':'earlier-hour-only'};
+ // The hourly precipitation amount belongs to the interval ending at nextHour. Do not interpolate accumulated rain.
+ if(fraction>0&&!interpolated)return null;
+ return {...first,values:interpolated?Object.fromEntries(Object.entries(first.values).map(([k,x])=>[k,k==='precipitation'?next.values[k]:x+(next.values[k]-x)*fraction])):first.values,forecastTime:hour,forecastTimeEnd:interpolated?nextHour:hour,temporalMethod:interpolated?'linear-hourly':'exact-hour'};
 }
 
 // Zero predicted upper cloud is not evidence that a dawn photograph will show no color.

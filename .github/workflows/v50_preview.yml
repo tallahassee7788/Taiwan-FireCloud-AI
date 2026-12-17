@@ -2,7 +2,7 @@ name: V5 Preview isolated acceptance
 on:
   push:
     branches: ['test/v5.0-preview']
-    paths: ['backend/weather/preview_*.mjs','.github/workflows/v50_preview.yml','preview/**','backend/weather/preview_storage_guard.mjs','tests/preview_storage_guard.test.mjs','backend/preview-worker/**','backend/ai/preview_train.py','backend/weather/satellite_collect.py']
+    paths: ['frontend/app.js','backend/weather/preview_*.mjs','.github/workflows/v50_preview.yml','preview/**','backend/weather/preview_storage_guard.mjs','tests/preview_storage_guard.test.mjs','backend/preview-worker/**','backend/ai/preview_train.py','backend/weather/satellite_collect.py']
   workflow_dispatch:
     inputs:
       refresh_weather:
@@ -485,7 +485,7 @@ jobs:
           }
           map.on('click',e=>{v50Selected=e.latlng;showV50Curve(Array.isArray(latest)?latest:[]);});
           function syncV50SharedSnapshot(){
-            if(!Number.isFinite(fetched)||fetched>Date.now()||Date.now()-fetched>43200000||!Array.isArray(points)||!Array.isArray(data)||points.length!==data.length){v50Snapshot=null;return;}
+            if(!Number.isFinite(fetched)||fetched>Date.now()||Date.now()-fetched>21600000||!Array.isArray(points)||!Array.isArray(data)||points.length!==data.length){v50Snapshot=null;return;}
             if(v50Snapshot?.fetchedAt===fetched&&v50Snapshot?.sharedData===data)return;
             v50Snapshot={fetchedAt:fetched,source:'shared-unattributed',sharedData:data,records:points.map(([lat,lon],i)=>({lat,lon,models:{shared_unattributed:data[i]}}))};
           }
@@ -945,13 +945,13 @@ jobs:
             fullPaths=paths.filter(p=>Number.isFinite(p?.transmission)).length;
             const results=v50Adapter(v50Snapshot,samples.map((p,i)=>({lat:p.lat,lon:p.lon,time:p.event,transmission:Number.isFinite(paths[i]?.transmission)?paths[i].transmission:Number.isFinite(p.block)?1-p.block*shade.value/100:null})));
             const usable=results.filter(r=>Number.isFinite(r.score));
-            if(usable.length){independent=true;candidate=usable.map(r=>({...samples.find(p=>p.lat===r.lat&&p.lon===r.lon&&p.event===r.time),s:r.score,model:r.model,fusion:r.fusion}));}
+            if(usable.length){independent=usable.some(r=>['ecmwf_ifs','gfs_seamless'].includes(r.model));candidate=usable.map(r=>({...samples.find(p=>p.lat===r.lat&&p.lon===r.lon&&p.event===r.time),s:r.score,model:r.model,fusion:r.fusion}));}
           }
           const health=document.getElementById('v5-weather-health');
           if(health){
             const age=Number.isFinite(v50Snapshot?.fetchedAt)?(Date.now()-v50Snapshot.fetchedAt)/3600000:null;
             const cooldown=v50Snapshot?.cooldownUntil>Date.now();
-            health.textContent='共用原始氣象：'+(independent?'ECMWF '+candidate.filter(p=>p.model==='ecmwf_ifs').length+' 點／GFS '+candidate.filter(p=>p.model==='gfs_seamless').length+' 點／80:20 融合 '+candidate.filter(p=>p.fusion==='ecmwf80-gfs20').length+' 點':age===null?'尚無有效快取':'所選時段無有效獨立資料')+(age===null?'':'｜快取 '+age.toFixed(1)+' 小時')+(pathCoverage===null?'':'｜800 km 光路覆蓋 '+Math.round(pathCoverage*100)+'%（獨立 '+Math.round((independentPathCoverage||0)*100)+'%）｜完整 '+fullPaths+'/'+samples.length+' 條')+(cooldown?'｜API 冷卻至 '+new Date(v50Snapshot.cooldownUntil).toLocaleString('zh-TW',{timeZone:'Asia/Taipei'}):'');
+            health.textContent='共用原始氣象：'+(independent?'ECMWF '+candidate.filter(p=>p.model==='ecmwf_ifs').length+' 點／GFS '+candidate.filter(p=>p.model==='gfs_seamless').length+' 點／80:20 融合 '+candidate.filter(p=>p.fusion==='ecmwf80-gfs20').length+' 點':age===null?'尚無有效快取':'共用備援（模型來源未知，不是獨立預報）')+(age===null?'':'｜快取 '+age.toFixed(1)+' 小時')+(pathCoverage===null?'':'｜800 km 光路覆蓋 '+Math.round(pathCoverage*100)+'%（獨立 '+Math.round((independentPathCoverage||0)*100)+'%）｜完整 '+fullPaths+'/'+samples.length+' 條')+(cooldown?'｜API 冷卻至 '+new Date(v50Snapshot.cooldownUntil).toLocaleString('zh-TW',{timeZone:'Asia/Taipei'}):'');
           }
           const heading=document.getElementById('v5-source');
           if(heading)heading.textContent=independent?'V5.0 共用原始氣象／獨立指數（模型來源依快取標示）':'V5.0 指數原型（共用舊版氣象，非獨立預報）';
@@ -970,6 +970,7 @@ jobs:
           old="fetch('./weather/'+name,{cache:'no-store',signal:controller.signal})"
           assert old in s
           s=s.replace(old,"fetch('./shared-cache/'+name,{cache:'no-store',signal:controller.signal})")
+          s=s.replace('./weather/forecast-status.json','./shared-cache/forecast-status.json').replace('./weather/quota-status.json','./shared-cache/quota-status.json')
           s=s.replace("全站共用快取","V4.9.5 唯讀備援快取").replace("全站上一份有效預報","V4.9.5 上一份有效備援預報")
           s=s.replace("V5.0 指數原型（共用舊版氣象，非獨立預報）","V5.0 備援指數（V4.9.5 快取，非獨立預報，不計入正式比較）")
           p.write_text(s)
@@ -1029,13 +1030,17 @@ jobs:
           cat > 'preview-dist/functions/preview/shared-cache/[name].js' <<'JS'
           export async function onRequestGet({params}){
             const name=params.name;
-            if(!['forecast.json','forecast-previous.json'].includes(name))return new Response('Not found',{status:404});
+            if(!['forecast.json','forecast-previous.json','forecast-status.json','quota-status.json'].includes(name))return new Response('Not found',{status:404});
             let r;try{r=await fetch('https://raw.githubusercontent.com/tallahassee7788/Taiwan-FireCloud-AI/main/frontend/weather/'+name,{redirect:'follow'});}catch{return new Response('Shared cache fetch failed',{status:503});}
             if(!r.ok)return new Response('Shared cache unavailable',{status:503});
             let j;try{j=await r.json();}catch{return new Response('Shared cache is not JSON',{status:503});}
             const now=Date.now();
+            if(name.endsWith('-status.json')){
+              const t=Date.parse(j?.updated_at);if(!Number.isFinite(t)||t>now+600000||(name==='quota-status.json'&&!j.archive))return new Response('Invalid shared status',{status:503});
+              return Response.json(j,{headers:{'Cache-Control':'no-store','X-Forecast-Source':'v4.9.5-read-only'}});
+            }
             if(!Number.isFinite(j.fetched)||j.fetched>now||now-j.fetched>=86400000||!Array.isArray(j.points)||!Array.isArray(j.data)||j.points.length!==j.data.length)return new Response('Invalid or expired shared cache',{status:503});
-            return Response.json(j,{headers:{'Cache-Control':'public, max-age=300','X-Forecast-Source':'v4.9.5-read-only'}});
+            return Response.json(j,{headers:{'Cache-Control':'no-store','X-Forecast-Source':'v4.9.5-read-only'}});
           }
           JS
           node --check preview-dist/preview/app.js
