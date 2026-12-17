@@ -949,7 +949,7 @@ jobs:
           # Existing status expression has no closing parenthesis after the suffix.
           old="(reasons[result.reason]||result.reason)+'｜不修正指數');" if old in s else "(reasons[result.reason]||result.reason)+'｜不修正指數';"
           assert old in s
-          s=s.replace(old,"(reasons[result.reason]||result.reason)+'｜不修正指數');el.textContent+='｜影像 '+stamp(raw.observation_at)+'｜新鮮度 '+(Number.isFinite(age)?Math.floor(age)+' 分鐘':'未知')+'｜原始向量 '+(raw.vectors?.length??0)+'｜上次成功擷取 '+checked+'｜下次更新：尚未啟用自動排程';")
+          s=s.replace(old,"(reasons[result.reason]||result.reason)+'｜不修正指數');el.textContent+='｜影像 '+stamp(raw.observation_at)+'｜新鮮度 '+(Number.isFinite(age)?Math.floor(age)+' 分鐘':'未知')+'｜原始向量 '+(raw.vectors?.length??0)+'｜上次成功擷取 '+checked+'｜排程：每30分鐘（20:30–07:30、11:00–18:00；實際執行以擷取紀錄為準）';")
           assert 'motionLayerV5.addTo(mapV5)' in s and '上次成功擷取' in s
           s=s.replace('<option value="O-B0033-004">可見光黑白（KMZ）</option>','')
           assert 'O-B0033-004' not in s
