@@ -34,5 +34,22 @@
   </main>
   <script src="https://unpkg.com/leaflet@1.9.4/dist/leaflet.js"></script>
   <script src="./app.js?v=4.9.5-release-20261214.2"></script>
+  <script>
+  // Preview-only presentation layer. Original layout remains available without reload.
+  document.addEventListener('DOMContentLoaded',()=>{
+    const weather=document.getElementById('v5-weather-health'),sat=document.getElementById('v5-satellite-health');
+    if(!document.getElementById('map-v5')||!weather||!sat)return;
+    const panel=document.createElement('details');panel.style.cssText='margin:8px 0;padding:10px;border:1px solid #526078;border-radius:10px';
+    const summary=document.createElement('summary');summary.textContent='進階技術資訊（氣象、衛星及光路）';summary.style.cursor='pointer';panel.append(summary);
+    const brief=document.createElement('div');brief.style.cssText='padding:10px;line-height:1.6';
+    const toggle=document.createElement('button');toggle.type='button';toggle.textContent='切換原本介面';toggle.style.cssText='margin:8px 0;min-height:32px';
+    weather.before(brief,toggle,panel);
+    const nodes=[sat,weather,document.getElementById('v5-difference')].filter(Boolean);
+    const anchors=nodes.map(n=>{const a=document.createComment('original position');n.before(a);return a;});
+    const refresh=()=>{const w=weather.textContent||'',v=sat.textContent||'';brief.textContent=(/共用備援|非獨立|不是獨立/.test(w)?'氣象：使用共用備援，非獨立預報':/獨立/.test(w)?'氣象：請展開查看獨立預報狀態':'氣象：檢查中')+'｜'+(/過期|無效|不足/.test(v)?'衛星資料不足或過期':'衛星：詳見進階資訊');};
+    let simple=true;const apply=()=>{nodes.forEach((n,i)=>simple?panel.append(n):anchors[i].after(n));panel.hidden=!simple;brief.hidden=!simple;toggle.textContent=simple?'切換原本介面':'切換簡潔介面';};
+    toggle.onclick=()=>{simple=!simple;apply();};new MutationObserver(refresh).observe(weather,{childList:true,subtree:true,characterData:true});new MutationObserver(refresh).observe(sat,{childList:true,subtree:true,characterData:true});apply();refresh();
+  });
+  </script>
 </body>
 </html>
