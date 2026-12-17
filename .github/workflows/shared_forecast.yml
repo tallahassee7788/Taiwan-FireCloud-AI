@@ -2,7 +2,8 @@ name: D1 V1.3 shared forecast cache
 on:
   workflow_dispatch:
   schedule:
-    - cron: '47 */2 * * *'
+    # Eligibility checks only: D1's 6-hour cooldown, Retry-After and quota guard still control real API calls.
+    - cron: '17,47 * * * *'
   push:
     branches: [main]
     paths:
@@ -71,6 +72,18 @@ jobs:
           git commit -m 'Refresh shared weather snapshots'
           git pull --rebase origin main
           git push origin HEAD:main
+      - name: Report actual published forecast freshness
+        if: always()
+        run: |
+          node --input-type=module <<'JS'
+          import fs from 'node:fs';
+          const read=name=>{try{return JSON.parse(fs.readFileSync('frontend/weather/'+name,'utf8'));}catch{return null;}};
+          const forecast=read('forecast.json'),status=read('forecast-status.json'),quota=read('quota-status.json');
+          const now=Date.now(),age=Number.isFinite(forecast?.fetched)?(now-forecast.fetched)/3600000:null;
+          const report={fetchedAt:forecast?.fetched?new Date(forecast.fetched).toISOString():null,points:forecast?.points?.length??0,ageHours:age,nextEligible:status?.next_eligible_at??null,quotaReason:quota?.reason??null,fresh:age!==null&&age>=0&&age<=6};
+          console.log('SHARED_FORECAST_FRESHNESS '+JSON.stringify(report));
+          if(process.env.GITHUB_STEP_SUMMARY)fs.appendFileSync(process.env.GITHUB_STEP_SUMMARY,'Actual forecast freshness: '+JSON.stringify(report)+'\n');
+          JS
       - name: Report refresh failure
         if: steps.refresh.outcome == 'failure'
         run: exit 1
