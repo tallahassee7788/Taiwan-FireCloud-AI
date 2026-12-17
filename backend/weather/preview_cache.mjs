@@ -4,12 +4,14 @@ const validValue=(f,v)=>Number.isFinite(v)&&v>=0&&(!f.startsWith('cloud_cover')&
 const validHours=row=>row?.hourly?.time?.filter((t,i)=>fields.every(f=>validValue(f,row.hourly[f]?.[i]))).length||0;
 const coordinateValid=(row,p)=>[row?.latitude,row?.longitude].every(Number.isFinite)&&Math.abs(row.latitude)<=90&&Math.abs(row.longitude)<=180&&distanceKm(p,{lat:row.latitude,lon:row.longitude})<=35;
 const usable=(row,p)=>validate(row)&&coordinateValid(row,p)&&(row.utc_offset_seconds===undefined||row.utc_offset_seconds===28800)&&validHours(row)>0;
-export async function collectPreview(points,{previous=null,now=Date.now(),fetcher=fetch}={}){
+// Default remains six hours for existing callers; the guarded Worker may request a shorter interval.
+export async function collectPreview(points,{previous=null,now=Date.now(),fetcher=fetch,refreshIntervalMs=6*3600000}={}){
+ if(![3600000,21600000].includes(refreshIntervalMs))throw Error('Invalid refresh interval');
  if(!Array.isArray(points)||!points.length||points.length>80||points.some(p=>!Array.isArray(p)||p.length!==2||!p.every(Number.isFinite)))throw Error('Invalid bounded point list');
  const samePoints=previous?.records?.length===points.length&&points.every(([lat,lon],i)=>previous.records[i].lat===lat&&previous.records[i].lon===lon);
  if(previous?.cooldownUntil>now)return previous;
- if(Number.isFinite(previous?.lastAttemptAt)&&previous.lastAttemptAt<=now&&now-previous.lastAttemptAt<6*3600000)return previous;
- if(samePoints&&previous?.fetchedAt>now-6*3600000&&previous?.fetchedAt<=now&&previous.records.every(p=>preferredModels.every(model=>usable(p.models?.[model],p))))return previous;
+ if(Number.isFinite(previous?.lastAttemptAt)&&previous.lastAttemptAt<=now&&now-previous.lastAttemptAt<refreshIntervalMs)return previous;
+ if(samePoints&&previous?.fetchedAt>now-refreshIntervalMs&&previous?.fetchedAt<=now&&previous.records.every(p=>preferredModels.every(model=>usable(p.models?.[model],p))))return previous;
  const records=points.map(([lat,lon])=>({lat,lon,models:{}}));
  const complete=row=>row&&validHours(row)===row.hourly.time.length;
  let requests=0,locations=0,providerError=null;
