@@ -1139,7 +1139,7 @@ jobs:
           };
           v5DeviceControl.addTo(mapV5);
           """)
-          old='map.setView(ll,Math.max(map.getZoom(),10));'
+          old="state('已定位；精度約 '+Math.round(f.accuracy)+' m');"
           assert s.count(old)==1
           s=s.replace(old,old+"""
           if(!v5DeviceDot){v5DeviceCircle=L.circle(ll,{pane:'deviceLocation',radius:f.accuracy,color:'#60a5fa',fillColor:'#258aff',fillOpacity:.18,weight:1,interactive:false}).addTo(mapV5);v5DeviceDot=L.circleMarker(ll,{pane:'deviceLocation',radius:8,color:'#fff',weight:3,fillColor:'#1684ff',fillOpacity:1,interactive:false}).addTo(mapV5);}
