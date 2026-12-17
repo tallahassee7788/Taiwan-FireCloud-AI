@@ -3,7 +3,11 @@ import {collectPreview} from '../weather/preview_cache.mjs';
 import {storeCompressedSnapshot,encodeSnapshot,decodeSnapshot} from './compression.mjs';
 import {archiveCurrent,pairArchived} from './forecast-evidence.mjs';
 export default {
- async scheduled(controller,env,ctx){ctx.waitUntil(env.V50_SHARED_SCHEDULE_ENABLED==='true'?runSharedScheduledArchive(env,controller.scheduledTime):runScheduledRefresh(env,controller.scheduledTime));},
+ async scheduled(controller,env,ctx){ctx.waitUntil((async()=>{
+  // Both schedules may coexist. Shared archival always runs first, without provider calls.
+  if(env.V50_SHARED_SCHEDULE_ENABLED==='true')await runSharedScheduledArchive(env,controller.scheduledTime);
+  if(env.V50_SCHEDULE_ENABLED==='true'&&env.V50_REFRESH_ENABLED==='true')await runScheduledRefresh(env,controller.scheduledTime);
+ })());},
  async fetch(request,env){
   const url=new URL(request.url);
   if(request.method==='POST'&&url.pathname==='/internal/refresh'){
@@ -62,6 +66,33 @@ export async function refreshCandidate(points,previous,options={}){
  return collectPreview(points,{...options,previous});
 }
 
+// Fail closed on missing or stale production accounting; this is estimated budget, not provider telemetry.
+export function sharedProviderDecision(status,quota,{now,reserved,reserve,notBefore}){
+ const gate=Date.parse(notBefore),statusAt=Date.parse(status?.updated_at),quotaAt=Date.parse(quota?.updated_at),next=Date.parse(status?.next_eligible_at),latest=quota?.archive?.latest;
+ if(![now,gate,statusAt,quotaAt,next,latest,reserved,reserve].every(Number.isFinite)||reserved<0||reserve<=0)return {status:'shared-guard-unavailable'};
+ if(now<gate)return {status:'shared-not-before',until:gate};
+ if(quota.utc_day!==new Date(now).toISOString().slice(0,10)||statusAt>now||quotaAt>now||latest>now||now-latest>21600000||now-quotaAt>21600000||now-statusAt>21600000||quotaAt<latest||statusAt>latest+300000)return {status:'shared-accounting-stale'};
+ // Do not overlap a production update or a longer backoff. Require a settled successful publication.
+ if(now-quotaAt<600000||next-now<1800000||next-statusAt>21660000||!['checked','comparison_reserved'].includes(quota.reason))return {status:'shared-update-or-backoff'};
+ const used=quota.estimated_openmeteo_units,limit=quota.estimated_daily_budget,mainNext=quota.estimated_next_refresh_units;
+ if(![used,limit,mainNext].every(Number.isFinite)||used<0||limit<=0||mainNext<=0)return {status:'shared-guard-unavailable'};
+ const midnight=Date.parse(new Date(now).toISOString().slice(0,10)+'T00:00:00Z')+86400000;
+ const mainReserve=mainNext*(Math.ceil((midnight-now)/21600000)+1);
+ // Leave additional headroom for production retries and separately accounted traffic.
+ if(used+reserved+reserve+mainReserve+1000>Math.min(limit,8000))return {status:'shared-quota-headroom'};
+ return {status:'shared-budget-pass',estimatedCombined:used+reserved+reserve,mainReserve};
+}
+async function checkSharedProvider(env,db,now,reserve){
+ if(!Number.isFinite(Date.parse(env.V50_REFRESH_NOT_BEFORE)))return {status:'shared-guard-unavailable'};
+ if(now<Date.parse(env.V50_REFRESH_NOT_BEFORE))return {status:'shared-not-before',until:Date.parse(env.V50_REFRESH_NOT_BEFORE)};
+ try{
+  const base='https://raw.githubusercontent.com/tallahassee7788/Taiwan-FireCloud-AI/main/frontend/weather/';
+  const read=async name=>{const r=await fetch(base+name,{signal:AbortSignal.timeout(10000)});if(!r.ok)throw Error('Shared accounting unavailable');return r.json();};
+  const [status,quota,row]=await Promise.all([read('forecast-status.json'),read('quota-status.json'),db.prepare("SELECT reserved FROM v50_quota WHERE day=?").bind(new Date(now).toISOString().slice(0,10)).first()]);
+  return sharedProviderDecision(status,quota,{now,reserved:Number(row?.reserved??0),reserve,notBefore:env.V50_REFRESH_NOT_BEFORE});
+ }catch{return {status:'shared-guard-unavailable'};}
+}
+
  // Private refresh orchestration. Never exposed as a public HTTP endpoint.
  export async function refreshLocked(env,points,now=Date.now()){
  const db=env.V50_CACHE;
@@ -87,6 +118,9 @@ export async function refreshCandidate(points,previous,options={}){
  if(!Number.isSafeInteger(bytes)||bytes<=0)return {status:'storage-unknown'};
  if(bytes>=398000000)return {status:'storage-limit'};
  const reserve=points.length*4;
+ stage='shared-provider-guard';
+ const guard=await checkSharedProvider(env,db,now,reserve);
+ if(guard.status!=='shared-budget-pass')return guard;
  const day=new Date(now).toISOString().slice(0,10);
  stage='quota';
  const q=await db.prepare("INSERT INTO v50_quota(day,reserved) VALUES(?,?) ON CONFLICT(day) DO UPDATE SET reserved=reserved+excluded.reserved WHERE reserved+excluded.reserved<=3000").bind(day,reserve).run();
