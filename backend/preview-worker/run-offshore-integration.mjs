@@ -1,4 +1,5 @@
 import assert from 'node:assert/strict';
+import {sharedProviderDecision} from './index.mjs';
 import {supplementOffshore} from '../weather/preview_offshore_gap.mjs';
 import {encodeSnapshot,decodeSnapshot} from './compression.mjs';
 const now=Date.now(),root='https://api.cloudflare.com/client/v4/accounts/'+process.env.CLOUDFLARE_ACCOUNT_ID+'/d1/database';
@@ -24,6 +25,12 @@ try{
  const events=[[25.1,121.45],[23.85,120.35],[22.85,120.25],[22.04,121.55]].flatMap(([lat,lon])=>[110,250].map(azimuth=>({lat,lon,azimuth,elevation:0,time})));
  const result=await supplementOffshore(snapshot,shared,events,{now,previous,reserve:async n=>{
  const day=new Date(now).toISOString().slice(0,10);
+ const base='https://raw.githubusercontent.com/tallahassee7788/Taiwan-FireCloud-AI/main/frontend/weather/';
+ const read=async name=>{const r=await fetch(base+name,{signal:AbortSignal.timeout(10000)});if(!r.ok)throw Error('Shared accounting unavailable');return r.json();};
+ const [status,quota,usage]=await Promise.all([read('forecast-status.json'),read('quota-status.json'),sql("SELECT reserved FROM v50_quota WHERE day=?",[day])]);
+ const decision=sharedProviderDecision(status,quota,{now,reserved:Number(usage.results[0]?.reserved??0),reserve:n,notBefore:process.env.V50_REFRESH_NOT_BEFORE});
+ console.log(JSON.stringify({offshoreBudget:decision.status}));
+ if(decision.status!=='shared-budget-pass')return false;
  const q=await sql("INSERT INTO v50_quota(day,reserved) VALUES(?,?) ON CONFLICT(day) DO UPDATE SET reserved=reserved+excluded.reserved WHERE reserved+excluded.reserved<=3000",[day,n]);return q.meta.changes===1;
  }});
  if(result.supplemental){
