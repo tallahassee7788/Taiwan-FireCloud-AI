@@ -94,7 +94,20 @@ async function checkSharedProvider(env,db,now,reserve){
 }
 
  // Private refresh orchestration. Never exposed as a public HTTP endpoint.
- export async function refreshLocked(env,points,now=Date.now()){
+ export function previewRefreshInterval(now){
+ // Solar approximation for central Taiwan, local standard time (UTC+8).
+ const local=new Date(now+28800000);
+ const day=Math.floor((Date.UTC(local.getUTCFullYear(),local.getUTCMonth(),local.getUTCDate())-Date.UTC(local.getUTCFullYear(),0,0))/86400000);
+ const rad=Math.PI/180, b=2*Math.PI*(day-81)/365;
+ const eq=9.87*Math.sin(2*b)-7.53*Math.cos(b)-1.5*Math.sin(b);
+ const dec=23.44*rad*Math.sin(b);
+ const angle=Math.acos((Math.sin(-0.833*rad)-Math.sin(23.7*rad)*Math.sin(dec))/(Math.cos(23.7*rad)*Math.cos(dec)))/rad;
+ const noon=720-4*(120.9-120)-eq;
+ const minute=local.getUTCHours()*60+local.getUTCMinutes();
+ const before=t=>((t-minute+1440)%1440)<=360;
+ return before(noon-4*angle)||before(noon+4*angle)?3600000:21600000;
+}
+export async function refreshLocked(env,points,now=Date.now()){
  const db=env.V50_CACHE;
  if(!db||env.V50_REFRESH_ENABLED!=='true')throw Error('Preview refresh disabled');
  const owner=crypto.randomUUID();
@@ -108,7 +121,8 @@ async function checkSharedProvider(env,db,now,reserve){
  const previous=JSON.parse(row.payload);
  if(!Number.isFinite(previous.cooldownUntil)||!Array.isArray(previous.records))throw Error('Invalid prior snapshot');
  if(previous.cooldownUntil>now)return {status:'cooldown',until:previous.cooldownUntil};
- if(previous.lastAttemptAt>now-21600000)return {status:'not-due'};
+ const refreshIntervalMs=previewRefreshInterval(now);
+ if(previous.lastAttemptAt>now-refreshIntervalMs)return {status:'not-due'};
  // Conservative internal reservation: both models, every point, double weight.
  // This is an internal estimate, not provider-reported usage.
  if(!Array.isArray(points)||!points.length||points.length>80)throw Error('Point budget exceeded');
@@ -126,7 +140,7 @@ async function checkSharedProvider(env,db,now,reserve){
  const q=await db.prepare("INSERT INTO v50_quota(day,reserved) VALUES(?,?) ON CONFLICT(day) DO UPDATE SET reserved=reserved+excluded.reserved WHERE reserved+excluded.reserved<=3000").bind(day,reserve).run();
  if(q.meta.changes!==1)return {status:'quota'};
  stage='provider';
- const candidate=await refreshCandidate(points,previous,{now});
+ const candidate=await refreshCandidate(points,previous,{now,refreshIntervalMs});
  const snapshot=!candidate.records.some(p=>Object.keys(p.models||{}).length)&&previous.records.some(p=>Object.keys(p.models||{}).length)?{...previous,lastAttemptAt:candidate.lastAttemptAt,cooldownUntil:candidate.cooldownUntil,lastError:candidate.lastError}:candidate;
  stage='persist';
  const payload=JSON.stringify(snapshot);
