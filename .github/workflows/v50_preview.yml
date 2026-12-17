@@ -1819,3 +1819,16 @@ jobs:
           assert.equal(calls,1);
           console.log('Shared schedule guard and duplicate regression PASS; simulated D1 only');
           JS
+
+  shared-schedule-live-evidence:
+    if: github.event_name == 'push' && contains(github.event.head_commit.message, '[shared-live-evidence]')
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: read
+    steps:
+      - name: Read deployed Worker scheduled evidence without refresh
+        run: |
+          set -euo pipefail
+          curl --fail --retry 2 --max-time 20 -sS 'https://taiwan-firecloud-v50-weather.asusm6nb.workers.dev/health' -o health.json
+          jq '{sharedSchedule,schedule,mode,quota,fetchedAt}' health.json
+          jq -e --argjson expected 1797467400000 '.sharedSchedule.enabled == true and .sharedSchedule.latest.scheduled_at == $expected and .sharedSchedule.latest.status == "shared-archive-roundtrip-pass" and (.sharedSchedule.latest.available_at|type=="number")' health.json
