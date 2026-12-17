@@ -1848,6 +1848,17 @@ jobs:
           CWA_API_KEY: ${{ secrets.CWA_API_KEY }}
           SATELLITE_SCHEDULED: 'true'
         run: python backend/weather/satellite_collect.py
+      - name: Validate collected satellite state without relaxing eligibility
+        run: |
+          python - <<'PY'
+          import json
+          from pathlib import Path
+          p=Path('frontend/satellite/motion')
+          v=json.loads((p/'vectors.json').read_text())
+          h=json.loads((p/'history.json').read_text())
+          assert not v.get('forecast_eligible') or (v.get('verified') is True and 60 <= v.get('interval_seconds',0) <= 1800 and bool(v.get('vectors')))
+          print(json.dumps({'observation':v.get('observation_at'),'eligible':v.get('forecast_eligible',False),'history_frames':len(h.get('frames',[])),'research_frames':len(h.get('research_frames',[]))}))
+          PY
       - name: Persist preview satellite state for the next acquisition
         if: always()
         run: |
