@@ -56,7 +56,7 @@ export default {
   const scheduleSuccess=await env.V50_CACHE.prepare("SELECT scheduled_at,started_at,status,fetched_at FROM v50_schedule_runs WHERE status='scheduled-stored-fresh' ORDER BY scheduled_at DESC LIMIT 1").first();
   const sharedEnabled=env.V50_SHARED_SCHEDULE_ENABLED==='true';
   const sharedLatest=sharedEnabled?await env.V50_CACHE.prepare("SELECT scheduled_at,status,available_at FROM v50_shared_schedule ORDER BY scheduled_at DESC LIMIT 1").first().catch(()=>null):null;
-  return Response.json({sharedSchedule:{enabled:sharedEnabled,latest:sharedLatest},schedule:{enabled:env.V50_SCHEDULE_ENABLED==='true',cron:'30 * * * *',latest:schedule??null,latestSuccess:scheduleSuccess??null},ready,configured:true,quota:{day,reserved,internalLimit:3000,internalRemaining:Math.max(0,3000-reserved),providerRemaining:null,providerVerified:false},records:snapshot?.records?.length||0,counts,fetchedAt:snapshot?.fetchedAt||null,cooldownUntil:snapshot?.cooldownUntil||null,mode:env.V50_REFRESH_ENABLED==='true'?(env.V50_SCHEDULE_ENABLED==='true'?'scheduled and authenticated refresh':'authenticated manual refresh'):'refresh disabled'});
+  return Response.json({sharedSchedule:{enabled:sharedEnabled,latest:sharedLatest},schedule:{enabled:env.V50_SCHEDULE_ENABLED==='true',cron:'30 * * * *',latest:schedule??null,latestSuccess:scheduleSuccess??null},ready,configured:true,quota:{day,reserved,internalLimit:3000,internalRemaining:Math.max(0,3000-reserved),providerRemaining:null,providerVerified:false},records:snapshot?.records?.length||0,counts,fetchedAt:snapshot?.fetchedAt||null,cooldownUntil:snapshot?.cooldownUntil||null,lastAttemptAt:snapshot?.lastAttemptAt??null,lastError:snapshot?.lastError??null,modelDiagnostics:snapshot?.modelDiagnostics??null,mode:env.V50_REFRESH_ENABLED==='true'?(env.V50_SCHEDULE_ENABLED==='true'?'scheduled and authenticated refresh':'authenticated manual refresh'):'refresh disabled'});
  }
 };
 // Internal integration entry point only; caller must supply verified prior cooldown,
@@ -141,7 +141,7 @@ export async function refreshLocked(env,points,now=Date.now()){
  if(q.meta.changes!==1)return {status:'quota'};
  stage='provider';
  const candidate=await refreshCandidate(points,previous,{now,refreshIntervalMs});
- const snapshot=!candidate.records.some(p=>Object.keys(p.models||{}).length)&&previous.records.some(p=>Object.keys(p.models||{}).length)?{...previous,lastAttemptAt:candidate.lastAttemptAt,cooldownUntil:candidate.cooldownUntil,lastError:candidate.lastError}:candidate;
+ const snapshot=!candidate.records.some(p=>Object.keys(p.models||{}).length)&&previous.records.some(p=>Object.keys(p.models||{}).length)?{...previous,lastAttemptAt:candidate.lastAttemptAt,cooldownUntil:candidate.cooldownUntil,lastError:candidate.lastError,requests:candidate.requests,locations:candidate.locations,modelDiagnostics:candidate.modelDiagnostics}:candidate;
  stage='persist';
  const payload=JSON.stringify(snapshot);
  if(new TextEncoder().encode(payload).length>1500000)throw Error('Snapshot exceeds safe row budget');
