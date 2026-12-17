@@ -15,3 +15,7 @@
 | 自動更新 | 排程、額度、429、鎖定 | Worker 與快取 | 真實排程成功 |
 
 每階段獨立列出 PASS / FAIL / BLOCKED / NOT RUN，附測試或日誌證據；缺少資料標 BLOCKED，不計 PASS。既有 D1 壓縮、快照還原及配對回歸仍須保留證據。正式發布仍須通過既有完整門檻。保留 API 冷卻及預算，不修改正式版預測演算法。
+
+## Mandatory durable AI learning retention
+
+Weather snapshot eviction, D1 capacity cleanup and software upgrades must never delete the active or last-known-good trained model, its version manifest, or accepted training feature records. Store these independently of expiring weather snapshots, with durable backup, checksums, schema/version metadata, provenance, labels and spatial weights. Preserve accepted features before deleting their source snapshots; retain source evidence needed for audit according to policy. Validate restore after snapshot eviction and database rebuild, prediction equivalence, failed promotion rollback and backup integrity. Insufficient samples must retain the existing model. Do not claim permanent durability without verified backup and restore; fail closed if protected storage is unavailable. No lowering of training or promotion gates.
