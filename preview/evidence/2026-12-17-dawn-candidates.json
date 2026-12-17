@@ -174,15 +174,37 @@
       "trainingEligible": false,
       "researchGrade": "pending-context",
       "formalEligibilityReason": "Frame-only subjective visual estimate, unreviewed label and prospective weather pairing pending; no training approval."
+    },
+    {
+      "id": "dec17-chat-D08",
+      "area": "宜蘭（日出攝影機）",
+      "observedAt": "2026-12-17T05:58:11+08:00",
+      "timePrecision": "second",
+      "timeSource": "camera-overlay-second",
+      "lat": 24.837058,
+      "lon": 121.798833,
+      "coordinateSource": "user-supplied",
+      "metadataStatus": "user-supplied-time-and-location",
+      "period": "sunrise",
+      "imageSha256": "2748bbaabbd3e7239f8205ccfc1bbb3b6dbf6eeb4b15e647ed007cf981c4d81a",
+      "intensityVisual0to100": 10,
+      "intensityVisual0to10": 1,
+      "label": "positive",
+      "visualClass": "weak",
+      "features": "大範圍灰色厚雲；地平線有狹長淡橙黃光帶，色彩偏弱，城市燈光可能影響判斷；單幀不代表整場晨昏",
+      "verified": false,
+      "trainingEligible": false,
+      "researchGrade": "pending-context",
+      "formalEligibilityReason": "Frame-only subjective weak-color estimate; camera location user-supplied and timestamp from overlay; label not reviewed and prospective weather pairing pending; no training approval."
     }
   ],
   "summary": {
-    "candidates": 7,
-    "withTimestamp": 7,
-    "userConfirmedCoordinateCount": 5,
-    "locatedCount": 7,
+    "candidates": 8,
+    "withTimestamp": 8,
+    "userConfirmedCoordinateCount": 6,
+    "locatedCount": 8,
     "approximateCorrectedCoordinateCount": 2,
-    "weakCount": 3,
+    "weakCount": 4,
     "pointNegativeCount": 4,
     "formalTrainingEligibleCount": 0
   }
