@@ -462,7 +462,7 @@ jobs:
                 if(v){x.cloud=[v.cloud_cover_low,v.cloud_cover_mid,v.cloud_cover_high].map(n=>n.toFixed(0)).join(' / ')+'%';x.visibility=(v.visibility/1000).toFixed(1)+' km';x.humidity=v.relative_humidity_2m.toFixed(0)+'%';x.rain=v.precipitation.toFixed(1)+' mm';}
                 x.limitation=r?.scoreQuality==='upper-cloud-zero-unresolved'?'中高雲為 0，低雲受光未驗證':'最近網格比較；實驗模型未校準';
                 if(v50LowCloud&&v50Screen&&v&&v.cloud_cover_low>0){
-                  const cloudPath=v50Screen(v50Snapshot,{lat:p.lat,lon:p.lon,time:p.event,azimuth:p.az,elevation:-0.83,observerAltitude:1000},{shared:{points,data,fetched}});
+                  const cloudPath=v50Screen(v50OpticalSnapshot(),{lat:p.lat,lon:p.lon,time:p.event,azimuth:p.az,elevation:-0.83,observerAltitude:1000},{shared:{points,data,fetched}});
                   const research=v50LowCloud(v,cloudPath);
                   if(Number.isFinite(research.score))x.limitation+='；低雲研究 '+research.score+' / 100（未計入）';
                 }
@@ -490,6 +490,29 @@ jobs:
             v50Snapshot={fetchedAt:fetched,source:'shared-unattributed',sharedData:data,records:points.map(([lat,lon],i)=>({lat,lon,models:{shared_unattributed:data[i]}}))};
           }
           Promise.all([import('../backend/weather/preview_samples.mjs'),import('../backend/weather/preview_path_lookup.mjs'),import('../backend/weather/preview_shooting_curve.mjs')]).then(([mod,pathMod,curveMod])=>{v50Adapter=mod.previewSamples;v50LowCloud=mod.lowCloudResearchSignal;v50Screen=pathMod.cachedSolarScreen;v50Curve=curveMod.shootingCurve;syncV50SharedSnapshot();heat(latest);}).catch(e=>console.warn('V5 shared snapshot unavailable',e));
+          let v50Offshore=null,v50OffshoreBusy=false;
+          function v50OpticalSnapshot(){
+            const o=v50Offshore;
+            if(!o||Date.now()-o.fetchedAt>43200000||o.fetchedAt>Date.now())return v50Snapshot;
+            if(!v50Snapshot)return o;
+            const records=new Map(v50Snapshot.records.map(p=>[p.lat.toFixed(4)+','+p.lon.toFixed(4),p]));
+            for(const p of o.records)records.set(p.lat.toFixed(4)+','+p.lon.toFixed(4),p);
+            return {fetchedAt:Math.min(o.fetchedAt,v50Snapshot.fetchedAt),records:[...records.values()]};
+          }
+          async function refreshV50Offshore(){
+            if(document.hidden||v50OffshoreBusy)return;
+            v50OffshoreBusy=true;
+            try{
+              const r=await fetch('https://taiwan-firecloud-v50-weather.asusm6nb.workers.dev/weather/offshore.json',{cache:'no-store',signal:AbortSignal.timeout(15000)});
+              if(!r.ok)return;
+              const o=await r.json();
+              if(!Number.isFinite(o.fetchedAt)||o.fetchedAt>Date.now()||Date.now()-o.fetchedAt>43200000||!Array.isArray(o.records)||!o.records.length||o.records.length>1000||!o.records.every(p=>Number.isFinite(p.lat)&&Number.isFinite(p.lon)&&p.lat>=15&&p.lat<=32&&p.lon>=110&&p.lon<=135&&p.models?.ecmwf_ifs&&p.models?.gfs_seamless))return;
+              v50Offshore=o;
+              if(Array.isArray(latest))heat(latest);
+            }catch(e){console.warn('V5 offshore cache unavailable',e);}finally{v50OffshoreBusy=false;}
+          }
+          refreshV50Offshore();
+          setInterval(refreshV50Offshore,300000);
           let v50SatelliteBusy=false;
           async function refreshV5Satellite(){
             if(document.hidden||v50SatelliteBusy)return;
