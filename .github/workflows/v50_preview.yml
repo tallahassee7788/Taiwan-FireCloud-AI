@@ -1149,7 +1149,7 @@ jobs:
           # Ephemeral credential for this manual deployment run; never printed or committed.
           refresh_token=$(openssl rand -hex 32)
           echo "::add-mask::$refresh_token"
-          npx --yes wrangler@4 deploy --config wrangler.toml --var V50_REFRESH_ENABLED:false --var V50_SCHEDULE_ENABLED:false
+          npx --yes wrangler@4 deploy --config wrangler.toml --var V50_REFRESH_ENABLED:false --var V50_SCHEDULE_ENABLED:false --var V50_SHARED_SCHEDULE_ENABLED:true
           printf '%s' "$refresh_token" | npx --yes wrangler@4 secret put V50_REFRESH_TOKEN --config wrangler.toml
           node --input-type=module <<'JS'
           import fs from 'node:fs';
@@ -1253,7 +1253,7 @@ jobs:
           cp "$RUNNER_TEMP/v50-worker-snapshot.json" ../../preview-dist/preview/weather/v50.json
           curl --fail --max-time 20 -sS https://taiwan-firecloud-v50-weather.asusm6nb.workers.dev/health > "$RUNNER_TEMP/v50-worker-health.json"
           # Verify the disabled legacy upstream schedule; shared automatic refresh remains a separate release gate.
-          jq -e '.schedule.enabled==false and .mode=="refresh disabled"' "$RUNNER_TEMP/v50-worker-health.json" >/dev/null
+          jq -e '.schedule.enabled==false and .sharedSchedule.enabled==true and .mode=="refresh disabled"' "$RUNNER_TEMP/v50-worker-health.json" >/dev/null
           echo 'Dedicated D1 snapshot and schedule configuration verified; actual scheduled success separately gated.'
       - name: Isolated LightGBM chronological candidate evaluation
         if: always()
