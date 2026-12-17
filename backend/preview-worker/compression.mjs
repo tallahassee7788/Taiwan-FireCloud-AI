@@ -11,7 +11,8 @@ export async function encodeSnapshot(payload){
  return {data,originalBytes:raw.length,compressedBytes:compressed.length,sha256:await sha(raw)};
 }
 export async function decodeSnapshot(row){
- const compressed=Uint8Array.from(atob(row.data),c=>c.charCodeAt(0));
+ const compressed=typeof row.data==='string'?Uint8Array.from(atob(row.data),c=>c.charCodeAt(0)):row.data instanceof ArrayBuffer?new Uint8Array(row.data):ArrayBuffer.isView(row.data)?new Uint8Array(row.data.buffer,row.data.byteOffset,row.data.byteLength):Array.isArray(row.data)?Uint8Array.from(row.data):null;
+ if(!compressed)throw Error('Unsupported compressed snapshot encoding');
  if(compressed.length!==row.compressed_bytes)throw Error('Compressed byte count mismatch');
  const raw=await gunzip(compressed);
  if(raw.length!==row.original_bytes||await sha(raw)!==row.sha256)throw Error('Compressed snapshot integrity mismatch');
