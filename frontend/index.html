@@ -43,11 +43,16 @@
     const summary=document.createElement('summary');summary.textContent='進階技術資訊（氣象、衛星及光路）';summary.style.cursor='pointer';panel.append(summary);
     const brief=document.createElement('div');brief.style.cssText='padding:10px;line-height:1.6';
     const toggle=document.createElement('button');toggle.type='button';toggle.textContent='切換原本介面';toggle.style.cssText='margin:8px 0;min-height:32px';
-    weather.before(brief,toggle,panel);
+    weather.before(brief,panel); document.querySelector('header').append(toggle); toggle.style.cssText='width:auto;min-height:28px;padding:5px 9px;font-size:12px;margin:0';
     const nodes=[sat,weather,document.getElementById('v5-difference')].filter(Boolean);
     const anchors=nodes.map(n=>{const a=document.createComment('original position');n.before(a);return a;});
     const refresh=()=>{const w=weather.textContent||'',v=sat.textContent||'';brief.textContent=(/共用備援|非獨立|不是獨立/.test(w)?'氣象：使用共用備援，非獨立預報':/獨立/.test(w)?'氣象：請展開查看獨立預報狀態':'氣象：檢查中')+'｜'+(/過期|無效|不足/.test(v)?'衛星資料不足或過期':'衛星：詳見進階資訊');};
-    let simple=true;const apply=()=>{nodes.forEach((n,i)=>simple?panel.append(n):anchors[i].after(n));panel.hidden=!simple;brief.hidden=!simple;toggle.textContent=simple?'切換原本介面':'切換簡潔介面';};
+    const extra=Array.from(document.querySelectorAll('details')).filter(d=>/^(CWA 融合效果|V4\.9\.3\.6 衛星|V4\.9\.4 多來源|D1 V1\.6\.6|AI 訓練資料集|V4\.[5678] |.*免費額度)/.test(d.querySelector(':scope > summary')?.textContent||''));
+    const fusion=Array.from(document.querySelectorAll('label')).find(n=>n.textContent.includes('V4.9 CWA 即時濕度融合'));
+    if(fusion){extra.push(fusion);if(fusion.nextElementSibling?.getAttribute('role')==='status')extra.push(fusion.nextElementSibling);}
+    const status=document.getElementById('status'),short=document.createElement('div');short.style.cssText='padding:8px 0;line-height:1.6';if(status)status.before(short);
+    const statusRefresh=()=>{if(!status)return;const t=status.textContent||'';const date=t.match(/資料取得\s*[：:]\s*([^｜|]+)/);short.textContent=(t.includes('歷史氣象回顧')?'歷史氣象回顧（非事前預報）':t.includes('備援')?'使用備援氣象資料':'氣象資料狀態：'+(t.includes('不足')?'資料不足':'詳見專業模式'))+(date?'｜更新：'+date[1].trim():'');};if(status)new MutationObserver(statusRefresh).observe(status,{childList:true,subtree:true,characterData:true});
+    let simple=true;const apply=()=>{extra.forEach(n=>n.hidden=simple);if(status)status.hidden=simple;short.hidden=!simple;statusRefresh();nodes.forEach((n,i)=>simple?panel.append(n):anchors[i].after(n));panel.hidden=!simple;brief.hidden=!simple;toggle.textContent=simple?'專業模式':'簡潔模式';};
     toggle.onclick=()=>{simple=!simple;apply();};new MutationObserver(refresh).observe(weather,{childList:true,subtree:true,characterData:true});new MutationObserver(refresh).observe(sat,{childList:true,subtree:true,characterData:true});apply();refresh();
   });
   </script>
