@@ -5,7 +5,7 @@ import {archiveCurrent,pairArchived} from './forecast-evidence.mjs';
 export default {
  async scheduled(controller,env,ctx){ctx.waitUntil((async()=>{
   // Both schedules may coexist. Shared archival always runs first, without provider calls.
-  if(env.V50_SHARED_SCHEDULE_ENABLED==='true')await runSharedScheduledArchive(env,controller.scheduledTime);
+  if(env.V50_SHARED_SCHEDULE_ENABLED==='true'){try{await runSharedScheduledArchive(env,controller.scheduledTime);}catch(e){console.error('Shared archive failed; independent refresh still evaluated',String(e.message||e).slice(0,200));}}
   if(env.V50_SCHEDULE_ENABLED==='true'&&env.V50_REFRESH_ENABLED==='true')await runScheduledRefresh(env,controller.scheduledTime);
  })());},
  async fetch(request,env){
