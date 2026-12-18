@@ -992,14 +992,14 @@ jobs:
           prototype='let overlayV5=null;\n'+prototype
           s=s[:start]+prototype+'\n'+s[start:]
           s=s.replace('function heat(samples){','''function heat(samples){
-          let candidate=samples.filter(p=>false).map(p=>{
+          let candidate=samples.filter(p=>Array.isArray(p.v)&&p.v.every(Number.isFinite)&&Number.isFinite(p.block)).map(p=>{
           const [low,mid,high,visibility,rain]=p.v;
           const transmission=1-p.block*shade.value/100;
           return {...p,s:Math.round(100*(1-Math.exp(-(high+.65*mid)/35))*transmission*Math.pow(1-low/100,.7)*(.35+.65*Math.min(1,visibility/20000))*Math.exp(-rain))};
           });
           let independent=false,pathCoverage=null,independentPathCoverage=null,fullPaths=0;
           syncV50SharedSnapshot();
-          if(v50Snapshot?.source==='independent'&&v50Adapter){
+          if(v50Snapshot&&v50Adapter){
             const paths=samples.map(p=>v50Screen&&Number.isFinite(p.az)?v50Screen(v50OpticalSnapshot(),{lat:p.lat,lon:p.lon,time:p.event,azimuth:p.az,elevation:0},{shared:{points,data,fetched}}):null);
             pathCoverage=paths.length?paths.reduce((a,p)=>a+(p?.coverage||0),0)/paths.length:null;
             independentPathCoverage=paths.length?paths.reduce((a,p)=>a+(p?.independentCoverage||0),0)/paths.length:null;
@@ -1015,7 +1015,7 @@ jobs:
             health.textContent='氣象來源：'+(independent?'ECMWF '+candidate.filter(p=>p.model==='ecmwf_ifs').length+' 點／GFS '+candidate.filter(p=>p.model==='gfs_seamless'||p.fusion==='ecmwf80-gfs20').length+' 點／'+(candidate.some(p=>p.fusion==='ecmwf80-gfs20')?'ECMWF 為主、GFS 為輔':'尚未完成雙模型融合'):age===null?'尚無有效快取':v50Snapshot?.source==='independent'?'獨立快取有效，但本時段無合格分數':'共用備援（模型來源未知，不是獨立預報）')+(age===null?'':'｜快取 '+age.toFixed(1)+' 小時')+(pathCoverage===null?'':'｜800 km 光路覆蓋 '+Math.round(pathCoverage*100)+'%（獨立 '+Math.round((independentPathCoverage||0)*100)+'%）｜完整 '+fullPaths+'/'+samples.length+' 條')+(cooldown?'｜API 冷卻至 '+new Date(v50Snapshot.cooldownUntil).toLocaleString('zh-TW',{timeZone:'Asia/Taipei'}):'');
           }
           const heading=document.getElementById('v5-source');
-          if(heading)heading.textContent=v50Snapshot?.source==='independent'&&!independent?'V5.0 獨立快取：所選時段無合格資料':independent?'V5.0 獨立氣象／獨立指數（實驗）':'V5.0 等待獨立氣象資料';
+          if(heading)heading.textContent=v50Snapshot?.source==='independent'&&!independent?'V5.0 獨立快取：所選時段無合格資料':independent?'V5.0 獨立氣象／獨立指數（實驗）':candidate.length?'V5.0 歷史／備援氣象指數（非即時獨立預報）':'V5.0 等待獨立氣象資料';
           const deltaMode=document.getElementById('v5-delta-toggle')?.checked;
           heatV5(deltaMode?candidate.map(p=>({...p,s:p.s-samples.find(q=>q.index===p.index&&q.event===p.event).s})):candidate);
           const paired=candidate.map(p=>({p,old:samples.find(q=>q.index===p.index&&q.event===p.event)})).filter(x=>Number.isFinite(x.old?.s));
