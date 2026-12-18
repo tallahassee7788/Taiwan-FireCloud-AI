@@ -69,6 +69,23 @@
       "verified": false,
       "trainingEligible": false,
       "formalEligibilityReason": "Instantaneous visual candidate, not evidence that the whole sunrise event lacked fire clouds; formal review and paired prospective archive required."
+    },
+    {
+      "id": "dec18-chat-guanshan-062449",
+      "area": "墾丁關山（屏東縣）",
+      "observedAt": "2026-12-18T06:24:49+08:00",
+      "lat": 21.9662107,
+      "lon": 120.7152913,
+      "period": "sunrise",
+      "label": "point-negative",
+      "condition": "Mostly clear pastel dawn sky with faint warm horizon glow; no conspicuous red or orange illuminated clouds in frame",
+      "source": "User-provided public webcam screenshot with timestamp",
+      "coordinateSource": "user-supplied",
+      "timePrecision": "second",
+      "metadataStatus": "user-confirmed-time-and-location",
+      "verified": false,
+      "trainingEligible": false,
+      "formalEligibilityReason": "Instantaneous visual candidate, not a verified whole-event negative; requires reviewed label and prospective archive pairing."
     }
   ]
 }
