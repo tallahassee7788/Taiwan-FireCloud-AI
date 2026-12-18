@@ -2,11 +2,18 @@
 import {collectPreview} from '../weather/preview_cache.mjs';
 import {storeCompressedSnapshot,encodeSnapshot,decodeSnapshot} from './compression.mjs';
 import {archiveCurrent,pairArchived} from './forecast-evidence.mjs';
+import {cwaDue,refreshCwaDataset,readCwaCache} from '../weather/preview_cwa.mjs';
 export default {
  async scheduled(controller,env,ctx){ctx.waitUntil((async()=>{
-  // Both schedules may coexist. Shared archival always runs first, without provider calls.
-  if(env.V50_SHARED_SCHEDULE_ENABLED==='true'){try{await runSharedScheduledArchive(env,controller.scheduledTime);}catch(e){console.error('Shared archive failed; independent refresh still evaluated',String(e.message||e).slice(0,200));}}
-  if(env.V50_SCHEDULE_ENABLED==='true'&&env.V50_REFRESH_ENABLED==='true')await runScheduledRefresh(env,controller.scheduledTime);
+  // CWA is independent of model refresh/cooldown. The existing hourly weather trigger remains :30.
+  const jobs=cwaDue(controller.scheduledTime).map(id=>refreshCwaDataset(env,id,controller.scheduledTime).then(r=>console.log('CWA scheduled '+id,JSON.stringify(r))).catch(()=>console.error('CWA scheduled cache error '+id)));
+  if(new Date(controller.scheduledTime).getUTCMinutes()===30){
+   jobs.push((async()=>{
+    if(env.V50_SHARED_SCHEDULE_ENABLED==='true'){try{await runSharedScheduledArchive(env,controller.scheduledTime);}catch(e){console.error('Shared archive failed; independent refresh still evaluated',String(e.message||e).slice(0,200));}}
+    if(env.V50_SCHEDULE_ENABLED==='true'&&env.V50_REFRESH_ENABLED==='true')await runScheduledRefresh(env,controller.scheduledTime);
+   })());
+  }
+  await Promise.allSettled(jobs);
  })());},
  async fetch(request,env){
   const url=new URL(request.url);
@@ -31,8 +38,12 @@ export default {
    if(env.V50_REFRESH_ENABLED!=='true')return Response.json({status:'disabled'},{status:503});
    try{return Response.json(await refreshLocked(env,points));}catch(e){console.error('Preview refresh failed',e);return Response.json({status:'error',stage:e.stage||'refresh',message:String(e.message||e).slice(0,300)},{status:500});}
   }
-  if(request.method!=='GET'||!['/health','/weather/v50.json','/weather/offshore.json'].includes(url.pathname))return new Response('Not found',{status:404});
+  if(request.method!=='GET'||!['/health','/weather/v50.json','/weather/offshore.json','/weather/cwa.json'].includes(url.pathname))return new Response('Not found',{status:404});
   if(!env.V50_CACHE)return Response.json({ready:false,reason:'Independent cache binding missing'},{status:503});
+  if(url.pathname==='/weather/cwa.json'){
+   try{return Response.json({...await readCwaCache(env.V50_CACHE),configured:env.V50_CWA_ENABLED==='true'&&Boolean(env.CWA_API_KEY)},{headers:{'Access-Control-Allow-Origin':'https://taiwan-firecloud-v50-preview.pages.dev','Cache-Control':'no-store'}});}
+   catch{return Response.json({status:'unavailable',stations:[],datasets:{},configured:false},{status:503,headers:{'Access-Control-Allow-Origin':'https://taiwan-firecloud-v50-preview.pages.dev','Cache-Control':'no-store'}});}
+  }
   const row=await env.V50_CACHE.prepare("SELECT payload FROM v50_weather WHERE id = ?").bind('current').first();
   const snapshot=row?JSON.parse(row.payload):null;
   if(url.pathname==='/weather/offshore.json'){
@@ -56,7 +67,7 @@ export default {
   const scheduleSuccess=await env.V50_CACHE.prepare("SELECT scheduled_at,started_at,status,fetched_at FROM v50_schedule_runs WHERE status='scheduled-stored-fresh' ORDER BY scheduled_at DESC LIMIT 1").first();
   const sharedEnabled=env.V50_SHARED_SCHEDULE_ENABLED==='true';
   const sharedLatest=sharedEnabled?await env.V50_CACHE.prepare("SELECT scheduled_at,status,available_at FROM v50_shared_schedule ORDER BY scheduled_at DESC LIMIT 1").first().catch(()=>null):null;
-  return Response.json({sharedSchedule:{enabled:sharedEnabled,latest:sharedLatest},schedule:{enabled:env.V50_SCHEDULE_ENABLED==='true',cron:'30 * * * *',latest:schedule??null,latestSuccess:scheduleSuccess??null},ready,configured:true,quota:{day,reserved,internalLimit:3000,internalRemaining:Math.max(0,3000-reserved),providerRemaining:null,providerVerified:false},records:snapshot?.records?.length||0,counts,fetchedAt:snapshot?.fetchedAt||null,cooldownUntil:snapshot?.cooldownUntil||null,lastAttemptAt:snapshot?.lastAttemptAt??null,lastError:snapshot?.lastError??null,modelDiagnostics:snapshot?.modelDiagnostics??null,mode:env.V50_REFRESH_ENABLED==='true'?(env.V50_SCHEDULE_ENABLED==='true'?'scheduled and authenticated refresh':'authenticated manual refresh'):'refresh disabled'});
+  return Response.json({sharedSchedule:{enabled:sharedEnabled,latest:sharedLatest},schedule:{enabled:env.V50_SCHEDULE_ENABLED==='true',cron:'30 * * * *',latest:schedule??null,latestSuccess:scheduleSuccess??null,notBefore:Number.isFinite(Date.parse(env.V50_REFRESH_NOT_BEFORE))?Date.parse(env.V50_REFRESH_NOT_BEFORE):null},cwaSchedule:{enabled:env.V50_CWA_ENABLED==='true'&&Boolean(env.CWA_API_KEY),cron:'*/10 * * * *',hourlyMinute:10},ready,configured:true,quota:{day,reserved,internalLimit:3000,internalRemaining:Math.max(0,3000-reserved),providerRemaining:null,providerVerified:false},records:snapshot?.records?.length||0,counts,fetchedAt:snapshot?.fetchedAt||null,cooldownUntil:snapshot?.cooldownUntil||null,lastAttemptAt:snapshot?.lastAttemptAt??null,lastError:snapshot?.lastError??null,modelDiagnostics:snapshot?.modelDiagnostics??null,mode:env.V50_REFRESH_ENABLED==='true'?(env.V50_SCHEDULE_ENABLED==='true'?'scheduled and authenticated refresh':'authenticated manual refresh'):'refresh disabled'});
  }
 };
 // Internal integration entry point only; caller must supply verified prior cooldown,

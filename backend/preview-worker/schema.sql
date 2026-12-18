@@ -34,3 +34,10 @@ CREATE TABLE IF NOT EXISTS v50_forecast_evidence (
 
 -- Bounded dedicated preview scheduled execution evidence.
 CREATE TABLE IF NOT EXISTS v50_schedule_runs (scheduled_at INTEGER PRIMARY KEY, started_at INTEGER NOT NULL, status TEXT NOT NULL, fetched_at INTEGER);
+
+-- Only the latest independently acquired payload per CWA source; no expiry of weather archives is affected.
+CREATE TABLE IF NOT EXISTS v50_cwa_cache (
+ dataset_id TEXT PRIMARY KEY CHECK(dataset_id IN ('O-A0001-001','O-A0003-001')),
+ last_slot INTEGER NOT NULL, last_attempt_at INTEGER NOT NULL, status TEXT NOT NULL,
+ fetched_at INTEGER, payload TEXT, cooldown_until INTEGER NOT NULL DEFAULT 0
+);
