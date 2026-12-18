@@ -435,19 +435,23 @@ jobs:
           const v50SharedReady=()=>Number.isFinite(fetched)&&fetched<=Date.now()&&Date.now()-fetched<24*v50Hour&&Array.isArray(points)&&Array.isArray(data)&&points.length===data.length;
           function v50SampleOptions(){return {maxAgeMs:v50Replay()?23*24*v50Hour:12*v50Hour,cwaStations:v50Replay()?[]:fusionStations};}
           function v50PathOptions(){return {maxAgeMs:v50Replay()?23*24*v50Hour:12*v50Hour,shared:v50SharedReady()?{points,data,fetched}:null};}
+          let v50DisplayedCandidates=[];
           function renderCountyRanking(candidate){
+            v50DisplayedCandidates=candidate;
             const cities=[['臺北市',25.04,121.56],['新北市',25.01,121.46],['基隆市',25.13,121.74],['桃園市',24.99,121.30],['新竹市',24.81,120.97],['新竹縣',24.84,121.01],['苗栗縣',24.56,120.82],['臺中市',24.15,120.67],['彰化縣',24.08,120.54],['南投縣',23.91,120.68],['雲林縣',23.71,120.54],['嘉義市',23.48,120.45],['嘉義縣',23.46,120.29],['臺南市',23.00,120.20],['高雄市',22.63,120.30],['屏東縣',22.67,120.49],['宜蘭縣',24.75,121.75],['花蓮縣',23.98,121.60],['臺東縣',22.76,121.15],['澎湖縣',23.57,119.58],['金門縣',24.43,118.32],['連江縣',26.16,119.95]];
             let panel=document.getElementById('v50-county-ranking');
             if(!panel){panel=document.createElement('section');panel.id='v50-county-ranking';panel.style.cssText='margin:16px 0;padding:14px;border:1px solid #555;border-radius:14px;min-width:0';mapV5.getContainer().after(panel);}
+            const priorScroll=panel.querySelector('[data-county-scroll]')?.scrollTop||0;
             panel.replaceChildren();
             const heading=document.createElement('h3');heading.textContent='全台22縣市火燒雲排行榜';panel.append(heading);
             const sub=document.createElement('p');sub.textContent=daySelect.value+' '+(period.value==='sunrise'?'晨間':'黃昏')+'｜強度由高至低｜縣市代表點附近快取估計，非全縣平均；可信度未經校準';panel.append(sub);
-            const scroll=document.createElement('div');scroll.style.cssText='max-height:65vh;overflow-y:auto;overscroll-behavior:contain;touch-action:pan-y;-webkit-overflow-scrolling:touch';scroll.tabIndex=0;panel.append(scroll);
+            const scroll=document.createElement('div');scroll.style.cssText='max-height:65vh;overflow-y:auto;overscroll-behavior:contain;touch-action:pan-y;-webkit-overflow-scrolling:touch';scroll.tabIndex=0;scroll.dataset.countyScroll='true';panel.append(scroll);
             const rows=cities.map(([name,lat,lon])=>{let best=null,d=Infinity;for(const p of candidate){const km=111*Math.hypot(p.lat-lat,(p.lon-lon)*Math.cos(lat*Math.PI/180));if(km<d&&km<=50&&Number.isFinite(p.s)){best=p;d=km;}}return {name,best,d};}).sort((a,b)=>(b.best?.s??-1)-(a.best?.s??-1));
             for(const [i,r] of rows.entries()){const p=r.best,card=document.createElement('article');card.style.cssText='padding:14px 4px;border-bottom:1px solid #555';const title=document.createElement('div');title.style.cssText='display:flex;justify-content:space-between;gap:12px;font-weight:bold;font-size:18px';const name=document.createElement('span');name.textContent=(i+1)+'　'+r.name;const score=document.createElement('span');score.textContent=p?Math.round(p.s)+' 分':'無資料';score.style.color=p&&p.s>=80?'#f47b52':'#e8b64e';title.append(name,score);card.append(title);
               const bar=document.createElement('progress');bar.max=100;bar.value=p?Math.max(0,Math.min(100,p.s)):0;bar.style.cssText='width:100%;accent-color:'+score.style.color;card.append(bar);
               const detail=document.createElement('div');const path=p?.screenKind||'unknown';const label=({'800km':'800 km','500km':'500 km','300km':'300 km','shared-300km-proxy':'300 km 共用代理','fixed-layer-proxy':'固定雲層代理','local-weather-only':'未完成遮蔽'})[path]||'無資料';detail.textContent='預測可信度：'+(!p?'無資料':v50Replay()?'歷史／備援，未校準':path==='800km'&&p.independentPathCoverage===1?'資料支持較完整，未校準':'資料有限，未校準')+'｜太陽光路：'+label;card.append(detail);
-              const reason=document.createElement('p');reason.textContent=p?'預測原因：附近 '+r.d.toFixed(0)+' km 快取的氣象指數'+(p.s>=60?'較高':p.s>=30?'中等':'較低')+'；'+(path==='local-weather-only'?'尚未完成遠方雲層遮蔽修正。':'依現有雲層與光路資料估計。'):'預測原因：50 km 內沒有有效快取，不推測分數。';card.append(reason);scroll.append(card);}
+              const reason=document.createElement('p');reason.textContent=p?'預測原因：附近 '+r.d.toFixed(0)+' km 快取的氣象指數'+(p.s>=60?'較高':p.s>=30?'中等':'較低')+'；'+(path==='local-weather-only'?'尚未完成遠方雲層遮蔽修正。':'依現有雲層與光路資料估計。'):'預測原因：50 km 內沒有有效快取，不推測分數。';if(p?.weatherValues){const v=p.weatherValues;const cloud=[v.cloud_cover_low,v.cloud_cover_mid,v.cloud_cover_high];if(cloud.every(Number.isFinite))reason.textContent+=' 低／中／高雲 '+cloud.map(n=>Math.round(n)).join('／')+'%；'+(cloud[0]>=60?'低雲較多，可能遮住視線。':cloud[1]+cloud[2]>=30?'中高雲可能提供受光雲層。':'中高雲較少，可能缺少受光雲層。');}card.append(reason);scroll.append(card);}
+            scroll.scrollTop=priorScroll;
           }
           function v50Transmission(p,path){
             if(Number.isFinite(path?.transmission))return {value:path.transmission,kind:'800km'};
@@ -552,9 +556,12 @@ jobs:
                 const tx=v50Transmission(p,path),transmission=tx.value;
                 const r=v50Adapter(v50Snapshot,[{lat:p.lat,lon:p.lon,time:p.event,transmission}],v50SampleOptions())[0],v=r?.values;
                 if(r?.cwa?.count)x.cwa='A '+(r.cwa.scoreA??'無資料')+' / B '+(r.cwa.scoreB??'無資料')+'｜'+r.cwa.count+' 站｜RH '+r.cwa.humidityBefore.toFixed(1)+' → '+r.cwa.humidityAfter.toFixed(1)+'%（未校準，不改正式指數）';
-                x.score=r?.score;x.model=r?.fusion==='ecmwf80-gfs20'?'ECMWF 80% / GFS 20%（實驗）':r?.fusion==='ecmwf-only'?'ECMWF（無 GFS 同時段）':r?.fusion==='gfs-fallback'?'GFS 備援':r?.fusion==='shared-unattributed'?'V4.9.5 共用備援（非獨立）':'未知';
+                const displayed=v50DisplayedCandidates.find(q=>q.lat===p.lat&&q.lon===p.lon&&q.event===p.event);
+                x.score=displayed?.s??r?.score;x.model=r?.fusion==='ecmwf80-gfs20'?'ECMWF 80% / GFS 20%（實驗）':r?.fusion==='ecmwf-only'?'ECMWF（無 GFS 同時段）':r?.fusion==='gfs-fallback'?'GFS 備援':r?.fusion==='shared-unattributed'?'V4.9.5 共用備援（非獨立）':'未知';
                 x.path=path?'800 km｜'+Math.round(path.coverage*100)+'%（獨立 '+Math.round(path.independentCoverage*100)+'%）':'未知';
                 x.screen=tx.kind==='800km'?'800 km 完整光路（代理）':tx.kind==='fixed-layer-proxy'?'固定雲層遮蔽代理（非完整800 km）':tx.kind==='shared-300km-proxy'?'原 V5.0 共用300 km 遮蔽代理（非完整800 km）':'未知';
+                if(displayed?.screenKind==='local-weather-only')x.screen='基礎氣象指數（尚未完成遠方遮蔽）';
+                else if(['300km','500km'].includes(displayed?.screenKind))x.screen=displayed.screenKind+' 獨立光路代理';
                 if(v){x.cloud=[v.cloud_cover_low,v.cloud_cover_mid,v.cloud_cover_high].map(n=>n.toFixed(0)).join(' / ')+'%';x.visibility=(v.visibility/1000).toFixed(1)+' km';x.humidity=v.relative_humidity_2m.toFixed(0)+'%';x.rain=v.precipitation.toFixed(1)+' mm';}
                 x.limitation=r?.scoreQuality==='upper-cloud-zero-unresolved'?'中高雲為 0，低雲受光未驗證':'最近網格比較；實驗模型未校準';
                 if(v50LowCloud&&v50Screen&&v&&v.cloud_cover_low>0){
@@ -563,7 +570,7 @@ jobs:
                   if(Number.isFinite(research.score))x.limitation+='；低雲研究 '+research.score+' / 100（未計入）';
                 }
                 if(v50Replay())x.limitation=(v50IsPastDate()?'歷史回顧（非即時預報）':'上次快取（已過期，非即時）')+'；'+x.limitation;
-                x.advice=v50Replay()?'僅供回顧，不作即時攝影預警':!Number.isFinite(r?.score)?'資料不足，請以實際天空為準':r.score>=60?'可優先考慮開闊地點':r.score>=40?'出發前再次確認雲況':'建議保留彈性';
+                x.advice=v50Replay()?'僅供回顧，不作即時攝影預警':!Number.isFinite(x.score)?'資料不足，請以實際天空為準':x.score>=60?'可優先考慮開闊地點':x.score>=40?'出發前再次確認雲況':'建議保留彈性';
               }
             }
             v50Popup=L.popup(comparisonPopupOptions('V5.0')).setLatLng(ll).setContent(comparisonPopup('V5.0',ll,x)).openOn(mapV5);
@@ -1130,7 +1137,7 @@ jobs:
                 tx[i]={value:null,kind:'local-weather-only'};
               }
             }
-            candidate=results.flatMap((r,i)=>Number.isFinite(r.score)?[{...v50Latest[i],s:r.score,model:r.model,fusion:r.fusion,cwa:r.cwa,screenKind:tx[i].kind,independentPathCoverage:paths[i]?.independentCoverage??0}]:[]);
+            candidate=results.flatMap((r,i)=>Number.isFinite(r.score)?[{...v50Latest[i],s:r.score,model:r.model,fusion:r.fusion,cwa:r.cwa,screenKind:tx[i].kind,weatherValues:r.values,independentPathCoverage:paths[i]?.independentCoverage??0}]:[]);
             independent=candidate.some(r=>['ecmwf_ifs','gfs_seamless'].includes(r.model));
             displayProxyCount=candidate.filter(p=>p.screenKind!=='800km').length;
             validScores=v50Replay()?0:candidate.filter(p=>p.screenKind==='800km'&&['ecmwf_ifs','gfs_seamless'].includes(p.model)).length;
