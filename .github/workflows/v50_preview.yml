@@ -416,7 +416,7 @@ jobs:
           python - <<'PY'
           from pathlib import Path
           p=Path('preview-dist/preview/index.html')
-          s=p.read_text().replace('<head>', '<head><meta http-equiv="Content-Security-Policy" content="connect-src \'self\' https://api.open-meteo.com https://taiwan-firecloud-v50-weather.asusm6nb.workers.dev; form-action \'none\'">').replace('</head>','<style>.map-wrap{display:grid;grid-template-columns:1fr 1fr;gap:8px}.map-wrap>div{min-width:0}#map,#map-v5{height:56vh;min-height:360px}#v5-delta-toggle{width:18px;height:18px;min-height:0;margin:0 6px 0 0;vertical-align:middle}@media(max-width:640px){.map-wrap{grid-template-columns:1fr}#map,#map-v5{height:55vh}#map.preview-popup-open .leaflet-control-container{visibility:hidden}}</style></head>').replace('<div id="map" aria-label="台灣預測地圖"></div>','<div><b>V4.9.5 正式演算法</b><div id="map" aria-label="台灣預測地圖"></div></div><div><b id="v5-source">V5.0 共用氣象指數原型（資料不足）</b><div id="map-v5"></div><label><input type="checkbox" id="v5-delta-toggle"> 顯示差值熱力圖（紅：提高／藍：降低；20點達最大色深）</label><div id="v5-satellite-health" role="status" style="padding:8px;font-size:13px">衛星資料檢查中</div><div id="v5-weather-health" role="status" style="padding:8px;font-size:13px"></div><div id="v5-shooting" role="status" style="padding:8px;font-size:13px">點選地圖查看攝影時段</div><div id="v5-difference" role="status" style="padding:8px;font-size:13px"></div></div>')
+          s=p.read_text().replace('<head>', '<head><meta http-equiv="Content-Security-Policy" content="connect-src \'self\' https://api.open-meteo.com https://taiwan-firecloud-v50-weather.asusm6nb.workers.dev; form-action \'none\'">').replace('</head>','<style>.map-wrap{display:grid;grid-template-columns:1fr;gap:8px}.map-wrap>div{min-width:0}#map,#map-v5{height:56vh;min-height:360px}.map-wrap>div:first-child{position:absolute;left:-20000px;width:100%;pointer-events:none}.map-wrap>div:nth-child(2){width:100%}#v5-difference,#v5-delta-toggle,#v5-delta-toggle+span{display:none}#v5-delta-toggle{width:18px;height:18px;min-height:0;margin:0 6px 0 0;vertical-align:middle}@media(max-width:640px){.map-wrap{grid-template-columns:1fr}#map,#map-v5{height:55vh}#map.preview-popup-open .leaflet-control-container{visibility:hidden}}</style></head>').replace('<div id="map" aria-label="台灣預測地圖"></div>','<div><b>V4.9.5 正式演算法</b><div id="map" aria-label="台灣預測地圖"></div></div><div><b id="v5-source">V5.0 火燒雲預測（等待氣象資料）</b><div id="map-v5"></div><label hidden><input type="checkbox" id="v5-delta-toggle"> 顯示差值熱力圖（紅：提高／藍：降低；20點達最大色深）</label><div id="v5-satellite-health" role="status" style="padding:8px;font-size:13px">衛星資料檢查中</div><div id="v5-weather-health" role="status" style="padding:8px;font-size:13px"></div><div id="v5-shooting" role="status" style="padding:8px;font-size:13px">點選地圖查看攝影時段</div><div id="v5-difference" role="status" style="padding:8px;font-size:13px"></div></div>')
           assert 'id="map-v5"' in s, 'Dual map insertion failed'
           p.write_text(s)
           p=Path('preview-dist/preview/app.js')
@@ -975,14 +975,14 @@ jobs:
           prototype='let overlayV5=null;\n'+prototype
           s=s[:start]+prototype+'\n'+s[start:]
           s=s.replace('function heat(samples){','''function heat(samples){
-          let candidate=samples.filter(p=>Array.isArray(p.v)&&p.v.every(Number.isFinite)&&Number.isFinite(p.block)).map(p=>{
+          let candidate=samples.filter(p=>false).map(p=>{
           const [low,mid,high,visibility,rain]=p.v;
           const transmission=1-p.block*shade.value/100;
           return {...p,s:Math.round(100*(1-Math.exp(-(high+.65*mid)/35))*transmission*Math.pow(1-low/100,.7)*(.35+.65*Math.min(1,visibility/20000))*Math.exp(-rain))};
           });
           let independent=false,pathCoverage=null,independentPathCoverage=null,fullPaths=0;
           syncV50SharedSnapshot();
-          if(v50Snapshot&&v50Adapter){
+          if(v50Snapshot?.source==='independent'&&v50Adapter){
             const paths=samples.map(p=>v50Screen&&Number.isFinite(p.az)?v50Screen(v50OpticalSnapshot(),{lat:p.lat,lon:p.lon,time:p.event,azimuth:p.az,elevation:0},{shared:{points,data,fetched}}):null);
             pathCoverage=paths.length?paths.reduce((a,p)=>a+(p?.coverage||0),0)/paths.length:null;
             independentPathCoverage=paths.length?paths.reduce((a,p)=>a+(p?.independentCoverage||0),0)/paths.length:null;
@@ -998,7 +998,7 @@ jobs:
             health.textContent='氣象來源：'+(independent?'ECMWF '+candidate.filter(p=>p.model==='ecmwf_ifs').length+' 點／GFS '+candidate.filter(p=>p.model==='gfs_seamless'||p.fusion==='ecmwf80-gfs20').length+' 點／'+(candidate.some(p=>p.fusion==='ecmwf80-gfs20')?'ECMWF 為主、GFS 為輔':'尚未完成雙模型融合'):age===null?'尚無有效快取':v50Snapshot?.source==='independent'?'獨立快取有效，但本時段無合格分數':'共用備援（模型來源未知，不是獨立預報）')+(age===null?'':'｜快取 '+age.toFixed(1)+' 小時')+(pathCoverage===null?'':'｜800 km 光路覆蓋 '+Math.round(pathCoverage*100)+'%（獨立 '+Math.round((independentPathCoverage||0)*100)+'%）｜完整 '+fullPaths+'/'+samples.length+' 條')+(cooldown?'｜API 冷卻至 '+new Date(v50Snapshot.cooldownUntil).toLocaleString('zh-TW',{timeZone:'Asia/Taipei'}):'');
           }
           const heading=document.getElementById('v5-source');
-          if(heading)heading.textContent=v50Snapshot?.source==='independent'&&!independent?'V5.0 獨立快取：所選時段無合格資料':independent?'V5.0 獨立氣象／獨立指數（實驗）':'V5.0 指數原型（共用舊版氣象，非獨立預報）';
+          if(heading)heading.textContent=v50Snapshot?.source==='independent'&&!independent?'V5.0 獨立快取：所選時段無合格資料':independent?'V5.0 獨立氣象／獨立指數（實驗）':'V5.0 等待獨立氣象資料';
           const deltaMode=document.getElementById('v5-delta-toggle')?.checked;
           heatV5(deltaMode?candidate.map(p=>({...p,s:p.s-samples.find(q=>q.index===p.index&&q.event===p.event).s})):candidate);
           const paired=candidate.map(p=>({p,old:samples.find(q=>q.index===p.index&&q.event===p.event)})).filter(x=>Number.isFinite(x.old?.s));
@@ -1491,15 +1491,15 @@ jobs:
               assert.ok(Array.isArray(independent.points)&&independent.points.length>0&&independent.points.length===independent.data?.length&&Number.isFinite(independent.fetched)&&independent.fetched<=Date.now()&&Date.now()-independent.fetched<=43200000,'Real fresh shared snapshot must load in browser');
               await page.locator('#map .leaflet-map-pane').waitFor({state:'attached',timeout:30000});
               await page.locator('#map-v5 .leaflet-map-pane').waitFor({state:'attached',timeout:30000});
-              for(const id of ['#map','#map-v5']){
+              for(const id of ['#map-v5']){
                 await page.locator(id).waitFor({state:'visible',timeout:30000});
                 const rect=await page.locator(id).boundingBox();
                 assert.ok(rect&&rect.width>100&&rect.height>100,'Map container must have usable dimensions');
               }
-              for(const id of ['#map','#map-v5']) await page.locator(id+' .leaflet-bottom.leaflet-right button[aria-label="定位我的位置"]').waitFor({state:'visible'});
-              await page.locator('#v5-delta-toggle').check();
-              assert.equal(await page.locator('#v5-delta-toggle').isChecked(),true);
-              await page.locator('#v5-delta-toggle').uncheck();
+              for(const id of ['#map-v5']) await page.locator(id+' .leaflet-bottom.leaflet-right button[aria-label="定位我的位置"]').waitFor({state:'visible'});
+              assert.equal(await page.locator('#v5-delta-toggle').isVisible(),false);
+              const oldRect=await page.locator('#map').boundingBox();
+              assert.ok(oldRect&&oldRect.x+oldRect.width<0,'Legacy map must be outside viewport');
               await page.locator('#map-v5').click({position:{x:100,y:100}});
               await page.locator('#map-v5 .v50-point-popup').waitFor({state:'visible',timeout:10000});
               assert.match(await page.locator('#map-v5 .v50-point-popup').innerText(),/V5.0 火燒雲預測指數/);
@@ -1516,7 +1516,7 @@ jobs:
               console.log('V5 independent popup and GPS popup PASS',viewport.width);
               await page.waitForTimeout(1500);
               assert.deepEqual(errors,[]);
-              console.log('Browser dual map, toggle and map click PASS',viewport.width);
+              console.log('Browser single visible map and map click PASS',viewport.width);
               await page.close();
             }
           } finally {await browser.close();}
