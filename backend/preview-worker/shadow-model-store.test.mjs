@@ -1,0 +1,36 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import {DatabaseSync} from 'node:sqlite';
+import fs from 'node:fs';
+import {createHash} from 'node:crypto';
+import {planShadow,saveShadow,restoreShadow,POLICY} from './shadow-model-store.mjs';
+import {fields} from '../weather/preview_model.mjs';
+function fixture(n=30){
+ return Array.from({length:n},(_,i)=>{
+  const date='2026-12-'+String(16+Math.floor(i/10)),period='sunrise';
+  return {id:'r'+i,date,event:date+':'+period,period,label:i%2?'positive':'point-negative',track:i<10?'retrospective-weather':'prospective-v5-unreviewed',weight:.7,features:Object.fromEntries(fields.map(f=>[f,10+i%10])),formalTrainingEligible:false};
+ });
+}
+test('threshold and independent dates; duplicates and non-shadow labels rejected',()=>{
+ const rows=fixture(),p=planShadow(rows);
+ assert(p.eligible);assert.equal(p.trainCount,20);assert.equal(p.testCount,10);
+ assert.equal(planShadow(rows.slice(0,29)).eligible,false);
+ assert.equal(planShadow(rows.map(o=>({...o,date:'2026-12-16',event:'2026-12-16:sunrise'}))).eligible,false);
+ assert.throws(()=>planShadow([...rows,rows[0]]),/duplicated/);
+ assert.throws(()=>planShadow([{...rows[0],formalTrainingEligible:true}]),/Invalid/);
+ assert.equal(planShadow(rows.slice().reverse()).datasetSha256,p.datasetSha256);
+});
+test('checksum, immutable D1 shadow artifact and stable feature backup (synthetic only)',async()=>{
+ const sql=new DatabaseSync(':memory:');sql.exec(fs.readFileSync(new URL('./schema.sql',import.meta.url),'utf8'));
+ sql.exec("INSERT INTO v50_weather VALUES('current','{}',0)");
+ const db={prepare(q){let params=[];const st=sql.prepare(q);const x={bind(...a){params=a;return x},async all(){return {results:st.all(...params),meta:{size_after:100000}}},async first(){return st.get(...params)??null},async run(){return {meta:st.run(...params)}}};return x}};
+ const p=planShadow(fixture());
+ const m='synthetic model bytes; storage fixture only',sha=createHash('sha256').update(m).digest('hex');
+ const report={status:'experimental-date-heldout-complete',datasetSha256:p.datasetSha256,modelSha256:sha,formalTrainingEligible:false,operationalPromotion:false};
+ const v=await saveShadow(db,p,m,report);assert.equal(v.status,'verified-d1-shadow-model-roundtrip');
+ const row=sql.prepare('SELECT * FROM v50_shadow_models').get();assert.deepEqual((await restoreShadow(row,p)).dataset,p);
+ await assert.rejects(saveShadow(db,p,m,{...report,operationalPromotion:true}),/Refuse/);
+ await assert.rejects(saveShadow(db,p,m+'different',{...report,modelSha256:createHash('sha256').update(m+'different').digest('hex')}),/conflict/);
+ assert.equal(sql.prepare('SELECT COUNT(*) n FROM v50_shadow_models').get().n,1);
+ await assert.rejects(restoreShadow({...row,sha256:'corrupt'},p),/integrity/);
+});

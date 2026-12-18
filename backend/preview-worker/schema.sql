@@ -54,3 +54,10 @@ CREATE TABLE IF NOT EXISTS v50_candidate_weather_features (
  id TEXT PRIMARY KEY, archive_sha256 TEXT NOT NULL, data TEXT NOT NULL, original_bytes INTEGER NOT NULL,
  compressed_bytes INTEGER NOT NULL, sha256 TEXT NOT NULL, created_at INTEGER NOT NULL
 );
+
+-- Shadow-only model and exact feature backup; never read by the operational predictor. Immutable by input and policy.
+CREATE TABLE IF NOT EXISTS v50_shadow_models (
+ policy TEXT NOT NULL, dataset_sha256 TEXT NOT NULL, model_sha256 TEXT NOT NULL, data TEXT NOT NULL,
+ original_bytes INTEGER NOT NULL, compressed_bytes INTEGER NOT NULL, sha256 TEXT NOT NULL,
+ created_at INTEGER NOT NULL, PRIMARY KEY(policy,dataset_sha256)
+);

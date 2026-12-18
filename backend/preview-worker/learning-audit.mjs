@@ -15,11 +15,11 @@ function validContext(p,o,r){
  const s=p?.selected;
  return p?.id===o.id&&p.formalTrainingEligible===false&&p.label===o.label&&p.period===o.period&&p.observedAt===r.observed_at&&s&&['B-independent-dual','B-independent-ecmwf','B-shared-context','C-shared-distant-context'].includes(s.track)&&Number.isFinite(s.distanceKm)&&s.distanceKm>=0&&s.distanceKm<=20&&Number.isFinite(s.availableAt)&&Number.isFinite(s.fetchedAt)&&s.fetchedAt<=s.availableAt&&s.availableAt<=r.observed_at-1800000&&s.validAt-s.availableAt>=1800000&&Math.abs(s.validAt-r.observed_at)<=1800000&&validFields(s.values);
 }
-export function auditSamples(observations,historical,contexts,prospectiveWeather=new Map()){
+export function auditSamples(observations,historical,contexts,prospectiveWeather=new Map(),{includeSamples=false}={}){
  const byId=new Map(historical.map(x=>[x.id,parse(x.payload)]));
  const byContext=new Map(contexts.filter(x=>x.formal_training_eligible===0&&x.policy==='v50-research-pairing-1').map(x=>[x.observation_id,parse(x.payload)]));
  const rejected={},bump=k=>rejected[k]=(rejected[k]??0)+1;
- const seen=new Set(),ids=new Set(),photos=new Set(),dates=new Set(),events=new Set(),tracks={},matched=[];let fogWithArchivedWeather=0;
+ const seen=new Set(),ids=new Set(),photos=new Set(),dates=new Set(),events=new Set(),tracks={},matched=[],shadowRows=[];let fogWithArchivedWeather=0;
  for(const r of observations){
   const o=parse(r.payload);
   if(!o||o.id!==r.id||!['sunrise','sunset'].includes(o.period)||!Number.isFinite(r.observed_at)||Date.parse(o.observedAt)!==r.observed_at){bump('invalidMetadata');continue}
@@ -35,6 +35,12 @@ export function auditSamples(observations,historical,contexts,prospectiveWeather
   if(!track){bump('noValidArchivedResearchMatch');continue}
   const date=dayOf(r.observed_at);dates.add(date);events.add(date+':'+o.period);tracks[track]=(tracks[track]??0)+1;
   matched.push({id:r.id,date,event:date+':'+o.period,label:o.label,track});
+  // Weather-only exploratory samples: only the actual 80/20 archived/historical tracks.
+  // Keep the existing binary visual labels and exact 50 km distance weights, with zero grade promotion.
+  if(includeSamples&&o.verified===false&&o.trainingEligible===false&&r.training_eligible===0&&['prospective-v5-unreviewed','retrospective-weather'].includes(track)){
+   const p=track==='prospective-v5-unreviewed'?prospectiveWeather.get(r.id):h;
+   shadowRows.push({id:r.id,date,event:date+':'+o.period,period:o.period,label:o.label,track,weight:p.spatialWeight,features:Object.fromEntries(fields.map(k=>[k,p.fields[k]])),formalTrainingEligible:false});
+  }
  }
  const count=matched.length,positive=matched.filter(x=>x.label==='positive').length,negative=count-positive;
  // A common date is a single holdout group even when it has many sites or two periods.
@@ -42,9 +48,9 @@ export function auditSamples(observations,historical,contexts,prospectiveWeather
  const train=cutoff?matched.filter(x=>x.date<cutoff):[],test=cutoff?matched.filter(x=>x.date>=cutoff):[];
  const diverse=x=>new Set(x.map(v=>v.label)).size===2;
  const groupedFeasible=Boolean(cutoff&&train.length>=6&&test.length>=4&&diverse(train)&&diverse(test));
- return {status:'audited-research-evidence',uploadedRows:observations.length,uniqueObservations:ids.size,matchedResearch:count,positive,pointNegative:negative,fogWithArchivedWeather,independentDates:dates.size,independentDatePeriods:events.size,tracks,rejected,groupedValidationFeasible:groupedFeasible,groupedTrain:train.length,groupedTest:test.length,researchBiasEligibility:count>=10&&groupedFeasible?'blocked-no-prospective-A-B-score-evidence':'blocked-insufficient-independent-groups-or-labels',researchLightGBMEligibility:count>=30&&groupedFeasible?'blocked-research-only-not-prospective-A-B-C':'blocked-insufficient-independent-groups-or-labels',formalTrainingEligible:0,operationalPromotion:false,providerCalls:0,matchedIds:matched.map(m=>m.id).sort()};
+ return {status:'audited-research-evidence',uploadedRows:observations.length,uniqueObservations:ids.size,matchedResearch:count,positive,pointNegative:negative,fogWithArchivedWeather,independentDates:dates.size,independentDatePeriods:events.size,tracks,rejected,groupedValidationFeasible:groupedFeasible,groupedTrain:train.length,groupedTest:test.length,researchBiasEligibility:count>=10&&groupedFeasible?'blocked-no-prospective-A-B-score-evidence':'blocked-insufficient-independent-groups-or-labels',researchLightGBMEligibility:count>=30&&groupedFeasible?'blocked-research-only-not-prospective-A-B-C':'blocked-insufficient-independent-groups-or-labels',weatherOnlyShadowEligibility:count>=30&&groupedFeasible?'eligible-for-independent-weather-only-shadow-test':'blocked-insufficient-independent-groups-or-labels',formalTrainingEligible:0,operationalPromotion:false,providerCalls:0,matchedIds:matched.map(m=>m.id).sort(),...(includeSamples?{shadowRows}: {})};
 }
-export async function auditDatabase(db){
+export async function auditDatabase(db,{includeSamples=false}={}){
  const tables=await db.prepare("SELECT name FROM sqlite_master WHERE type='table' AND name IN ('v50_observation_candidates','v50_historical_research_pairs','v50_observation_research_pairs','v50_candidate_weather_features')").all();
  const names=new Set(tables.results.map(r=>r.name));
  const read=async(table,cols)=>names.has(table)?(await db.prepare('SELECT '+cols+' FROM '+table+' ORDER BY 1 LIMIT 2001').all()).results:[];
@@ -53,7 +59,7 @@ export async function auditDatabase(db){
  const observations=new Map(o.map(row=>[row.id,candidateObservation(row,Date.now())]));
  const prospectiveWeather=new Map();let rejectedFeatures=0;
  for(const row of f){try{const weather=await decodeCandidateFeature(row,observations.get(row.id));if(weather)prospectiveWeather.set(row.id,weather);else rejectedFeatures++;}catch{rejectedFeatures++;}}
- const audit=auditSamples(o,h,c,prospectiveWeather);delete audit.matchedIds;audit.durableCandidateFeatures=prospectiveWeather.size;audit.rejectedCandidateFeatures=rejectedFeatures;
+ const audit=auditSamples(o,h,c,prospectiveWeather,{includeSamples});delete audit.matchedIds;audit.durableCandidateFeatures=prospectiveWeather.size;audit.rejectedCandidateFeatures=rejectedFeatures;
  const datasetSha256=Array.from(new Uint8Array(await crypto.subtle.digest('SHA-256',new TextEncoder().encode(JSON.stringify([o,h,c,f])))),v=>v.toString(16).padStart(2,'0')).join('');
  return {...audit,datasetSha256,sourceTables:[...names].sort(),missingObservationTable:!names.has('v50_observation_candidates')};
 }

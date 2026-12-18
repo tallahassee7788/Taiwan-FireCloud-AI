@@ -99,7 +99,7 @@ jobs:
         run: node --test tests/preview_cwa.test.mjs tests/preview_history.test.mjs tests/preview_model_updates.test.mjs tests/preview_warning.test.mjs
       - name: Scheduled preview refresh guard regression (offline)
         run: |
-          node --test backend/preview-worker/scheduled-refresh.test.mjs backend/preview-worker/learning-audit.test.mjs backend/preview-worker/feature-retention.test.mjs
+          node --test backend/preview-worker/scheduled-refresh.test.mjs backend/preview-worker/learning-audit.test.mjs backend/preview-worker/feature-retention.test.mjs backend/preview-worker/shadow-model-store.test.mjs
           node --input-type=module <<'JS'
           import assert from 'node:assert/strict';
           import {sharedProviderDecision,refreshLocked} from './backend/preview-worker/index.mjs';
@@ -1566,6 +1566,30 @@ jobs:
             python -m pip install lightgbm==4.6.0
           fi
           python backend/ai/preview_train.py "$RUNNER_TEMP/v50-pairs.json" "$RUNNER_TEMP/v50-training"
+      - name: Evaluate real weather-only shadow model on independent dates and save isolated backup
+        if: always()
+        continue-on-error: true
+        env:
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_V50_API_TOKEN }}
+          CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
+        run: |
+          set -euo pipefail
+          node backend/preview-worker/shadow-model-store.mjs prepare
+          if [ ! -f "$RUNNER_TEMP/v50-shadow/report.json" ] && jq -e '.eligible==true' "$RUNNER_TEMP/v50-shadow/input.json" >/dev/null; then
+            python -m pip install lightgbm==4.6.0 scikit-learn==1.7.2
+            python backend/ai/preview_shadow_train.py "$RUNNER_TEMP/v50-shadow"
+            node backend/preview-worker/shadow-model-store.mjs save
+          fi
+          jq '{status,samples,train,test,trainDates,testDates,shadow,trainingPrevalenceBaseline,artifactStatus,skippedUnchanged,A_B_C,biasCorrection,formalTrainingEligible,operationalPromotion}' "$RUNNER_TEMP/v50-shadow/report.json"
+      - name: Upload shadow-only research report and model (not a release artifact)
+        if: always()
+        uses: actions/upload-artifact@v6
+        with:
+          name: v50-date-heldout-shadow-research
+          path: |
+            ${{ runner.temp }}/v50-shadow/report.json
+            ${{ runner.temp }}/v50-shadow/model.txt
+          if-no-files-found: ignore
       - name: Deploy isolated Cloudflare Pages project
         if: github.ref == 'refs/heads/test/v5.0-preview'
         env:
@@ -1902,7 +1926,8 @@ jobs:
           report.aiPairing={status:actualPairs?.pairs?.length?'verified-real-pairing-pass':'blocked-no-real-pairs',reviewed:reviewed?.reviewed??null,readStatus:reviewed?.status??'unavailable',eligibleObservations:actualPairs?.observations??null,archiveCount:actualPairs?.archiveCount??null,pairs:actualPairs?.pairs?.length??0,diagnostics:actualPairs?.diagnostics??null};
           report.lightGBM=read(process.env.RUNNER_TEMP+'/v50-training/report.json')??{status:'unverified'};
           report.learningAudit=read(process.env.RUNNER_TEMP+'/v50-learning-audit.json')??{status:'blocked-audit-unavailable'};
-          report.continuousLearning={status:'unverified',reason:'Daily research audit implemented; no verified model promotion and rollback evidence'};
+          report.shadowResearch=read(process.env.RUNNER_TEMP+'/v50-shadow/report.json')??{status:'blocked-shadow-evaluation-unavailable'};
+          report.continuousLearning={status:'unverified',reason:'Daily research audit and shadow model backup implemented; no verified operational promotion and rollback evidence'};
           const health=read(process.env.RUNNER_TEMP+'/v50-worker-health.json');
           const schedule=health?.schedule;
           report.automaticRefresh={status:schedule?.enabled?(schedule.latestSuccess?.status==='scheduled-stored-fresh'?'verified-scheduled-refresh-pass':'configured-awaiting-first-scheduled-success'):'unverified',schedule:schedule??null};
