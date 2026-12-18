@@ -447,7 +447,7 @@ jobs:
             const sub=document.createElement('p');sub.textContent=daySelect.value+' '+(period.value==='sunrise'?'晨間':'黃昏')+'｜強度由高至低｜縣市代表點附近快取估計，非全縣平均；可信度未經校準';panel.append(sub);
             const scroll=document.createElement('div');scroll.style.cssText='max-height:65vh;overflow-y:auto;overscroll-behavior:contain;touch-action:pan-y;-webkit-overflow-scrolling:touch';scroll.tabIndex=0;scroll.dataset.countyScroll='true';panel.append(scroll);
             const rows=cities.map(([name,lat,lon])=>{let best=null,d=Infinity;for(const p of candidate){const km=111*Math.hypot(p.lat-lat,(p.lon-lon)*Math.cos(lat*Math.PI/180));if(km<d&&km<=50&&Number.isFinite(p.s)){best=p;d=km;}}return {name,best,d};}).sort((a,b)=>(b.best?.s??-1)-(a.best?.s??-1));
-            for(const [i,r] of rows.entries()){const p=r.best,card=document.createElement('article');card.style.cssText='padding:14px 4px;border-bottom:1px solid #555';const title=document.createElement('div');title.style.cssText='display:flex;justify-content:space-between;gap:12px;font-weight:bold;font-size:18px';const name=document.createElement('span');name.textContent=(i+1)+'　'+r.name;const score=document.createElement('span');score.textContent=p?Math.round(p.s)+' 分':'無資料';score.style.color=p&&p.s>=80?'#f47b52':'#e8b64e';title.append(name,score);card.append(title);
+            for(const [i,r] of rows.entries()){const p=r.best,card=document.createElement('article');card.style.cssText='padding:14px 4px;border-bottom:1px solid #555';const title=document.createElement('div');title.style.cssText='display:flex;justify-content:space-between;gap:12px;font-weight:bold;font-size:18px';const name=document.createElement('span');name.textContent=(i+1)+'　'+r.name;const score=document.createElement('span');score.textContent=p?(['300km','500km','800km'].includes(p.screenKind)&&p.independentPathCoverage===1?'':'基礎／代理 ')+Math.round(p.s)+' 分':'無資料';score.style.color=p&&['300km','500km','800km'].includes(p.screenKind)&&p.independentPathCoverage===1?(p.s>=80?'#f47b52':'#e8b64e'):'#9ca3af';title.append(name,score);card.append(title);
               const bar=document.createElement('progress');bar.max=100;bar.value=p?Math.max(0,Math.min(100,p.s)):0;bar.style.cssText='width:100%;accent-color:'+score.style.color;card.append(bar);
               const detail=document.createElement('div');const path=p?.screenKind||'unknown';const label=({'800km':'800 km','500km':'500 km','300km':'300 km','shared-300km-proxy':'300 km 共用代理','fixed-layer-proxy':'固定雲層代理','local-weather-only':'未完成遮蔽'})[path]||'無資料';detail.textContent='預測可信度：'+(!p?'無資料':v50Replay()?'歷史／備援，未校準':path==='800km'&&p.independentPathCoverage===1?'資料支持較完整，未校準':'資料有限，未校準')+'｜太陽光路：'+label;card.append(detail);
               const reason=document.createElement('p');reason.textContent=p?'預測原因：附近 '+r.d.toFixed(0)+' km 快取的氣象指數'+(p.s>=60?'較高':p.s>=30?'中等':'較低')+'；'+(path==='local-weather-only'?'尚未完成遠方雲層遮蔽修正。':'依現有雲層與光路資料估計。'):'預測原因：50 km 內沒有有效快取，不推測分數。';if(p?.weatherValues){const v=p.weatherValues;const cloud=[v.cloud_cover_low,v.cloud_cover_mid,v.cloud_cover_high];if(cloud.every(Number.isFinite))reason.textContent+=' 低／中／高雲 '+cloud.map(n=>Math.round(n)).join('／')+'%；'+(cloud[0]>=60?'低雲較多，可能遮住視線。':cloud[1]+cloud[2]>=30?'中高雲可能提供受光雲層。':'中高雲較少，可能缺少受光雲層。');}card.append(reason);scroll.append(card);}
@@ -557,7 +557,7 @@ jobs:
                 const r=v50Adapter(v50Snapshot,[{lat:p.lat,lon:p.lon,time:p.event,transmission}],v50SampleOptions())[0],v=r?.values;
                 if(r?.cwa?.count)x.cwa='A '+(r.cwa.scoreA??'無資料')+' / B '+(r.cwa.scoreB??'無資料')+'｜'+r.cwa.count+' 站｜RH '+r.cwa.humidityBefore.toFixed(1)+' → '+r.cwa.humidityAfter.toFixed(1)+'%（未校準，不改正式指數）';
                 const displayed=v50DisplayedCandidates.find(q=>q.lat===p.lat&&q.lon===p.lon&&q.event===p.event);
-                x.score=displayed?.s??r?.score;x.model=r?.fusion==='ecmwf80-gfs20'?'ECMWF 80% / GFS 20%（實驗）':r?.fusion==='ecmwf-only'?'ECMWF（無 GFS 同時段）':r?.fusion==='gfs-fallback'?'GFS 備援':r?.fusion==='shared-unattributed'?'V4.9.5 共用備援（非獨立）':'未知';
+                x.score=displayed?.s??r?.score;if(displayed&&!(['300km','500km','800km'].includes(displayed.screenKind)&&displayed.independentPathCoverage===1)){x.sample='基礎／代理指數 '+displayed.s+' / 100（非完整預測）';x.score=null;}x.model=r?.fusion==='ecmwf80-gfs20'?'ECMWF 80% / GFS 20%（實驗）':r?.fusion==='ecmwf-only'?'ECMWF（無 GFS 同時段）':r?.fusion==='gfs-fallback'?'GFS 備援':r?.fusion==='shared-unattributed'?'V4.9.5 共用備援（非獨立）':'未知';
                 x.path=path?'800 km｜'+Math.round(path.coverage*100)+'%（獨立 '+Math.round(path.independentCoverage*100)+'%）':'未知';
                 x.screen=tx.kind==='800km'?'800 km 完整光路（代理）':tx.kind==='fixed-layer-proxy'?'固定雲層遮蔽代理（非完整800 km）':tx.kind==='shared-300km-proxy'?'原 V5.0 共用300 km 遮蔽代理（非完整800 km）':'未知';
                 if(displayed?.screenKind==='local-weather-only')x.screen='基礎氣象指數（尚未完成遠方遮蔽）';
@@ -702,7 +702,7 @@ jobs:
             v50SatelliteBusy=true;
             const el=document.getElementById('v5-satellite-health');
             try{
-              const [r,mod]=await Promise.all([fetch('./satellite/motion/vectors.json',{cache:'no-store'}),import('../backend/weather/preview_satellite_motion.mjs')]);
+              const [r,mod]=await Promise.all([fetch('./satellite/motion/vectors.json',{cache:'no-store',signal:AbortSignal.timeout(15000)}),import('../backend/weather/preview_satellite_motion.mjs')]);
               if(!r.ok)throw Error('HTTP '+r.status);
               const raw=await r.json(),result=mod.ingestMotionSnapshot(raw);
               const reasons={'stale-or-invalid-observation':'影像過期或時間無效','unverified-frame-time':'影像時間未驗證','invalid-frame-interval':'雙影像間隔不合格','no-eligible-vectors':'無合格向量','missing-vectors':'缺少向量'};
@@ -710,7 +710,7 @@ jobs:
             }catch(e){el.textContent='衛星光流：資料不可用｜不修正指數';}finally{v50SatelliteBusy=false;}
           }
           refreshV5Satellite();
-          setInterval(refreshV5Satellite,300000);
+          setInterval(refreshV5Satellite,210000);
           document.addEventListener('visibilitychange',()=>{if(!document.hidden)refreshV5Satellite();});
           let syncing=false;
           for(const [a,b] of [[map,mapV5],[mapV5,map]])a.on('moveend zoomend',()=>{if(syncing)return;syncing=true;b.setView(a.getCenter(),a.getZoom(),{animate:false});syncing=false;});
@@ -1175,7 +1175,9 @@ jobs:
           const heading=document.getElementById('v5-source');
           if(heading)heading.textContent=candidate.length?'V5.0 '+mode+(displayProxyCount?'｜含未完成遮蔽修正的基礎指數':''):past?(historyPending?'V5.0 正在讀取歷史氣象':'V5.0 歷史資料不足'):v50WeatherChecked?'V5.0 本時段暫無有效氣象資料':'V5.0 等待獨立氣象資料';
           renderV50Warning(candidate);
-          heatV5(candidate);
+          const supported=candidate.filter(p=>['300km','500km','800km'].includes(p.screenKind)&&p.independentPathCoverage===1);
+          heatV5(supported);
+          if(heading&&supported.length<candidate.length)heading.textContent+='｜彩色熱力圖僅顯示完整獨立光路；其餘基礎指數見排行榜（非預測強度）';
           renderCountyRanking(candidate);
           showV50Curve(v50Latest);
           if(v50Selected&&v50Popup?.isOpen())queueMicrotask(()=>showV50Popup(v50Selected));
