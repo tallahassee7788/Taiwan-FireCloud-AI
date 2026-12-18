@@ -1,6 +1,6 @@
 import {encodeSnapshot,decodeSnapshot} from './compression.mjs';
 import {distanceKm} from '../weather/preview_path_lookup.mjs';
-import {fields,selectBlendedForecast} from '../weather/preview_model.mjs';
+import {fields,selectBlendedForecast,filterModelRowsAtAge} from '../weather/preview_model.mjs';
 const H=3600000,DAY=24*H;
 // Retain enough prospective history for the trainer's >=10 distinct-date gate.
 // The six-hour refresh guard bounds this to at most four snapshots per day.
@@ -23,25 +23,28 @@ export async function archiveCurrent(db,payload,owner,now=Date.now()){
  await db.prepare("DELETE FROM v50_forecast_evidence WHERE fetched_at NOT IN (SELECT fetched_at FROM v50_forecast_evidence ORDER BY available_at DESC LIMIT ?) AND EXISTS(SELECT 1 FROM v50_lock WHERE id='refresh' AND owner=?)").bind(EVIDENCE_MAX_SNAPSHOTS,owner).run();
  return {status:'real-prospective-archive-pass',fetchedAt:row.fetched_at,availableAt:row.available_at,records:restored.records.length,sha256:row.sha256};
 }
-function eligibleObservation(o,now){return !(o?.verified!==true||!['sunrise','sunset'].includes(o.period)||!Number.isInteger(o.grade)||o.grade<0||o.grade>5||![o.lat,o.lon,o.observedAt].every(Number.isFinite)||o.observedAt>now||o.lat<21.1||o.lat>27.1||o.lon<117.4||o.lon>123);}
-function prospective(a,o){return Number.isFinite(a.availableAt)&&Number.isFinite(a.snapshot?.fetchedAt)&&a.snapshot.fetchedAt<=a.availableAt&&a.availableAt<=o.observedAt-H&&a.snapshot.fetchedAt>=o.observedAt-DAY&&/^[a-f0-9]{64}$/.test(a.sha256);}
+export function eligibleWeatherLocation(o,now){return !!o&&['sunrise','sunset'].includes(o.period)&&[o.lat,o.lon,o.observedAt].every(Number.isFinite)&&o.observedAt<=now&&o.lat>=21.1&&o.lat<=27.1&&o.lon>=117.4&&o.lon<=123;}
+function eligibleObservation(o,now){return eligibleWeatherLocation(o,now)&&o.verified===true&&Number.isInteger(o.grade)&&o.grade>=0&&o.grade<=5;}
+export function prospective(a,o){return Number.isFinite(a.availableAt)&&Number.isFinite(a.snapshot?.fetchedAt)&&a.snapshot.fetchedAt<=a.availableAt&&a.availableAt<=o.observedAt-H&&a.snapshot.fetchedAt>=o.observedAt-DAY&&/^[a-f0-9]{64}$/.test(a.sha256);}
 function better(candidate,best){return candidate&&(!best||candidate.rank<best.rank||candidate.rank===best.rank&&candidate.availableAt>best.availableAt);}
-export function pairObservation(archives,o,now=Date.now()){
- if(!eligibleObservation(o,now))return null;
+// This weather-only function never assigns a human label, verifies a photo or promotes training.
+export function pairWeatherObservation(archives,o,now=Date.now()){
+ if(!eligibleWeatherLocation(o,now))return null;
  const location={lat:o.lat,lon:o.lon};
  let best=null;
  for(const a of archives){
   if(!prospective(a,o))continue;
   const byHour=new Map();
   for(const r of a.snapshot.records??[]){
-   const e=r.models?.ecmwf_ifs,g=r.models?.gfs_seamless;
+   const availableModels=filterModelRowsAtAge(r.models,a.snapshot.fetchedAt,6*H);
+   const e=availableModels.ecmwf_ifs,g=availableModels.gfs_seamless;
    if(!e||!g||![e.latitude,e.longitude,g.latitude,g.longitude].every(Number.isFinite))continue;
    const km=Math.max(distanceKm(location,{lat:e.latitude,lon:e.longitude}),distanceKm(location,{lat:g.latitude,lon:g.longitude}));
    if(km>=50)continue;
    for(const t of e.hourly?.time??[]){
     const validAt=Date.parse(t+'+08:00'),offset=Math.abs(validAt-o.observedAt);
     if(!Number.isFinite(validAt)||offset>H/2||validAt-a.availableAt<H)continue;
-    const selected=selectBlendedForecast(r.models,t);
+    const selected=selectBlendedForecast(availableModels,t);
     if(selected?.fusion!=='ecmwf80-gfs20')continue;
     const key=[e.latitude,e.longitude,g.latitude,g.longitude].join(',');
     if(!byHour.has(validAt))byHour.set(validAt,new Map());
@@ -60,20 +63,20 @@ export function pairObservation(archives,o,now=Date.now()){
    const maxKm=Math.max(...nodes.map(n=>n.km));
    const spatialWeight=maxKm<=5?1:maxKm<=15?.9:maxKm<=25?.7:maxKm<=35?.4:.2;
    const rank=km/50+Math.abs(validAt-o.observedAt)/(H/2);
-   const candidate={rank,availableAt:a.availableAt,fetchedAt:a.snapshot.fetchedAt,validAt,observedAt:o.observedAt,period:o.period,grade:o.grade,fields:Object.fromEntries(fields.map(k=>[k,nodes.reduce((v,n,i)=>v+n.values[k]*weights[i],0)/sum])),distanceKm:km,maxDistanceKm:maxKm,spatialWeight,spatialMethod:direct?'nearest-native-grid':nodes.length>1?'idw-native-grid':'nearby-native-grid',gridCount:nodes.length,archiveSha256:a.sha256,fusion:'ecmwf80-gfs20'};
+   const candidate={rank,availableAt:a.availableAt,fetchedAt:a.snapshot.fetchedAt,validAt,observedAt:o.observedAt,period:o.period,fields:Object.fromEntries(fields.map(k=>[k,nodes.reduce((v,n,i)=>v+n.values[k]*weights[i],0)/sum])),distanceKm:km,maxDistanceKm:maxKm,spatialWeight,spatialMethod:direct?'nearest-native-grid':nodes.length>1?'idw-native-grid':'nearby-native-grid',gridCount:nodes.length,archiveSha256:a.sha256,fusion:'ecmwf80-gfs20'};
    if(better(candidate,best))best=candidate;
   }
  }
  return best;
 }
-export async function pairArchived(db,observations,now=Date.now()){
- if(!Array.isArray(observations)||observations.length>500)throw Error('Invalid observation bound');
- const unique=new Map();
- for(const o of observations){const k=JSON.stringify([o?.lat,o?.lon,o?.observedAt,o?.period]);if(!unique.has(k))unique.set(k,o);}
- const valid=[...unique.values()].filter(o=>eligibleObservation(o,now));
- // First read metadata only; never load all compressed archives into memory.
+export function pairObservation(archives,o,now=Date.now()){
+ if(!eligibleObservation(o,now))return null;
+ const weather=pairWeatherObservation(archives,o,now);
+ return weather?{...weather,grade:o.grade}:null;
+}
+export async function matchWeatherStates(db,observations,now=Date.now()){
  const meta=await db.prepare("SELECT fetched_at,available_at,sha256 FROM v50_forecast_evidence ORDER BY available_at DESC LIMIT ?").bind(EVIDENCE_MAX_SNAPSHOTS).all();
- const states=valid.map(o=>({o,best:null,prior:false}));
+ const states=observations.map(o=>({o,best:null,prior:false}));
  const needed=meta.results.filter(r=>states.some(s=>prospective({availableAt:r.available_at,snapshot:{fetchedAt:r.fetched_at},sha256:r.sha256},s.o)));
  for(const s of states)s.prior=needed.some(r=>prospective({availableAt:r.available_at,snapshot:{fetchedAt:r.fetched_at},sha256:r.sha256},s.o));
  for(let i=0;i<needed.length;i+=PAIR_BATCH){
@@ -84,10 +87,73 @@ export async function pairArchived(db,observations,now=Date.now()){
    const snapshot=JSON.parse(await decodeSnapshot(r));
    if(snapshot.fetchedAt!==r.fetched_at)throw Error('Archive identity mismatch');
    const a={snapshot,availableAt:r.available_at,sha256:r.sha256};
-   for(const s of states){if(!prospective(a,s.o))continue;const c=pairObservation([a],s.o,now);if(better(c,s.best))s.best=c;}
+   for(const s of states){if(!prospective(a,s.o))continue;const c=pairWeatherObservation([a],s.o,now);if(better(c,s.best))s.best=c;}
   }
  }
- const pairs=states.map(s=>s.best).filter(Boolean);
- const diagnostics={invalidOrUnverified:unique.size-valid.length,noProspectiveArchive:states.filter(s=>!s.prior).length,noCompatibleGridHourOrBlend:states.filter(s=>s.prior&&!s.best).length,matched:pairs.length,retentionDays:EVIDENCE_RETENTION_DAYS,maxSnapshots:EVIDENCE_MAX_SNAPSHOTS};
- return {status:pairs.length?'real-pairs-available':'blocked-no-real-pairs',archiveCount:meta.results.length,observations:unique.size,pairs,diagnostics};
+ return {states,archiveCount:meta.results.length};
+}
+export function observationIdentity(o){return JSON.stringify([o.lat,o.lon,o.observedAt,o.period]);}
+async function shaText(s){return Array.from(new Uint8Array(await crypto.subtle.digest('SHA-256',new TextEncoder().encode(s))),b=>b.toString(16).padStart(2,'0')).join('');}
+async function storedReviewed(row,o){
+ if(!row)return null;
+ const p=JSON.parse(await decodeSnapshot(row));
+ if(p.identity!==observationIdentity(o)||p.weather?.archiveSha256!==row.archive_sha256)throw Error('Reviewed feature identity or source mismatch');
+ // A changed grade/review must not inherit stale label or overwrite the original artifact.
+ if(p.grade!==o.grade)return {conflict:true};
+ return {weather:p.weather};
+}
+export async function readFeatureRows(db,table,ids){
+ if(!['v50_reviewed_features','v50_candidate_weather_features'].includes(table))throw Error('Invalid feature table');
+ const map=new Map();
+ for(let i=0;i<ids.length;i+=50){
+  const batch=ids.slice(i,i+50);
+  const rows=await db.prepare("SELECT * FROM "+table+" WHERE id IN ("+batch.map(()=>'?').join(',')+")").bind(...batch).all();
+  for(const r of rows.results)map.set(r.id,r);
+ }
+ return map;
+}
+export async function saveFeatureRows(db,table,items,now){
+ if(!['v50_reviewed_features','v50_candidate_weather_features'].includes(table))throw Error('Invalid feature table');
+ const chunks=[];
+ for(let i=0;i<items.length;i+=32)chunks.push(items.slice(i,i+32));
+ for(const chunk of chunks){
+  const payload=await Promise.all(chunk.map(async item=>({...await encodeSnapshot(JSON.stringify(item.payload)),id:item.id,archiveSha256:item.payload.weather.archiveSha256})));
+  const data=JSON.stringify(payload);
+  if(new TextEncoder().encode(data).length>90000)throw Error('Feature write batch exceeds safe SQL payload budget');
+  await db.prepare("INSERT INTO "+table+"(id,archive_sha256,data,original_bytes,compressed_bytes,sha256,created_at) SELECT json_extract(value,'$.id'),json_extract(value,'$.archiveSha256'),json_extract(value,'$.data'),json_extract(value,'$.originalBytes'),json_extract(value,'$.compressedBytes'),json_extract(value,'$.sha256'),? FROM json_each(?) WHERE 1 ON CONFLICT(id) DO NOTHING").bind(now,data).run();
+ }
+ return readFeatureRows(db,table,items.map(x=>x.id));
+}
+export async function pairArchived(db,observations,now=Date.now()){
+ if(!Array.isArray(observations)||observations.length>500)throw Error('Invalid observation bound');
+ const unique=new Map(),conflicted=new Set();
+ for(const o of observations){
+  const k=JSON.stringify([o?.lat,o?.lon,o?.observedAt,o?.period]);
+  if(unique.has(k)&&unique.get(k).grade!==o?.grade)conflicted.add(k);
+  if(!unique.has(k))unique.set(k,o);
+ }
+ const valid=[...unique.entries()].filter(([k,o])=>!conflicted.has(k)&&eligibleObservation(o,now)).map(([,o])=>o);
+ const pending=[],pairs=[];let storedCount=0,storedConflicts=0;
+ const keyed=await Promise.all(valid.map(async o=>({...o,key:await shaText(observationIdentity(o))})));
+ const existing=await readFeatureRows(db,'v50_reviewed_features',keyed.map(o=>o.key));
+ for(const o of keyed){
+  const key=o.key,saved=await storedReviewed(existing.get(key),o);
+  if(saved?.conflict){storedConflicts++;continue}
+  if(saved?.weather){pairs.push({...saved.weather,grade:o.grade});storedCount++;continue}
+  pending.push({...o,key});
+ }
+ const {states,archiveCount}=await matchWeatherStates(db,pending,now);
+ // New feature writes remain separate and immutable; fail closed on capacity and integrity failure.
+ let capacityBlocked=0;
+ if(states.some(s=>s.best)){
+  const capacity=await db.prepare("SELECT id FROM v50_weather WHERE id='current'").all();
+  if(!Number.isSafeInteger(capacity.meta?.size_after)||capacity.meta.size_after<=0||capacity.meta.size_after>=398000000)capacityBlocked=states.filter(s=>s.best).length;
+  else {
+   const matched=states.filter(s=>s.best);
+   const stored=await saveFeatureRows(db,'v50_reviewed_features',matched.map(s=>({id:s.o.key,payload:{identity:observationIdentity(s.o),grade:s.o.grade,weather:s.best}})),now);
+   for(const s of matched){const saved=await storedReviewed(stored.get(s.o.key),s.o);if(!saved||saved.conflict){storedConflicts++;continue}pairs.push({...saved.weather,grade:s.o.grade});storedCount++;}
+  }
+ }
+ const diagnostics={invalidOrUnverified:unique.size-valid.length,noProspectiveArchive:states.filter(s=>!s.prior).length,noCompatibleGridHourOrBlend:states.filter(s=>s.prior&&!s.best).length,matched:pairs.length,durableReviewedFeatures:storedCount,conflictingLabels:conflicted.size+storedConflicts,capacityBlocked,retentionDays:EVIDENCE_RETENTION_DAYS,maxSnapshots:EVIDENCE_MAX_SNAPSHOTS};
+ return {status:pairs.length?'real-pairs-available':'blocked-no-real-pairs',archiveCount,observations:unique.size,pairs,diagnostics};
 }

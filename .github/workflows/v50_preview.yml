@@ -99,7 +99,7 @@ jobs:
         run: node --test tests/preview_cwa.test.mjs tests/preview_history.test.mjs tests/preview_model_updates.test.mjs tests/preview_warning.test.mjs
       - name: Scheduled preview refresh guard regression (offline)
         run: |
-          node --test backend/preview-worker/scheduled-refresh.test.mjs backend/preview-worker/learning-audit.test.mjs
+          node --test backend/preview-worker/scheduled-refresh.test.mjs backend/preview-worker/learning-audit.test.mjs backend/preview-worker/feature-retention.test.mjs
           node --input-type=module <<'JS'
           import assert from 'node:assert/strict';
           import {sharedProviderDecision,refreshLocked} from './backend/preview-worker/index.mjs';
@@ -1504,7 +1504,7 @@ jobs:
           cd backend/preview-worker
           if curl --fail --max-time 60 -sS -H "Authorization: Bearer $refresh_token" -H 'Content-Type: application/json' --data '{}' 'https://taiwan-firecloud-v50-weather.asusm6nb.workers.dev/internal/refresh?diagnostic=learning-audit' > "$RUNNER_TEMP/v50-learning-audit.tmp" && jq -e '.status=="audited-research-evidence"' "$RUNNER_TEMP/v50-learning-audit.tmp" >/dev/null; then
             mv "$RUNNER_TEMP/v50-learning-audit.tmp" "$RUNNER_TEMP/v50-learning-audit.json"
-            jq '{status,uploadedRows,uniqueObservations,matchedResearch,positive,pointNegative,independentDates,independentDatePeriods,tracks,rejected,groupedValidationFeasible,researchBiasEligibility,researchLightGBMEligibility,formalTrainingEligible,providerCalls,changed}' "$RUNNER_TEMP/v50-learning-audit.json"
+            jq '{status,uploadedRows,uniqueObservations,matchedResearch,positive,pointNegative,independentDates,independentDatePeriods,tracks,rejected,groupedValidationFeasible,durableCandidateFeatures,rejectedCandidateFeatures,fogWithArchivedWeather,candidatePairing,researchBiasEligibility,researchLightGBMEligibility,formalTrainingEligible,providerCalls,changed}' "$RUNNER_TEMP/v50-learning-audit.json"
           else
             echo '::warning::Isolated learning audit BLOCKED; no sample count claimed'
           fi

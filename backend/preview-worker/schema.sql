@@ -44,3 +44,13 @@ CREATE TABLE IF NOT EXISTS v50_cwa_cache (
 
 -- Isolated daily non-promotional audit summary; never removed with forecast retention.
 CREATE TABLE IF NOT EXISTS v50_learning_audit (id TEXT PRIMARY KEY CHECK(id='latest'),day TEXT NOT NULL,fingerprint TEXT NOT NULL,payload TEXT NOT NULL,checked_at INTEGER NOT NULL);
+
+-- Immutable losslessly compressed feature rows remain available after forecast archive eviction.
+CREATE TABLE IF NOT EXISTS v50_reviewed_features (
+ id TEXT PRIMARY KEY, archive_sha256 TEXT NOT NULL, data TEXT NOT NULL, original_bytes INTEGER NOT NULL,
+ compressed_bytes INTEGER NOT NULL, sha256 TEXT NOT NULL, created_at INTEGER NOT NULL
+);
+CREATE TABLE IF NOT EXISTS v50_candidate_weather_features (
+ id TEXT PRIMARY KEY, archive_sha256 TEXT NOT NULL, data TEXT NOT NULL, original_bytes INTEGER NOT NULL,
+ compressed_bytes INTEGER NOT NULL, sha256 TEXT NOT NULL, created_at INTEGER NOT NULL
+);
