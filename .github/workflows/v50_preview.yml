@@ -1276,7 +1276,7 @@ jobs:
           # Ephemeral credential for this manual deployment run; never printed or committed.
           refresh_token=$(openssl rand -hex 32)
           echo "::add-mask::$refresh_token"
-          npx --yes wrangler@4 deploy --config wrangler.toml --var V50_REFRESH_ENABLED:true --var V50_SCHEDULE_ENABLED:true --var V50_SHARED_SCHEDULE_ENABLED:true --var 'V50_REFRESH_NOT_BEFORE:2026-12-17T11:40:48.324Z'
+          npx --yes wrangler@4 deploy --config wrangler.toml --var V50_REFRESH_ENABLED:true --var V50_SCHEDULE_ENABLED:true --var V50_SHARED_SCHEDULE_ENABLED:false --var V50_SINGLE_PROVIDER:true --var 'V50_REFRESH_NOT_BEFORE:2026-12-18T12:00:00+08:00'
           printf '%s' "$refresh_token" | npx --yes wrangler@4 secret put V50_REFRESH_TOKEN --config wrangler.toml
           node --input-type=module <<'JS'
           import fs from 'node:fs';
