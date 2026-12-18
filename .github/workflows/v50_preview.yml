@@ -1380,7 +1380,7 @@ jobs:
           cp "$RUNNER_TEMP/v50-worker-snapshot.json" ../../preview-dist/preview/weather/v50.json
           curl --fail --max-time 20 -sS https://taiwan-firecloud-v50-weather.asusm6nb.workers.dev/health > "$RUNNER_TEMP/v50-worker-health.json"
           # Enabled scheduling does not imply an actual provider update; the Worker gates every attempt.
-          jq -e '.schedule.enabled==true and .sharedSchedule.enabled==true and .mode=="scheduled and authenticated refresh"' "$RUNNER_TEMP/v50-worker-health.json" >/dev/null
+          jq -e '.schedule.enabled==true and .sharedSchedule.enabled==false and .mode=="scheduled and authenticated refresh"' "$RUNNER_TEMP/v50-worker-health.json" >/dev/null
           echo 'Dedicated D1 snapshot and schedule configuration verified; actual scheduled success separately gated.'
       - name: Isolated LightGBM chronological candidate evaluation
         if: always()
