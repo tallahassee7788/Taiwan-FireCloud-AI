@@ -1553,7 +1553,16 @@ jobs:
           }catch{}
           console.log(JSON.stringify({points:points.concat(seasonalCoverageGrid(points,{date,sharedPoints}))}));
           JS
-              curl --fail-with-body --max-time 600 -sS -H "Authorization: Bearer $refresh_token" -H 'Content-Type: application/json' --data-binary @"$RUNNER_TEMP/refresh-points.json" https://taiwan-firecloud-v50-weather.asusm6nb.workers.dev/internal/refresh
+              # Retry only explicit authorization rejection, which occurs before quota reservation.
+              # Never retry timeout, ambiguous server errors or a successful refresh.
+              for attempt in $(seq 1 6); do
+                refresh_http=$(curl --max-time 600 -sS -o "$RUNNER_TEMP/v50-refresh-result.json" -w '%{http_code}' -H "Authorization: Bearer $refresh_token" -H 'Content-Type: application/json' --data-binary @"$RUNNER_TEMP/refresh-points.json" https://taiwan-firecloud-v50-weather.asusm6nb.workers.dev/internal/refresh) || { echo '::warning::Refresh transport outcome unknown; no retry'; break; }
+                echo "Guarded refresh HTTP $refresh_http"
+                cat "$RUNNER_TEMP/v50-refresh-result.json"
+                if [ "$refresh_http" = 200 ]; then break; fi
+                if [ "$refresh_http" != 404 ] || [ "$attempt" = 6 ]; then echo '::warning::Refresh blocked; preserve existing snapshot and continue diagnostics'; break; fi
+                sleep 5
+              done
             else
               echo 'Persisted cooldown active; no upstream request.'
             fi
