@@ -1530,7 +1530,7 @@ jobs:
           fi
           jq '{status,archiveCount,observations,pairs:(.pairs|length),diagnostics}' "$RUNNER_TEMP/v50-pairs.json"
           # Explicit manual dispatch or a single authorized repair push; persisted Worker guards remain mandatory.
-          if [ "false" = true ]; then
+          if [ "${{ github.event_name == 'workflow_dispatch' || contains(github.event.head_commit.message, '[guarded-weather-repair]') }}" = true ]; then
             curl --fail --max-time 20 -sS https://taiwan-firecloud-v50-weather.asusm6nb.workers.dev/weather/v50.json > "$RUNNER_TEMP/prior-worker.json"
             if node -e 'const p=require(process.argv[1]);process.exit(Number.isFinite(p.cooldownUntil)&&p.cooldownUntil<=Date.now()?0:1)' "$RUNNER_TEMP/prior-worker.json"; then
               node --input-type=module <<'JS' > "$RUNNER_TEMP/refresh-points.json"
