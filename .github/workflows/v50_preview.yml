@@ -25,7 +25,7 @@ jobs:
         with:
           node-version: '22'
       - name: Inspect real WRF GRIB metadata (bounded, no full download)
-        if: github.event_name != 'push' || !contains(github.event.head_commit.message, '[heatmap-display-only]') && !contains(github.event.head_commit.message, '[model-refresh-guard]') && !contains(github.event.head_commit.message, '[warning-ui]')
+        if: github.event_name != 'push' || !contains(github.event.head_commit.message, '[heatmap-display-only]') && !contains(github.event.head_commit.message, '[model-refresh-guard]') && !contains(github.event.head_commit.message, '[warning-ui]') && !contains(github.event.head_commit.message, '[learning-audit]')
         continue-on-error: true
         run: |
           python - <<'PY'
@@ -99,7 +99,7 @@ jobs:
         run: node --test tests/preview_cwa.test.mjs tests/preview_history.test.mjs tests/preview_model_updates.test.mjs tests/preview_warning.test.mjs
       - name: Scheduled preview refresh guard regression (offline)
         run: |
-          node --test backend/preview-worker/scheduled-refresh.test.mjs
+          node --test backend/preview-worker/scheduled-refresh.test.mjs backend/preview-worker/learning-audit.test.mjs
           node --input-type=module <<'JS'
           import assert from 'node:assert/strict';
           import {sharedProviderDecision,refreshLocked} from './backend/preview-worker/index.mjs';
@@ -1498,6 +1498,16 @@ jobs:
             if [ "$pair_http" != 404 ] || [ "$attempt" = 12 ]; then exit 1; fi
             sleep 5
           done
+          # Import only previously unseen metadata to the isolated database and audit stored samples.
+          cd ../..
+          if ! node backend/preview-worker/import-dawn18-observations.mjs; then echo '::warning::New dawn sample import BLOCKED; investigate before claiming pairing'; fi
+          cd backend/preview-worker
+          if curl --fail --max-time 60 -sS -H "Authorization: Bearer $refresh_token" -H 'Content-Type: application/json' --data '{}' 'https://taiwan-firecloud-v50-weather.asusm6nb.workers.dev/internal/refresh?diagnostic=learning-audit' > "$RUNNER_TEMP/v50-learning-audit.tmp" && jq -e '.status=="audited-research-evidence"' "$RUNNER_TEMP/v50-learning-audit.tmp" >/dev/null; then
+            mv "$RUNNER_TEMP/v50-learning-audit.tmp" "$RUNNER_TEMP/v50-learning-audit.json"
+            jq '{status,uploadedRows,uniqueObservations,matchedResearch,positive,pointNegative,independentDates,independentDatePeriods,tracks,rejected,groupedValidationFeasible,researchBiasEligibility,researchLightGBMEligibility,formalTrainingEligible,providerCalls,changed}' "$RUNNER_TEMP/v50-learning-audit.json"
+          else
+            echo '::warning::Isolated learning audit BLOCKED; no sample count claimed'
+          fi
           jq '{status,archiveCount,observations,pairs:(.pairs|length),diagnostics}' "$RUNNER_TEMP/v50-pairs.json"
           # Explicit manual dispatch or a single authorized repair push; persisted Worker guards remain mandatory.
           if [ "false" = true ]; then
@@ -1842,7 +1852,8 @@ jobs:
           const reviewed=read(process.env.RUNNER_TEMP+'/v50-reviewed.json');
           report.aiPairing={status:actualPairs?.pairs?.length?'verified-real-pairing-pass':'blocked-no-real-pairs',reviewed:reviewed?.reviewed??null,readStatus:reviewed?.status??'unavailable',eligibleObservations:actualPairs?.observations??null,archiveCount:actualPairs?.archiveCount??null,pairs:actualPairs?.pairs?.length??0,diagnostics:actualPairs?.diagnostics??null};
           report.lightGBM=read(process.env.RUNNER_TEMP+'/v50-training/report.json')??{status:'unverified'};
-          report.continuousLearning={status:'unverified',reason:'No verified promotion and rollback evidence'};
+          report.learningAudit=read(process.env.RUNNER_TEMP+'/v50-learning-audit.json')??{status:'blocked-audit-unavailable'};
+          report.continuousLearning={status:'unverified',reason:'Daily research audit implemented; no verified model promotion and rollback evidence'};
           const health=read(process.env.RUNNER_TEMP+'/v50-worker-health.json');
           const schedule=health?.schedule;
           report.automaticRefresh={status:schedule?.enabled?(schedule.latestSuccess?.status==='scheduled-stored-fresh'?'verified-scheduled-refresh-pass':'configured-awaiting-first-scheduled-success'):'unverified',schedule:schedule??null};

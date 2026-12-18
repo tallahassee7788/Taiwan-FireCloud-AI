@@ -41,3 +41,6 @@ CREATE TABLE IF NOT EXISTS v50_cwa_cache (
  last_slot INTEGER NOT NULL, last_attempt_at INTEGER NOT NULL, status TEXT NOT NULL,
  fetched_at INTEGER, payload TEXT, cooldown_until INTEGER NOT NULL DEFAULT 0
 );
+
+-- Isolated daily non-promotional audit summary; never removed with forecast retention.
+CREATE TABLE IF NOT EXISTS v50_learning_audit (id TEXT PRIMARY KEY CHECK(id='latest'),day TEXT NOT NULL,fingerprint TEXT NOT NULL,payload TEXT NOT NULL,checked_at INTEGER NOT NULL);

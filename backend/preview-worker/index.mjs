@@ -3,6 +3,7 @@ import {collectPreview} from '../weather/preview_cache.mjs';
 import {storeCompressedSnapshot,encodeSnapshot,decodeSnapshot} from './compression.mjs';
 import {archiveCurrent,pairArchived} from './forecast-evidence.mjs';
 import {readHistory} from './history.mjs';
+import {dailyLearningAudit} from './learning-audit.mjs';
 import {fetchModelPublications,planModelRefresh,PREVIEW_RESERVED_LIMIT} from '../weather/preview_model_updates.mjs';
 import {cwaDue,refreshCwaDataset,readCwaCache} from '../weather/preview_cwa.mjs';
 export default {
@@ -10,6 +11,7 @@ export default {
   // CWA is independent of model refresh/cooldown. The existing hourly weather trigger remains :30.
   const jobs=cwaDue(controller.scheduledTime).map(id=>refreshCwaDataset(env,id,controller.scheduledTime).then(r=>console.log('CWA scheduled '+id,JSON.stringify(r))).catch(()=>console.error('CWA scheduled cache error '+id)));
   if(new Date(controller.scheduledTime).getUTCMinutes()===30){
+   jobs.push(dailyLearningAudit(env.V50_CACHE,controller.scheduledTime).then(r=>console.log('Learning audit '+JSON.stringify({status:r.status,day:r.day,changed:r.changed,matchedResearch:r.matchedResearch}))).catch(()=>console.error('Learning audit unavailable; no promotion')));
    jobs.push((async()=>{
     if(env.V50_SHARED_SCHEDULE_ENABLED==='true'){try{await runSharedScheduledArchive(env,controller.scheduledTime);}catch(e){console.error('Shared archive failed; independent refresh still evaluated',String(e.message||e).slice(0,200));}}
     if(env.V50_SCHEDULE_ENABLED==='true'&&env.V50_REFRESH_ENABLED==='true')await runScheduledRefresh(env,controller.scheduledTime);
@@ -30,6 +32,9 @@ export default {
    }
    if(url.searchParams.get('diagnostic')==='shared-archive'){
     try{return Response.json(await archiveSharedCache(env));}catch(e){return Response.json({status:'error',stage:'shared-archive',message:String(e.message||e).slice(0,300)},{status:500});}
+   }
+   if(url.searchParams.get('diagnostic')==='learning-audit'){
+    try{return Response.json(await dailyLearningAudit(env.V50_CACHE,Date.now(),{force:true}));}catch(e){return Response.json({status:'blocked-audit-unavailable'},{status:500});}
    }
    if(url.searchParams.get('diagnostic')==='pairing'){
     try{const body=await request.json();return Response.json(await pairArchived(env.V50_CACHE,body.observations));}catch(e){return Response.json({status:'error',stage:'pairing',message:String(e.message||e).slice(0,300)},{status:500});}

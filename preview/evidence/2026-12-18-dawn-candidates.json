@@ -1,0 +1,40 @@
+{
+  "eventId": "2026-12-18-sunrise-chat-batch",
+  "timezone": "Asia/Taipei",
+  "observations": [
+    {
+      "id": "dec18-chat-wanggaoliao-fog-061856",
+      "area": "望高寮即時影像（台中市南屯區）",
+      "observedAt": "2026-12-18T06:18:56+08:00",
+      "lat": 24.1436519,
+      "lon": 120.5789761,
+      "period": "sunrise",
+      "label": "fog-obscured",
+      "condition": "dense-fog-user-reported",
+      "source": "User-provided public webcam screenshot with timestamp",
+      "coordinateSource": "user-supplied",
+      "timePrecision": "second",
+      "metadataStatus": "user-confirmed-time-and-location",
+      "verified": false,
+      "trainingEligible": false,
+      "formalEligibilityReason": "Fog obscures the sky; no independent review or defensible fire-cloud intensity label. Use as fog/visibility context only."
+    },
+    {
+      "id": "dec18-chat-lotuspond-061252",
+      "area": "蓮池潭即時影像（高雄市）",
+      "observedAt": "2026-12-18T06:12:52+08:00",
+      "lat": 22.6838517,
+      "lon": 120.2909831,
+      "period": "sunrise",
+      "label": "positive",
+      "condition": "orange-red dawn glow; cloud-specific intensity unverified",
+      "source": "User-provided public webcam screenshot with timestamp",
+      "coordinateSource": "user-supplied",
+      "timePrecision": "second",
+      "metadataStatus": "user-confirmed-time-and-location",
+      "verified": false,
+      "trainingEligible": false,
+      "formalEligibilityReason": "Weak visual candidate only; cloud-specific grade and independently reviewed pre-event evidence absent."
+    }
+  ]
+}
