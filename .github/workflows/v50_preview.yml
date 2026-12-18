@@ -1179,7 +1179,7 @@ jobs:
           const heading=document.getElementById('v5-source');
           if(heading)heading.textContent=candidate.length?'V5.0 '+mode+(displayProxyCount?'｜含未完成遮蔽修正的基礎指數':''):past?(historyPending?'V5.0 正在讀取歷史氣象':'V5.0 歷史資料不足'):v50WeatherChecked?'V5.0 本時段暫無有效氣象資料':'V5.0 等待獨立氣象資料';
           statusEl.style.setProperty('display','none','important');
-          if(heading&&candidate.length)heading.textContent='氣象來源：'+sourceText;
+          if(heading&&candidate.length)heading.textContent='氣象來源：'+sourceText+(past?'｜歷史回顧（非即時預報）':replay?'｜上次快取（非即時預報）':'');
           renderV50Warning(candidate);
           const supported=candidate.filter(p=>['300km','500km','800km'].includes(p.screenKind)&&p.independentPathCoverage===1);
           heatV5(candidate.map(p=>({...p,displaySupport:!v50Replay()&&supported.includes(p)?1:p.screenKind==='local-weather-only'?.32:.55})));
