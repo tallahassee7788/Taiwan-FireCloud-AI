@@ -3,6 +3,7 @@ import {collectPreview} from '../weather/preview_cache.mjs';
 import {storeCompressedSnapshot,encodeSnapshot,decodeSnapshot} from './compression.mjs';
 import {archiveCurrent,pairArchived} from './forecast-evidence.mjs';
 import {readHistory} from './history.mjs';
+import {fetchModelPublications,planModelRefresh,PREVIEW_RESERVED_LIMIT} from '../weather/preview_model_updates.mjs';
 import {cwaDue,refreshCwaDataset,readCwaCache} from '../weather/preview_cwa.mjs';
 export default {
  async scheduled(controller,env,ctx){ctx.waitUntil((async()=>{
@@ -68,14 +69,14 @@ export default {
   const quota=await env.V50_CACHE.prepare("SELECT reserved FROM v50_quota WHERE day=?").bind(day).first();
   const reserved=Number(quota?.reserved||0);
   const counts={ecmwf_ifs:0,gfs_seamless:0};
-  for(const p of snapshot?.records||[])for(const m of Object.keys(counts))if(p.models?.[m]?.hourly?.time?.length)counts[m]++;
+  for(const p of snapshot?.records||[])for(const m of Object.keys(counts))if(p.models?.[m]?.hourly?.time?.length&&Number.isFinite(p.models[m].v50FetchedAt??snapshot.fetchedAt)&&(p.models[m].v50FetchedAt??snapshot.fetchedAt)<=Date.now()&&Date.now()-(p.models[m].v50FetchedAt??snapshot.fetchedAt)<=43200000)counts[m]++;
   const age=Date.now()-snapshot?.fetchedAt;
   const ready=Number.isFinite(snapshot?.fetchedAt)&&age>=0&&age<=43200000&&Object.values(counts).every(n=>n>0);
   const schedule=await env.V50_CACHE.prepare("SELECT scheduled_at,started_at,status,fetched_at FROM v50_schedule_runs ORDER BY scheduled_at DESC LIMIT 1").first();
   const scheduleSuccess=await env.V50_CACHE.prepare("SELECT scheduled_at,started_at,status,fetched_at FROM v50_schedule_runs WHERE status='scheduled-stored-fresh' ORDER BY scheduled_at DESC LIMIT 1").first();
   const sharedEnabled=env.V50_SHARED_SCHEDULE_ENABLED==='true';
   const sharedLatest=sharedEnabled?await env.V50_CACHE.prepare("SELECT scheduled_at,status,available_at FROM v50_shared_schedule ORDER BY scheduled_at DESC LIMIT 1").first().catch(()=>null):null;
-  return Response.json({sharedSchedule:{enabled:sharedEnabled,latest:sharedLatest},schedule:{enabled:env.V50_SCHEDULE_ENABLED==='true',cron:'30 * * * *',latest:schedule??null,latestSuccess:scheduleSuccess??null,notBefore:Number.isFinite(Date.parse(env.V50_REFRESH_NOT_BEFORE))?Date.parse(env.V50_REFRESH_NOT_BEFORE):null},cwaSchedule:{enabled:env.V50_CWA_ENABLED==='true'&&Boolean(env.CWA_API_KEY),cron:'*/10 * * * *',hourlyMinute:10},ready,configured:true,quota:{day,reserved,internalLimit:3000,internalRemaining:Math.max(0,3000-reserved),providerRemaining:null,providerVerified:false},records:snapshot?.records?.length||0,counts,fetchedAt:snapshot?.fetchedAt||null,cooldownUntil:snapshot?.cooldownUntil||null,lastAttemptAt:snapshot?.lastAttemptAt??null,lastError:snapshot?.lastError??null,modelDiagnostics:snapshot?.modelDiagnostics??null,mode:env.V50_REFRESH_ENABLED==='true'?(env.V50_SCHEDULE_ENABLED==='true'?'scheduled and authenticated refresh':'authenticated manual refresh'):'refresh disabled'});
+  return Response.json({sharedSchedule:{enabled:sharedEnabled,latest:sharedLatest},schedule:{enabled:env.V50_SCHEDULE_ENABLED==='true',cron:'30 * * * *',latest:schedule??null,latestSuccess:scheduleSuccess??null,notBefore:Number.isFinite(Date.parse(env.V50_REFRESH_NOT_BEFORE))?Date.parse(env.V50_REFRESH_NOT_BEFORE):null},cwaSchedule:{enabled:env.V50_CWA_ENABLED==='true'&&Boolean(env.CWA_API_KEY),cron:'*/10 * * * *',hourlyMinute:10},ready,configured:true,modelFetchedAt:snapshot?.modelFetchedAt??null,modelRunPublications:snapshot?.modelRunPublications??null,updatedModels:snapshot?.updatedModels??null,quota:{day,reserved,internalLimit:PREVIEW_RESERVED_LIMIT,internalRemaining:Math.max(0,PREVIEW_RESERVED_LIMIT-reserved),providerRemaining:null,providerVerified:false},records:snapshot?.records?.length||0,counts,fetchedAt:snapshot?.fetchedAt||null,cooldownUntil:snapshot?.cooldownUntil||null,lastAttemptAt:snapshot?.lastAttemptAt??null,lastError:snapshot?.lastError??null,modelDiagnostics:snapshot?.modelDiagnostics??null,mode:env.V50_REFRESH_ENABLED==='true'?(env.V50_SCHEDULE_ENABLED==='true'?'scheduled and authenticated refresh':'authenticated manual refresh'):'refresh disabled'});
  }
 };
 // Internal integration entry point only; caller must supply verified prior cooldown,
@@ -109,7 +110,7 @@ async function checkSharedProvider(env,db,now,reserve){
   if(now<notBefore)return {status:'shared-not-before',until:notBefore};
   const row=await db.prepare("SELECT reserved FROM v50_quota WHERE day=?").bind(new Date(now).toISOString().slice(0,10)).first();
   const used=Number(row?.reserved??0);
-  if(!Number.isSafeInteger(used)||used<0||!Number.isSafeInteger(reserve)||reserve<1||reserve>500||used+reserve>7000)return {status:'single-budget-limit'};
+  if(!Number.isSafeInteger(used)||used<0||!Number.isSafeInteger(reserve)||reserve<1||reserve>500||used+reserve>PREVIEW_RESERVED_LIMIT)return {status:'single-budget-limit'};
   return {status:'shared-budget-pass',mode:'single-provider',reserved:used};
  }
 
@@ -134,10 +135,10 @@ async function checkSharedProvider(env,db,now,reserve){
  const angle=Math.acos((Math.sin(-0.833*rad)-Math.sin(23.7*rad)*Math.sin(dec))/(Math.cos(23.7*rad)*Math.cos(dec)))/rad;
  const noon=720-4*(120.9-120)-eq;
  const minute=local.getUTCHours()*60+local.getUTCMinutes();
- const before=t=>((t-minute+1440)%1440)<=360;
- return before(noon-4*angle)||before(noon+4*angle)?3600000:21600000;
+ const before=(t,window)=>((t-minute+1440)%1440)<=window;
+ return before(noon-4*angle,480)||before(noon+4*angle,360)?3600000:21600000;
 }
-export async function refreshLocked(env,points,now=Date.now()){
+export async function refreshLocked(env,points,now=Date.now(),{metadata=fetchModelPublications,collect=refreshCandidate}={}){
  const db=env.V50_CACHE;
  if(!db||env.V50_REFRESH_ENABLED!=='true')throw Error('Preview refresh disabled');
  const owner=crypto.randomUUID();
@@ -161,16 +162,28 @@ export async function refreshLocked(env,points,now=Date.now()){
  const bytes=capacity.meta?.size_after;
  if(!Number.isSafeInteger(bytes)||bytes<=0)return {status:'storage-unknown'};
  if(bytes>=398000000)return {status:'storage-limit'};
- const reserve=points.length*4;
+ const maxReserve=points.length*4;
  stage='shared-provider-guard';
- const guard=await checkSharedProvider(env,db,now,reserve);
+ const guard=await checkSharedProvider(env,db,now,maxReserve);
  if(guard.status!=='shared-budget-pass')return guard;
+ stage='model-publication';
+ const meta=await metadata({now});
+ if(meta.cooldownUntil>now){
+  const snapshot={...previous,lastAttemptAt:now,cooldownUntil:Math.max(previous.cooldownUntil,meta.cooldownUntil),lastError:'Model metadata HTTP 429; no forecast fetched'};
+  const write=await db.prepare("UPDATE v50_weather SET payload=?,updated_at=? WHERE id='current' AND EXISTS(SELECT 1 FROM v50_lock WHERE id='refresh' AND owner=?)").bind(JSON.stringify(snapshot),Date.now(),owner).run();
+  if(write.meta.changes!==1)throw Error('Refresh lock lost');
+  return {status:'metadata-rate-limited',until:snapshot.cooldownUntil,providerForecastCalls:0};
+ }
+ const modelPlan=planModelRefresh(previous,meta.domains,now);
+ if(modelPlan.status!=='new-model-update'){console.log('Model publication guard',JSON.stringify({decisions:modelPlan.decisions,metadata:meta.status,providerForecastCalls:0}));return {status:modelPlan.status,decisions:modelPlan.decisions};}
+ // Each updated model costs two weighted units per coordinate. Unchanged models are not requested.
+ const reserve=points.length*2*modelPlan.models.length;
  const day=new Date(now).toISOString().slice(0,10);
  stage='quota';
- const q=await db.prepare("INSERT INTO v50_quota(day,reserved) VALUES(?,?) ON CONFLICT(day) DO UPDATE SET reserved=reserved+excluded.reserved WHERE reserved+excluded.reserved<=?").bind(day,reserve,env.V50_SINGLE_PROVIDER==='true'?7000:3000).run();
+ const q=await db.prepare("INSERT INTO v50_quota(day,reserved) VALUES(?,?) ON CONFLICT(day) DO UPDATE SET reserved=reserved+excluded.reserved WHERE reserved+excluded.reserved<=?").bind(day,reserve,PREVIEW_RESERVED_LIMIT).run();
  if(q.meta.changes!==1)return {status:'quota'};
  stage='provider';
- const candidate=await refreshCandidate(points,previous,{now,refreshIntervalMs});
+ const candidate=await collect(points,previous,{now,refreshIntervalMs,modelPlan});
  const snapshot=!candidate.records.some(p=>Object.keys(p.models||{}).length)&&previous.records.some(p=>Object.keys(p.models||{}).length)?{...previous,lastAttemptAt:candidate.lastAttemptAt,cooldownUntil:candidate.cooldownUntil,lastError:candidate.lastError,requests:candidate.requests,locations:candidate.locations,modelDiagnostics:candidate.modelDiagnostics}:candidate;
  stage='persist';
  const payload=JSON.stringify(snapshot);
@@ -220,7 +233,7 @@ export async function runScheduledRefresh(env,scheduledAt,{now=Date.now(),refres
   if(result.status==='stored'){
    fetchedAt=result.archive?.fetchedAt??null;
    const current=JSON.parse((await db.prepare("SELECT payload FROM v50_weather WHERE id='current'").first()).payload);
-   const complete=current.records?.length===80&&current.records.every(p=>['ecmwf_ifs','gfs_seamless'].every(m=>p.models?.[m]?.hourly?.time?.length));
+   const complete=current.records?.length===80&&current.records.every(p=>['ecmwf_ifs','gfs_seamless'].every(m=>p.models?.[m]?.hourly?.time?.length&&Number.isFinite(p.models[m].v50FetchedAt??current.fetchedAt)&&now-(p.models[m].v50FetchedAt??current.fetchedAt)<=43200000&&(p.models[m].v50FetchedAt??current.fetchedAt)<=now));
    status=complete&&Number.isFinite(fetchedAt)&&fetchedAt>=now&&result.archive?.status==='real-prospective-archive-pass'?'scheduled-stored-fresh':'scheduled-stored-partial-or-retained';
   }else status='scheduled-'+result.status;
   return {status,fetchedAt};

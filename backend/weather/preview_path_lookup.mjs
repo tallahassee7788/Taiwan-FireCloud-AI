@@ -1,5 +1,5 @@
 import {solarPath,screenSolarPath} from './preview_solar_path.mjs';
-import {forecastEventHours,selectForecastAt} from './preview_model.mjs';
+import {forecastEventHours,selectForecastAt,filterModelRowsAtAge} from './preview_model.mjs';
 const rad=Math.PI/180;
 export function distanceKm(a,b){
  const x=(b.lat-a.lat)*rad,y=(b.lon-a.lon)*rad;
@@ -18,7 +18,7 @@ export function cachedSolarScreen(cache,event,{now=Date.now(),maxAgeMs=12*360000
   if(!Number.isFinite(r.lat)||!Number.isFinite(r.lon))continue;
   // Test each provider native grid separately. Never label distant auxiliary data a local blend.
   const models={},offsets={};
-  for(const [key,row] of Object.entries(r.models||{})){
+  for(const [key,row] of Object.entries(filterModelRowsAtAge(r.models,now,maxAgeMs))){
    if(![row?.latitude,row?.longitude].every(Number.isFinite)||Math.abs(row.latitude)>90||Math.abs(row.longitude)>180||row.utc_offset_seconds!==undefined&&row.utc_offset_seconds!==28800)continue;
    const loc={lat:row.latitude,lon:row.longitude},d=distanceKm(p,loc);
    if(d>maxDistanceKm||distanceKm(r,loc)>35)continue;

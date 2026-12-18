@@ -111,3 +111,9 @@ export function lowCloudResearchSignal(values,path){
  if(!v.every(Number.isFinite)||v[0]<0||v[0]>100||v[1]<0||v[2]<0||path?.relevantProxy?.status!=='experimental-fixed-layer-proxy'||!Number.isFinite(t)||t<0||t>1)return {status:'insufficient-model-layer-path',score:null};
  return {status:'experimental-unvalidated-low-cloud-proxy',score:Math.round(100*(1-Math.exp(-v[0]/35))*t*(.35+.65*Math.min(1,v[1]/20000))*Math.exp(-v[2])),note:'Fixed 1 km cloud-origin proxy; no observed cloud height, terrain or calibration'};
 }
+
+// New guarded refreshes attach per-model acquisition time to each row. Old cached rows
+// keep their existing snapshot-level freshness semantics; no fabricated timestamps.
+export function filterModelRowsAtAge(models,now,maxAgeMs){
+ return Object.fromEntries(Object.entries(models||{}).filter(([,row])=>!Object.hasOwn(row||{},'v50FetchedAt')||(Number.isFinite(row.v50FetchedAt)&&row.v50FetchedAt<=now&&now-row.v50FetchedAt<=maxAgeMs)));
+}

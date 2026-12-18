@@ -1,4 +1,4 @@
-import {forecastEventHours,selectForecastAt,score,cloudScoreQuality} from './preview_model.mjs';
+import {forecastEventHours,selectForecastAt,score,cloudScoreQuality,filterModelRowsAtAge} from './preview_model.mjs';
 import {cwaShadow} from './preview_cwa.mjs';
 // Events must be supplied by the existing sunrise/sunset calendar.
 // Transmission must come from independently validated cloud-ray inputs.
@@ -9,7 +9,8 @@ export function previewSamples(cache,events,{now=Date.now(),maxAgeMs=12*3600000,
  return events.map(e=>{
   const base={lat:e.lat,lon:e.lon,time:e.time,score:null,model:null,fallback:null};
   if(!fresh)return {...base,reason:'stale-or-missing-cache'};
-  const record=records.get(JSON.stringify([e.lat,e.lon]));
+  const raw=records.get(JSON.stringify([e.lat,e.lon]));
+  const record=raw?{...raw,models:filterModelRowsAtAge(raw.models,now,maxAgeMs)}:null;
   if(!forecastEventHours(e.time))return {...base,reason:'invalid-event-time'};
   const selected=selectForecastAt(record?.models,e.time);
   if(!selected)return {...base,reason:'missing-model-data'};
