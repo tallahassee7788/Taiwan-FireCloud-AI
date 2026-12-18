@@ -35,6 +35,23 @@
       "verified": false,
       "trainingEligible": false,
       "formalEligibilityReason": "Weak visual candidate only; cloud-specific grade and independently reviewed pre-event evidence absent."
+    },
+    {
+      "id": "dec18-chat-yakou-062022",
+      "area": "台東南橫埡口即時影像",
+      "observedAt": "2026-12-18T06:20:22+08:00",
+      "lat": 23.264067,
+      "lon": 120.9587619,
+      "period": "sunrise",
+      "label": "fog-obscured",
+      "condition": "Visually obscured sky; fog or low cloud suspected, not independently verified",
+      "source": "User-provided public webcam screenshot with timestamp",
+      "coordinateSource": "user-supplied",
+      "timePrecision": "second",
+      "metadataStatus": "user-confirmed-time-and-location",
+      "verified": false,
+      "trainingEligible": false,
+      "formalEligibilityReason": "Sky obscured; cannot assign defensible fire-cloud grade from this frame."
     }
   ]
 }
