@@ -83,6 +83,17 @@ export function sharedProviderDecision(status,quota,{now,reserved,reserve,notBef
  return {status:'shared-budget-pass',estimatedCombined:used+reserved+reserve,mainReserve};
 }
 async function checkSharedProvider(env,db,now,reserve){
+ // Single-version cutover is opt-in only after legacy upstream jobs are disabled.
+ if(env.V50_SINGLE_PROVIDER==='true'){
+  const notBefore=Date.parse(env.V50_REFRESH_NOT_BEFORE);
+  if(!Number.isFinite(notBefore))return {status:'single-guard-unavailable'};
+  if(now<notBefore)return {status:'shared-not-before',until:notBefore};
+  const row=await db.prepare("SELECT reserved FROM v50_quota WHERE day=?").bind(new Date(now).toISOString().slice(0,10)).first();
+  const used=Number(row?.reserved??0);
+  if(!Number.isSafeInteger(used)||used<0||!Number.isSafeInteger(reserve)||reserve<1||reserve>500||used+reserve>7000)return {status:'single-budget-limit'};
+  return {status:'shared-budget-pass',mode:'single-provider',reserved:used};
+ }
+
  if(!Number.isFinite(Date.parse(env.V50_REFRESH_NOT_BEFORE)))return {status:'shared-guard-unavailable'};
  if(now<Date.parse(env.V50_REFRESH_NOT_BEFORE))return {status:'shared-not-before',until:Date.parse(env.V50_REFRESH_NOT_BEFORE)};
  try{
@@ -137,7 +148,7 @@ export async function refreshLocked(env,points,now=Date.now()){
  if(guard.status!=='shared-budget-pass')return guard;
  const day=new Date(now).toISOString().slice(0,10);
  stage='quota';
- const q=await db.prepare("INSERT INTO v50_quota(day,reserved) VALUES(?,?) ON CONFLICT(day) DO UPDATE SET reserved=reserved+excluded.reserved WHERE reserved+excluded.reserved<=3000").bind(day,reserve).run();
+ const q=await db.prepare("INSERT INTO v50_quota(day,reserved) VALUES(?,?) ON CONFLICT(day) DO UPDATE SET reserved=reserved+excluded.reserved WHERE reserved+excluded.reserved<=?").bind(day,reserve,env.V50_SINGLE_PROVIDER==='true'?7000:3000).run();
  if(q.meta.changes!==1)return {status:'quota'};
  stage='provider';
  const candidate=await refreshCandidate(points,previous,{now,refreshIntervalMs});
