@@ -1765,7 +1765,7 @@ jobs:
             const backup=await (await backupResponse).json();assert(Array.isArray(backup.records));
             await fallback.waitForFunction(()=>Boolean(document.querySelector('#v5-weather-health')?.dataset.cacheState));
             await fallback.waitForFunction(()=>document.querySelector('#v5-warning')?.dataset.warningStatus&&document.querySelector('#v5-warning')?.dataset.warningStatus!=='checking');
-            const selectedDate=await fallback.locator('input[type=date]').inputValue(),selectedPeriod=await fallback.locator('select').first().inputValue();
+            const selectedDate=await fallback.locator('input[aria-label="日期"]').inputValue(),selectedPeriod=await fallback.locator('#period').inputValue();
             const target=selectedDate+'T'+(selectedPeriod==='sunrise'?'06:00':'18:00');
             const compatible=Number.isFinite(backup.fetchedAt)&&backup.fetchedAt<=Date.now()&&Date.now()-backup.fetchedAt<24*3600000&&backup.records.some(p=>Object.values(p.models||{}).some(m=>m?.hourly?.time?.includes(target)));
             if(compatible)await fallback.waitForFunction(()=>document.querySelector('#v5-weather-health')?.dataset.cacheState==='retained-independent');
