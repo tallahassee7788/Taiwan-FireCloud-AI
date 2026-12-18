@@ -416,7 +416,7 @@ jobs:
           python - <<'PY'
           from pathlib import Path
           p=Path('preview-dist/preview/index.html')
-          s=p.read_text().replace('<head>', '<head><meta http-equiv="Content-Security-Policy" content="connect-src \'self\' https://api.open-meteo.com https://taiwan-firecloud-v50-weather.asusm6nb.workers.dev; form-action \'none\'">').replace('</head>','<style>.map-wrap{display:grid;grid-template-columns:1fr;gap:8px}.map-wrap>div{min-width:0}#map,#map-v5{height:56vh;min-height:360px}.map-wrap>div:first-child{position:absolute;left:-20000px;width:100%;pointer-events:none}.map-wrap>div:nth-child(2){width:100%}#v5-difference,#v5-delta-toggle,#v5-delta-toggle+span{display:none}#v5-delta-toggle{width:18px;height:18px;min-height:0;margin:0 6px 0 0;vertical-align:middle}@media(max-width:640px){.map-wrap{grid-template-columns:1fr}#map,#map-v5{height:55vh}#map.preview-popup-open .leaflet-control-container{visibility:hidden}}</style></head>').replace('<div id="map" aria-label="台灣預測地圖"></div>','<div><b>V4.9.5 正式演算法</b><div id="map" aria-label="台灣預測地圖"></div></div><div><b id="v5-source">V5.0 火燒雲預測（等待氣象資料）</b><div id="map-v5"></div><label hidden><input type="checkbox" id="v5-delta-toggle"> 顯示差值熱力圖（紅：提高／藍：降低；20點達最大色深）</label><div id="v5-satellite-health" role="status" style="padding:8px;font-size:13px">衛星資料檢查中</div><div id="v5-weather-health" role="status" style="padding:8px;font-size:13px"></div><div id="v5-shooting" role="status" style="padding:8px;font-size:13px">點選地圖查看攝影時段</div><div id="v5-difference" role="status" style="padding:8px;font-size:13px"></div></div>')
+          s=p.read_text().replace('<head>', '<head><meta http-equiv="Content-Security-Policy" content="connect-src \'self\' https://api.open-meteo.com https://taiwan-firecloud-v50-weather.asusm6nb.workers.dev; form-action \'none\'">').replace('</head>','<style>.map-wrap{display:grid;grid-template-columns:1fr;gap:8px}.map-wrap>div{min-width:0}#map,#map-v5{height:56vh;min-height:360px}.map-wrap>div:first-child{position:absolute;left:-20000px;width:100%;pointer-events:none}.map-wrap>div:nth-child(2){width:100%}#v5-difference,#v5-delta-toggle,#v5-delta-toggle+span{display:none}#v5-delta-toggle{width:18px;height:18px;min-height:0;margin:0 6px 0 0;vertical-align:middle}@media(max-width:640px){.map-wrap{grid-template-columns:1fr}#map,#map-v5{height:55vh}#map.preview-popup-open .leaflet-control-container,#map-v5:has(.leaflet-popup) .leaflet-control-container{visibility:hidden}#map-v5 .leaflet-popup-content{max-height:220px;overflow:auto}}</style></head>').replace('<div id="map" aria-label="台灣預測地圖"></div>','<div><b>V4.9.5 正式演算法</b><div id="map" aria-label="台灣預測地圖"></div></div><div><b id="v5-source">V5.0 火燒雲預測（等待氣象資料）</b><div id="map-v5"></div><label hidden><input type="checkbox" id="v5-delta-toggle"> 顯示差值熱力圖（紅：提高／藍：降低；20點達最大色深）</label><div id="v5-satellite-health" role="status" style="padding:8px;font-size:13px">衛星資料檢查中</div><div id="v5-weather-health" role="status" style="padding:8px;font-size:13px"></div><div id="v5-shooting" role="status" style="padding:8px;font-size:13px">點選地圖查看攝影時段</div><div id="v5-difference" role="status" style="padding:8px;font-size:13px"></div></div>')
           assert 'id="map-v5"' in s, 'Dual map insertion failed'
           p.write_text(s)
           p=Path('preview-dist/preview/app.js')
@@ -466,7 +466,24 @@ jobs:
             const left=map.getContainer().querySelector('[data-cloud-brief]'),right=mapV5.getContainer().querySelector('[data-cloud-brief]');
             if(left&&right)right.replaceChildren(...Array.from(left.childNodes,n=>n.cloneNode(true)));
           }
-          function showV50Popup(ll){
+          let v50RayLayer=null;
+          function drawV50SolarRay(ll){
+            if(v50RayLayer)v50RayLayer.clearLayers();else v50RayLayer=L.layerGroup().addTo(mapV5);
+            const day=daySelect.value,ms=Date.parse(day+'T12:00:00+08:00');if(!Number.isFinite(ms))return;
+            const n=(ms-Date.UTC(new Date(ms).getUTCFullYear(),0,1))/86400000+1;
+            const rad=Math.PI/180,lat=ll.lat*rad,dec=23.44*Math.sin(2*Math.PI*(n-81)/365)*rad;
+            const rise=Math.acos(Math.max(-1,Math.min(1,(Math.sin(-.833*rad)-Math.sin(lat)*Math.sin(dec))/(Math.cos(lat)*Math.cos(dec)))))/rad;
+            const az=(period.value==='sunset'?360-rise:rise)*rad;
+            const positions=[[ll.lat,ll.lng]];
+            for(const km of [100,200,300,400,500,600,700,800]){
+              const d=km/6371,b=Math.asin(Math.sin(lat)*Math.cos(d)+Math.cos(lat)*Math.sin(d)*Math.cos(az));
+              const lon=ll.lng*rad+Math.atan2(Math.sin(az)*Math.sin(d)*Math.cos(lat),Math.cos(d)-Math.sin(lat)*Math.sin(b));
+              const p=[b/rad,lon/rad];positions.push(p);
+              L.circleMarker(p,{radius:3,color:'#ffb347',interactive:false}).addTo(v50RayLayer).bindTooltip(km+' km',{permanent:true,direction:'right',className:'v50-ray-distance'});
+            }
+            L.polyline(positions,{color:'#ffb347',weight:3,dashArray:'7 5',interactive:false}).addTo(v50RayLayer);
+          }
+          function showV50Popup(ll){drawV50SolarRay(ll);
             if(!ll)return;
             v50Selected=ll;
             const p=(Array.isArray(latest)?latest:[]).slice().sort((a,b)=>Math.hypot(a.lat-ll.lat,(a.lon-ll.lng)*.91)-Math.hypot(b.lat-ll.lat,(b.lon-ll.lng)*.91))[0];
@@ -576,7 +593,7 @@ jobs:
           let syncing=false;
           for(const [a,b] of [[map,mapV5],[mapV5,map]])a.on('moveend zoomend',()=>{if(syncing)return;syncing=true;b.setView(a.getCenter(),a.getZoom(),{animate:false});syncing=false;});
           mapV5.on('click',e=>map.fire('click',{latlng:e.latlng}));
-          document.querySelector('.tag').textContent='V5.0 Preview · 雙地圖';
+          document.querySelector('.tag').textContent='V5.0 Preview · 單圖';
           """)
           # Show independent V5 popup for every inspect path, including GPS and left/right map clicks.
           assert 'function inspect(ll){' in s
