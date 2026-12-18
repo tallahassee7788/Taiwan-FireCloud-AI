@@ -423,7 +423,7 @@ jobs:
           s=p.read_text().replace("const map=L.map('map').setView([23.7,120.8],7);","""const map=L.map('map').setView([23.7,120.8],7);
           const mapV5=L.map('map-v5').setView(map.getCenter(),map.getZoom());
           L.tileLayer('https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png',{attribution:'&copy; OpenStreetMap contributors',maxZoom:18}).addTo(mapV5);
-          let v50Independent=null,v50IndependentBusy=false,v50Snapshot=null,v50Adapter=null,v50Screen=null,v50Curve=null,v50LowCloud=null,v50Selected=null,v50Popup=null;
+          let v50Independent=null,v50IndependentBusy=false,v50Snapshot=null,v50Adapter=null,v50Screen=null,v50Curve=null,v50LowCloud=null,v50Selected=null,v50Popup=null,v50Latest=[];
           const popupGrade=n=>!Number.isFinite(n)?'未知':n>=90?'極高':n>=80?'很高':n>=60?'高':n>=40?'普通':n>=20?'偏低':'極低';
           const popupScore=n=>Number.isFinite(n)?n+' / 100':'無資料';
           function comparisonPopupSize(){
@@ -486,11 +486,11 @@ jobs:
           function showV50Popup(ll){drawV50SolarRay(ll);
             if(!ll)return;
             v50Selected=ll;
-            const p=(Array.isArray(latest)?latest:[]).slice().sort((a,b)=>Math.hypot(a.lat-ll.lat,(a.lon-ll.lng)*.91)-Math.hypot(b.lat-ll.lat,(b.lon-ll.lng)*.91))[0];
+            const p=v50Latest.slice().sort((a,b)=>Math.hypot(a.lat-ll.lat,(a.lon-ll.lng)*.91)-Math.hypot(b.lat-ll.lat,(b.lon-ll.lng)*.91))[0];
             const x={sample:'最近獨立預報網格',clear:'V5.0 尚未計算',weather:'V5.0 未提供',wind:'V5.0 未提供',probability:'V5.0 未提供',model:'獨立預報資料不足',advice:'資料不足，請以實際天空為準'};
             if(p&&Math.hypot(p.lat-ll.lat,(p.lon-ll.lng)*.91)<=.60){
-              const sharedRow=data?.[p.index],d=sharedRow?.daily,idx=d?.time?.indexOf(p.event.slice(0,10))??-1,fmt=t=>t?t.replace('T',' '):'無資料';
-              x.sunrise=fmt(d?.sunrise?.[idx]);x.sunset=fmt(d?.sunset?.[idx]);x.azimuth=Number.isFinite(p.az)?p.az.toFixed(1)+'°':'未知';
+              const sharedRow=v50Snapshot?.source==='independent'?null:data?.[p.index],d=sharedRow?.daily,idx=d?.time?.indexOf(p.event.slice(0,10))??-1,fmt=t=>t?t.replace('T',' '):'無資料';
+              x.sunrise=fmt(p.sunrise||d?.sunrise?.[idx]);x.sunset=fmt(p.sunset||d?.sunset?.[idx]);x.azimuth=Number.isFinite(p.az)?p.az.toFixed(1)+'°':'未知';
               const h=sharedRow?.hourly,ms=Date.parse(p.event+'+08:00');
               if(h?.time?.length){
                 const k=h.time.reduce((best,t,i)=>Math.abs(Date.parse(t+'+08:00')-ms)<Math.abs(Date.parse(h.time[best]+'+08:00')-ms)?i:best,0);
@@ -530,6 +530,24 @@ jobs:
             el.textContent=c.best?'附近取樣點 '+p.lat.toFixed(2)+', '+p.lon.toFixed(2)+'｜建議 '+c.best.time.slice(11)+'（每小時資料取樣；固定遮蔽代理）｜'+c.rows.map(x=>x.time.slice(11)+' '+(x.score??'—')).join(' / ')+'｜模型差 '+(c.best.modelDifference??'未知'):'攝影時段：資料不足';
           }
           map.on('click',e=>{v50Selected=e.latlng;showV50Curve(Array.isArray(latest)?latest:[]);});
+          // Independent event calendar: estimate crossing of standard -0.833° solar altitude
+          // from the existing solar geometry, not from expired V4 forecast dates.
+          function v50LocalSunEvent(lat,lon,day,mode){
+            const midnight=Date.parse(day+'T00:00:00+08:00');if(!Number.isFinite(midnight))return null;
+            let lo=midnight+(mode==='sunrise'?0:12)*3600000,hi=lo+12*3600000;
+            const alt=t=>solarPositionNow(lat,lon,new Date(t)).alt+.833;
+            if(mode==='sunrise'?(alt(lo)>=0||alt(hi)<=0):(alt(lo)<=0||alt(hi)>=0))return null;
+            while(hi-lo>1000){const m=(lo+hi)/2;if((alt(m)>0)===(mode==='sunrise'))hi=m;else lo=m;}
+            return new Date(Math.round((lo+hi)/120000)*60000+28800000).toISOString().slice(0,16);
+          }
+          function v50IndependentEvents(){
+            return points.slice(0,localCount).flatMap(([lat,lon],index)=>{
+              const sunrise=v50LocalSunEvent(lat,lon,daySelect.value,'sunrise'),sunset=v50LocalSunEvent(lat,lon,daySelect.value,'sunset');
+              const event=period.value==='sunrise'?sunrise:sunset,ms=Date.parse(event+'+08:00');
+              if(!Number.isFinite(ms)||ms<forecastBounds().min||ms>forecastBounds().max)return [];
+              return [{lat,lon,index,event,sunrise,sunset,az:solarPositionNow(lat,lon,new Date(ms)).az,block:null,s:null}];
+            });
+          }
           function syncV50SharedSnapshot(){
             const n=Date.now();
             if(v50Independent&&v50Independent.fetchedAt<=n&&n-v50Independent.fetchedAt<=21600000){v50Snapshot=v50Independent;return;}
@@ -999,30 +1017,33 @@ jobs:
           });
           let independent=false,pathCoverage=null,independentPathCoverage=null,fullPaths=0;
           syncV50SharedSnapshot();
+          v50Latest=v50Snapshot?.source==='independent'?v50IndependentEvents():v50Snapshot?samples:[];
+          if(!v50Snapshot||v50Snapshot.source==='independent')candidate=[];
           if(v50Snapshot&&v50Adapter){
-            const paths=samples.map(p=>v50Screen&&Number.isFinite(p.az)?v50Screen(v50OpticalSnapshot(),{lat:p.lat,lon:p.lon,time:p.event,azimuth:p.az,elevation:0},{shared:{points,data,fetched}}):null);
+            const paths=v50Latest.map(p=>v50Screen&&Number.isFinite(p.az)?v50Screen(v50OpticalSnapshot(),{lat:p.lat,lon:p.lon,time:p.event,azimuth:p.az,elevation:0},{shared:{points,data,fetched}}):null);
             pathCoverage=paths.length?paths.reduce((a,p)=>a+(p?.coverage||0),0)/paths.length:null;
             independentPathCoverage=paths.length?paths.reduce((a,p)=>a+(p?.independentCoverage||0),0)/paths.length:null;
             fullPaths=paths.filter(p=>Number.isFinite(p?.transmission)).length;
-            const results=v50Adapter(v50Snapshot,samples.map((p,i)=>({lat:p.lat,lon:p.lon,time:p.event,transmission:Number.isFinite(paths[i]?.transmission)?paths[i].transmission:Number.isFinite(p.block)?1-p.block*shade.value/100:null})));
+            const results=v50Adapter(v50Snapshot,v50Latest.map((p,i)=>({lat:p.lat,lon:p.lon,time:p.event,transmission:Number.isFinite(paths[i]?.transmission)?paths[i].transmission:Number.isFinite(p.block)?1-p.block*shade.value/100:null})));
             const usable=results.filter(r=>Number.isFinite(r.score));
-            if(usable.length||v50Snapshot.source==='independent'){independent=usable.some(r=>['ecmwf_ifs','gfs_seamless'].includes(r.model));candidate=usable.map(r=>({...samples.find(p=>p.lat===r.lat&&p.lon===r.lon&&p.event===r.time),s:r.score,model:r.model,fusion:r.fusion}));}
+            if(usable.length||v50Snapshot.source==='independent'){independent=usable.some(r=>['ecmwf_ifs','gfs_seamless'].includes(r.model));candidate=usable.map(r=>({...v50Latest.find(p=>p.lat===r.lat&&p.lon===r.lon&&p.event===r.time),s:r.score,model:r.model,fusion:r.fusion}));}
           }
           const health=document.getElementById('v5-weather-health');
           if(health){
+            health.dataset.cacheState=v50Snapshot?.source||'unavailable';
+            health.dataset.validScores=String(candidate.length);
             const age=Number.isFinite(v50Snapshot?.fetchedAt)?(Date.now()-v50Snapshot.fetchedAt)/3600000:null;
             const cooldown=v50Snapshot?.cooldownUntil>Date.now();
-            health.textContent='氣象來源：'+(independent?'ECMWF '+candidate.filter(p=>p.model==='ecmwf_ifs').length+' 點／GFS '+candidate.filter(p=>p.model==='gfs_seamless'||p.fusion==='ecmwf80-gfs20').length+' 點／'+(candidate.some(p=>p.fusion==='ecmwf80-gfs20')?'ECMWF 為主、GFS 為輔':'尚未完成雙模型融合'):age===null?'尚無有效快取':v50Snapshot?.source==='independent'?'獨立快取有效，但本時段無合格分數':'共用備援（模型來源未知，不是獨立預報）')+(age===null?'':'｜快取 '+age.toFixed(1)+' 小時')+(pathCoverage===null?'':'｜800 km 光路覆蓋 '+Math.round(pathCoverage*100)+'%（獨立 '+Math.round((independentPathCoverage||0)*100)+'%）｜完整 '+fullPaths+'/'+samples.length+' 條')+(cooldown?'｜API 冷卻至 '+new Date(v50Snapshot.cooldownUntil).toLocaleString('zh-TW',{timeZone:'Asia/Taipei'}):'');
+            health.textContent='氣象來源：'+(independent?'ECMWF '+candidate.filter(p=>p.model==='ecmwf_ifs').length+' 點／GFS '+candidate.filter(p=>p.model==='gfs_seamless'||p.fusion==='ecmwf80-gfs20').length+' 點／'+(candidate.some(p=>p.fusion==='ecmwf80-gfs20')?'ECMWF 為主、GFS 為輔':'尚未完成雙模型融合'):age===null?'尚無有效快取':v50Snapshot?.source==='independent'?'獨立快取有效，但本時段無合格分數':'共用備援（模型來源未知，不是獨立預報）')+(age===null?'':'｜快取 '+age.toFixed(1)+' 小時')+(pathCoverage===null?'':'｜800 km 光路覆蓋 '+Math.round(pathCoverage*100)+'%（獨立 '+Math.round((independentPathCoverage||0)*100)+'%）｜完整 '+fullPaths+'/'+v50Latest.length+' 條')+(cooldown?'｜API 冷卻至 '+new Date(v50Snapshot.cooldownUntil).toLocaleString('zh-TW',{timeZone:'Asia/Taipei'}):'');
           }
           const heading=document.getElementById('v5-source');
           if(heading)heading.textContent=v50Snapshot?.source==='independent'&&!independent?'V5.0 獨立快取：所選時段無合格資料':independent?'V5.0 獨立氣象／獨立指數（實驗）':candidate.length?'V5.0 歷史／備援氣象指數（非即時獨立預報）':'V5.0 等待獨立氣象資料';
-          const deltaMode=document.getElementById('v5-delta-toggle')?.checked;
-          heatV5(deltaMode?candidate.map(p=>({...p,s:p.s-samples.find(q=>q.index===p.index&&q.event===p.event).s})):candidate);
-          const paired=candidate.map(p=>({p,old:samples.find(q=>q.index===p.index&&q.event===p.event)})).filter(x=>Number.isFinite(x.old?.s));
-          const delta=paired.map(x=>x.p.s-x.old.s);
-          showV50Curve(samples);
-          const summary=document.getElementById('v5-difference');
-          if(summary)summary.textContent=delta.length?(independent?'獨立局地氣象比較｜有效 ':'共用氣象指數比較｜有效 ')+delta.length+'/'+samples.length+' 點｜平均差 '+(delta.reduce((a,b)=>a+b,0)/delta.length).toFixed(1)+'｜最大絕對差 '+Math.max(...delta.map(Math.abs))+'｜提高 '+delta.filter(d=>d>0).length+' 點／降低 '+delta.filter(d=>d<0).length+' 點（非準確率）':'指數比較：無有效配對資料';
+          heatV5(candidate);
+          showV50Curve(v50Latest);
+          if(v50Selected&&v50Popup?.isOpen())queueMicrotask(()=>showV50Popup(v50Selected));
+          const summary=document.getElementById('v5-difference');if(summary)summary.textContent='';
+          // The off-screen compatibility map retains GPS/sounding bindings only; no V4 heat overlay.
+          return;
           ''',1)
           anchor='let data=null, fetched=0, busy=false, latest=[], selected=null;'
           assert s.count(anchor)==1
@@ -1508,14 +1529,21 @@ jobs:
               const errors=[];
               await page.route('**/*',route=>{
                 const u=new URL(route.request().url());
-                if(u.hostname.includes('open-meteo.com')||(u.hostname.endsWith('workers.dev')&&!(viewport.width===1280&&u.hostname==='taiwan-firecloud-v50-weather.asusm6nb.workers.dev'&&u.pathname==='/weather/v50.json'&&route.request().method()==='GET')))return route.abort();
+                if(u.hostname.includes('open-meteo.com')||(u.hostname.endsWith('workers.dev')&&!(u.hostname==='taiwan-firecloud-v50-weather.asusm6nb.workers.dev'&&['/weather/v50.json','/weather/offshore.json'].includes(u.pathname)&&route.request().method()==='GET')))return route.abort();
                 return route.continue();
               });
               page.on('pageerror',e=>errors.push(e.message));
-              const independentResponse=page.waitForResponse(r=>{const u=new URL(r.url());return r.ok()&&u.pathname==='/preview/shared-cache/forecast.json';},{timeout:30000});
+              const independentResponse=page.waitForResponse(r=>{const u=new URL(r.url());return r.ok()&&u.hostname==='taiwan-firecloud-v50-weather.asusm6nb.workers.dev'&&u.pathname==='/weather/v50.json';},{timeout:30000});
               await page.goto('https://taiwan-firecloud-v50-preview.pages.dev/preview/',{waitUntil:'domcontentloaded',timeout:60000});
               const independent=await (await independentResponse).json();
-              assert.ok(Array.isArray(independent.points)&&independent.points.length>0&&independent.points.length===independent.data?.length&&Number.isFinite(independent.fetched)&&independent.fetched<=Date.now()&&Date.now()-independent.fetched<=43200000,'Real fresh shared snapshot must load in browser');
+              assert.ok(Array.isArray(independent.records)&&independent.records.length>0&&Number.isFinite(independent.fetchedAt),'Independent cached snapshot must load in browser');
+              const fresh=independent.fetchedAt<=Date.now()&&Date.now()-independent.fetchedAt<=21600000;
+              await page.waitForFunction(()=>Boolean(document.querySelector('#v5-weather-health')?.dataset.cacheState));
+              if(fresh) await page.waitForFunction(()=>document.querySelector('#v5-weather-health')?.dataset.cacheState==='independent');
+              else {
+                assert.notEqual(await page.locator('#v5-weather-health').getAttribute('data-cache-state'),'independent','Stale independent data must not be presented as current');
+                console.log('BLOCKED live freshness; browser separately checks safe degradation, not live forecast acceptance');
+              }
               await page.locator('#map .leaflet-map-pane').waitFor({state:'attached',timeout:30000});
               await page.locator('#map-v5 .leaflet-map-pane').waitFor({state:'attached',timeout:30000});
               for(const id of ['#map-v5']){
@@ -1533,13 +1561,15 @@ jobs:
               await page.locator('.gps-search input').fill('23.499492, 119.674072');
               await page.locator('.gps-search button').click();
               await page.waitForFunction(()=>document.querySelector('#map-v5 .v50-point-popup')?.textContent.includes('23.4995'));
-              const left=page.locator('#map .v49-point-popup .comparison-popup-body'),right=page.locator('#map-v5 .v50-point-popup .comparison-popup-body');
-              await left.waitFor({state:'visible'});
-              const labels=el=>Array.from(el.querySelectorAll('[data-field]'),n=>n.dataset.field);
-              assert.deepEqual(await left.evaluate(labels),await right.evaluate(labels));
-              const a=await left.boundingBox(),b=await right.boundingBox();
-              assert.ok(a&&b&&Math.abs(a.width-b.width)<=2&&Math.abs(a.height-b.height)<=2,'Comparison popup sizes must match');
-              console.log('Identical popup fields and dimensions PASS',viewport.width,a.width,a.height);
+              const right=page.locator('#map-v5 .v50-point-popup .comparison-popup-body');
+              await right.waitFor({state:'visible'});
+              for(const field of ['score','location','model','path','sounding','sea']) await right.locator('[data-field="'+field+'"]').waitFor({state:'attached'});
+              assert.ok((await right.boundingBox())?.width>100,'V5 popup must have usable dimensions');
+              assert.equal(await page.locator('#map .leaflet-overlay-pane img.leaflet-image-layer').count(),0,'No V4 heatmap overlay');
+              if(!fresh&&(await page.locator('#v5-weather-health').getAttribute('data-cache-state'))==='unavailable'){
+                assert.equal(await page.locator('#v5-weather-health').getAttribute('data-valid-scores'),'0','Unavailable cache must not render an index');
+                assert.match(await right.innerText(),/無資料/);
+              }
               console.log('V5 independent popup and GPS popup PASS',viewport.width);
               await page.waitForTimeout(1500);
               assert.deepEqual(errors,[]);
