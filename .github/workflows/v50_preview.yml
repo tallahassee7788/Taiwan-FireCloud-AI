@@ -426,7 +426,7 @@ jobs:
           s=p.read_text().replace("const map=L.map('map').setView([23.7,120.8],7);","""const map=L.map('map').setView([23.7,120.8],7);
           const mapV5=L.map('map-v5').setView(map.getCenter(),map.getZoom());
           L.tileLayer('https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png',{attribution:'&copy; OpenStreetMap contributors',maxZoom:18}).addTo(mapV5);
-          let v50Independent=null,v50IndependentBusy=false,v50Snapshot=null,v50Adapter=null,v50Screen=null,v50Curve=null,v50LowCloud=null,v50Selected=null,v50Popup=null,v50Latest=[],v50LastWeather=null,v50WeatherChecked=false,v50WarningModule=null,v50WarningState=null;
+          let v50Independent=null,v50IndependentLive=false,v50IndependentBusy=false,v50Snapshot=null,v50Adapter=null,v50Screen=null,v50Curve=null,v50LowCloud=null,v50Selected=null,v50Popup=null,v50Latest=[],v50LastWeather=null,v50WeatherChecked=false,v50WarningModule=null,v50WarningState=null;
           const v50HistoryReads=new Map(),v50Hour=3600000;
           const v50IsPastDate=()=>daySelect.value<new Date(Date.now()+8*v50Hour).toISOString().slice(0,10);
           const v50HistoryKey=()=>daySelect.value+'|'+period.value;
@@ -591,7 +591,7 @@ jobs:
             if(v50Independent&&v50Independent.fetchedAt<=n&&n-v50Independent.fetchedAt<24*v50Hour){
               const h=period.value==='sunrise'?'06:00':'18:00',target=daySelect.value+'T'+h;
               const matches=v50Independent.records.some(p=>Object.values(p.models||{}).some(m=>m?.hourly?.time?.includes(target)));
-              if(matches){const source=past?'historical-independent':n-v50Independent.fetchedAt<=6*v50Hour?'independent':'retained-independent';v50Snapshot={...v50Independent,source};if(source==='independent')v50Snapshot.records=v50Independent.records.map(p=>({...p,models:Object.fromEntries(Object.entries(p.models||{}).filter(([,row])=>!Object.hasOwn(row||{},'v50FetchedAt')||Number.isFinite(row.v50FetchedAt)&&row.v50FetchedAt<=n&&n-row.v50FetchedAt<=6*v50Hour))}));return;}
+              if(matches){const source=past?'historical-independent':v50IndependentLive&&n-v50Independent.fetchedAt<=6*v50Hour?'independent':'retained-independent';v50Snapshot={...v50Independent,source};if(source==='independent')v50Snapshot.records=v50Independent.records.map(p=>({...p,models:Object.fromEntries(Object.entries(p.models||{}).filter(([,row])=>!Object.hasOwn(row||{},'v50FetchedAt')||Number.isFinite(row.v50FetchedAt)&&row.v50FetchedAt<=n&&n-row.v50FetchedAt<=6*v50Hour))}));return;}
             }
             if(!v50SharedReady()){v50Snapshot=null;return;}
             const source=past?'historical-shared':n-fetched<=6*v50Hour?'shared-unattributed':'retained-shared';
@@ -600,6 +600,9 @@ jobs:
           }
           Promise.all([import('../backend/weather/preview_samples.mjs'),import('../backend/weather/preview_path_lookup.mjs'),import('../backend/weather/preview_shooting_curve.mjs')]).then(([mod,pathMod,curveMod])=>{v50Adapter=mod.previewSamples;v50LowCloud=mod.lowCloudResearchSignal;v50Screen=pathMod.cachedSolarScreen;v50Curve=curveMod.shootingCurve;syncV50SharedSnapshot();heat(latest);}).catch(e=>console.warn('V5 shared snapshot unavailable',e));
           import('../backend/weather/preview_warning.mjs').then(mod=>{v50WarningModule=mod;if(Array.isArray(latest))heat(latest);}).catch(e=>{console.warn('V5 warning unavailable',e);v50WarningModule=false;renderV50Warning([]);});
+          function v50UsableCache(x,now){
+            return Number.isFinite(x?.fetchedAt)&&x.fetchedAt<=now&&now-x.fetchedAt<24*v50Hour&&Array.isArray(x.records)&&x.records.length>0&&x.records.length<=80&&x.records.every(p=>Number.isFinite(p.lat)&&Number.isFinite(p.lon)&&p.lat>=15&&p.lat<=32&&p.lon>=110&&p.lon<=135&&(p.models?.ecmwf_ifs||p.models?.gfs_seamless));
+          }
           async function refreshV50Independent(){
             if(document.hidden||v50IndependentBusy)return;
             v50IndependentBusy=true;
@@ -607,9 +610,20 @@ jobs:
               const response=await fetch('https://taiwan-firecloud-v50-weather.asusm6nb.workers.dev/weather/v50.json',{cache:'no-store',signal:AbortSignal.timeout(15000)});
               if(!response.ok)throw Error('Independent cache HTTP '+response.status);
               const x=await response.json(),now=Date.now();v50LastWeather={fetchedAt:x.fetchedAt,cooldownUntil:x.cooldownUntil,lastAttemptAt:x.lastAttemptAt,modelFetchedAt:x.modelFetchedAt};
-              if(Number.isFinite(x.fetchedAt)&&x.fetchedAt<=now&&now-x.fetchedAt<24*v50Hour&&Array.isArray(x.records)&&x.records.length>0&&x.records.length<=80&&x.records.every(p=>Number.isFinite(p.lat)&&Number.isFinite(p.lon)&&p.lat>=15&&p.lat<=32&&p.lon>=110&&p.lon<=135&&(p.models?.ecmwf_ifs||p.models?.gfs_seamless))){v50Independent={...x,source:'independent'};}
-              else v50Independent=null;
-            }catch(e){console.warn('V5 independent cache unavailable',e);}finally{v50IndependentBusy=false;v50WeatherChecked=true;syncV50SharedSnapshot();if(Array.isArray(latest))heat(latest);void loadFusionStations();}
+              if(!v50UsableCache(x,now))throw Error('Independent cache absent or outside display retention');
+              v50Independent={...x,source:'independent'};v50IndependentLive=true;
+            }catch(e){
+              // A transport failure may not erase the last good snapshot or keep it labelled live.
+              v50IndependentLive=false;console.warn('V5 independent cache unavailable',e);
+              if(!v50UsableCache(v50Independent,Date.now())){
+                try{
+                  const r=await fetch('./weather/v50.json',{cache:'no-store',signal:AbortSignal.timeout(10000)});
+                  if(!r.ok)throw Error('Deployment fallback unavailable');
+                  const x=await r.json();
+                  if(v50UsableCache(x,Date.now())){v50Independent={...x,source:'retained-independent'};v50LastWeather={fetchedAt:x.fetchedAt,cooldownUntil:x.cooldownUntil,lastAttemptAt:x.lastAttemptAt,modelFetchedAt:x.modelFetchedAt};}
+                }catch(err){console.warn('V5 deployment fallback unavailable',err);}
+              }
+            }finally{v50IndependentBusy=false;v50WeatherChecked=true;syncV50SharedSnapshot();if(Array.isArray(latest))heat(latest);void loadFusionStations();}
           }
           refreshV50Independent();setInterval(refreshV50Independent,300000);
           document.addEventListener('visibilitychange',()=>{if(!document.hidden)refreshV50Independent();});
@@ -1104,7 +1118,7 @@ jobs:
           const historyPending=past&&v50HistoryReads.get(v50HistoryKey())?.busy;
           const fmt=t=>Number.isFinite(t)?new Date(t).toLocaleString('zh-TW',{timeZone:'Asia/Taipei'}):'尚無紀錄';
           const sourceText=independent?'ECMWF '+candidate.filter(p=>p.model==='ecmwf_ifs').length+' 點／GFS '+candidate.filter(p=>p.model==='gfs_seamless'||p.fusion==='ecmwf80-gfs20').length+' 點':v50Snapshot?.source?.endsWith('shared')||v50Snapshot?.source==='shared-unattributed'?'共用氣象備援（模型未確認）':'無合格指數';
-          const mode=past?'歷史回顧（非即時預報）':replay?'上次快取（已過期，非即時預報）':independent?'獨立氣象／獨立指數（實驗）':'共用備援氣象指數（實驗）';
+          const mode=past?'歷史回顧（非即時預報）':replay?(v50IndependentLive?'上次快取（已過期，非即時預報）':'備援快取（非即時預報）'):independent?'獨立氣象／獨立指數（實驗）':'共用備援氣象指數（實驗）';
           if(health){
             health.dataset.cacheState=v50Snapshot?.source||'unavailable';
             health.dataset.validScores=String(validScores);
@@ -1571,16 +1585,27 @@ jobs:
           else
             echo "Pages project lookup failed: HTTP $status"; exit 1
           fi
+          # The static JSON is a deployment fallback, never the authoritative live Worker cache.
+          printf '/preview/weather/v50.json\n  Cache-Control: no-store\n/preview/build.json\n  Cache-Control: no-store\n' > preview-dist/_headers
+          node --input-type=module <<'JS'
+          import fs from 'node:fs';
+          import {createHash} from 'node:crypto';
+          const snapshot=fs.readFileSync('preview-dist/preview/weather/v50.json');
+          const app=fs.readFileSync('preview-dist/preview/app.js');
+          const sha=b=>createHash('sha256').update(b).digest('hex');
+          fs.writeFileSync('preview-dist/preview/build.json',JSON.stringify({sha:process.env.GITHUB_SHA,fallbackFetchedAt:JSON.parse(snapshot).fetchedAt??null,fallbackSha256:sha(snapshot),appSha256:sha(app)}));
+          JS
           (cd preview-dist && npx --yes wrangler@4 pages deploy . --project-name="$project" --branch=test/v5.0-preview)
           for attempt in $(seq 1 12); do
-            if curl --fail --max-time 15 -sS "https://$project.pages.dev/preview/?build=$GITHUB_SHA" -o "$RUNNER_TEMP/preview.html" && grep -qF 'map-v5' "$RUNNER_TEMP/preview.html"; then break; fi
-            if [ "$attempt" = 12 ]; then echo "Deployed alias content mismatch"; exit 1; fi
+            if curl --fail --max-time 15 -sS -H 'Cache-Control: no-cache' "https://$project.pages.dev/preview/build.json?build=$GITHUB_SHA" -o "$RUNNER_TEMP/deployed-build.json" && cmp -s preview-dist/preview/build.json "$RUNNER_TEMP/deployed-build.json" && curl --fail --max-time 15 -sS "https://$project.pages.dev/preview/?build=$GITHUB_SHA" -o "$RUNNER_TEMP/preview.html" && grep -qF 'map-v5' "$RUNNER_TEMP/preview.html"; then break; fi
+            if [ "$attempt" = 12 ]; then echo "Deployed alias build identity mismatch"; exit 1; fi
             sleep 5
           done
           echo "Preview HTTP smoke test PASS: https://$project.pages.dev/preview/"
       - name: Post-deployment asset verification
         run: |
-          curl --fail --max-time 20 -sS https://taiwan-firecloud-v50-preview.pages.dev/preview/app.js -o "$RUNNER_TEMP/deployed-app.js"
+          curl --fail --max-time 20 -sS "https://taiwan-firecloud-v50-preview.pages.dev/preview/app.js?build=$GITHUB_SHA" -o "$RUNNER_TEMP/deployed-app.js"
+          cmp preview-dist/preview/app.js "$RUNNER_TEMP/deployed-app.js"
           node --check "$RUNNER_TEMP/deployed-app.js"
           grep -qF 'mapV5' "$RUNNER_TEMP/deployed-app.js"
           for marker in showV50Curve refreshV5Satellite v50Screen; do grep -qF "$marker" "$RUNNER_TEMP/deployed-app.js"; done
@@ -1588,8 +1613,11 @@ jobs:
             curl --fail --max-time 20 -sS "https://taiwan-firecloud-v50-preview.pages.dev/backend/weather/$module.mjs" -o "$RUNNER_TEMP/$module.mjs"
             node --check "$RUNNER_TEMP/$module.mjs"
           done
-          curl --fail --max-time 20 -sS https://taiwan-firecloud-v50-preview.pages.dev/preview/weather/v50.json -o "$RUNNER_TEMP/v50.json"
-          node -e 'const x=JSON.parse(require("fs").readFileSync(process.argv[1]));if(!Array.isArray(x.records))process.exit(1);console.log("Live snapshot record count:",x.records.length,"fetchedAt:",x.fetchedAt||null,"lastError:",x.lastError||null,"cooldownUntil:",x.cooldownUntil||null)' "$RUNNER_TEMP/v50.json"
+          curl --fail --max-time 20 -sS -H 'Cache-Control: no-cache' "https://taiwan-firecloud-v50-preview.pages.dev/preview/weather/v50.json?build=$GITHUB_SHA" -o "$RUNNER_TEMP/v50-static-fallback.json"
+          cmp preview-dist/preview/weather/v50.json "$RUNNER_TEMP/v50-static-fallback.json"
+          # Match the frontend's actual authoritative endpoint; do not confuse Pages fallback age with Worker freshness.
+          curl --fail --max-time 20 -sS -H 'Cache-Control: no-cache' https://taiwan-firecloud-v50-weather.asusm6nb.workers.dev/weather/v50.json -o "$RUNNER_TEMP/v50.json"
+          node -e 'const fs=require("fs"),x=JSON.parse(fs.readFileSync(process.argv[1])),fallback=JSON.parse(fs.readFileSync(process.argv[2]));if(!Array.isArray(x.records)||!Array.isArray(fallback.records))process.exit(1);console.log(JSON.stringify({authoritativeWorkerFetchedAt:x.fetchedAt,workerRecords:x.records.length,staticFallbackFetchedAt:fallback.fetchedAt,staticFallbackRecords:fallback.records.length,lastError:x.lastError||null,cooldownUntil:x.cooldownUntil||null}))' "$RUNNER_TEMP/v50.json" "$RUNNER_TEMP/v50-static-fallback.json"
           curl --fail --max-time 20 -sS https://taiwan-firecloud-v50-weather.asusm6nb.workers.dev/weather/cwa.json -o "$RUNNER_TEMP/v50-cwa.json" || printf '{"status":"unavailable","stations":[],"datasets":{}}' > "$RUNNER_TEMP/v50-cwa.json"
           jq '{configured,status,datasets,unique:(.stations|length)}' "$RUNNER_TEMP/v50-cwa.json"
           echo 'Deployed V5-only script and cache-only CWA route verified; live source evidence separately gated'
@@ -1603,11 +1631,11 @@ jobs:
           import {selectForecast} from './backend/weather/preview_model.mjs';
           const x=JSON.parse(fs.readFileSync(process.env.RUNNER_TEMP+'/v50.json','utf8'));
           const now=Date.now();
-          const fresh=Number.isFinite(x.fetchedAt)&&x.fetchedAt<=now&&now-x.fetchedAt<=12*3600000;
+          const fresh=Number.isFinite(x.fetchedAt)&&x.fetchedAt<=now&&now-x.fetchedAt<=6*3600000;
           const counts={ecmwf_ifs:0,gfs_seamless:0};
           for(const r of x.records||[])for(const m of Object.keys(counts)){
             const data=r.models?.[m];
-            if(data?.hourly?.time?.some(t=>selectForecast({[m]:data},t)?.model===m)&&Number.isFinite(data.v50FetchedAt??x.fetchedAt)&&(data.v50FetchedAt??x.fetchedAt)<=now&&now-(data.v50FetchedAt??x.fetchedAt)<=12*3600000)counts[m]++;
+            if(data?.hourly?.time?.some(t=>selectForecast({[m]:data},t)?.model===m)&&Number.isFinite(data.v50FetchedAt??x.fetchedAt)&&(data.v50FetchedAt??x.fetchedAt)<=now&&now-(data.v50FetchedAt??x.fetchedAt)<=6*3600000)counts[m]++;
           }
           console.log(JSON.stringify({fresh,counts,cooldownUntil:x.cooldownUntil||null,records:x.records?.length||0}));
           if(!fresh||!counts.ecmwf_ifs||!counts.gfs_seamless){console.error('LIVE READINESS NOT PASSED: independent model evidence missing');process.exit(1);}
@@ -1674,7 +1702,7 @@ jobs:
               const fresh=independent.fetchedAt<=Date.now()&&Date.now()-independent.fetchedAt<=21600000;
               await page.waitForFunction(()=>Boolean(document.querySelector('#v5-weather-health')?.dataset.cacheState));
               await page.waitForFunction(()=>document.querySelector('#v5-warning')?.dataset.warningStatus&&document.querySelector('#v5-warning')?.dataset.warningStatus!=='checking');
-              if(fresh) {await page.waitForFunction(()=>Boolean(document.querySelector('#v5-weather-health')?.dataset.cacheState));if((await page.locator('#v5-weather-health').getAttribute('data-cache-state'))!=='independent')console.log('BLOCKED independent score availability; explicit fallback only');}
+              if(fresh) {await page.waitForFunction(()=>Boolean(document.querySelector('#v5-weather-health')?.dataset.cacheState));const state=await page.locator('#v5-weather-health').getAttribute('data-cache-state');if(state!=='independent')console.log('BLOCKED independent score availability; explicit fallback only');else console.log('Browser authoritative Worker fresh cache PASS',viewport.width,independent.fetchedAt);}
               else {
                 assert.notEqual(await page.locator('#v5-weather-health').getAttribute('data-cache-state'),'independent','Stale independent data must not be presented as current');
                 assert.notEqual(await page.locator('#v5-warning').getAttribute('data-warning-status'),'warning','Expired independent snapshot cannot trigger a warning');
@@ -1725,6 +1753,27 @@ jobs:
               console.log('Browser single visible map and map click PASS',viewport.width);
               await page.close();
             }
+            // Prove the deployment fallback can be read without an upstream/weather provider request.
+            const fallback=await browser.newPage({viewport:{width:390,height:844}});
+            await fallback.route('**/*',route=>{
+              const u=new URL(route.request().url());
+              if(u.hostname.includes('open-meteo.com')||(u.hostname.endsWith('workers.dev')&&!(u.hostname==='taiwan-firecloud-v50-weather.asusm6nb.workers.dev'&&['/weather/offshore.json','/weather/cwa.json','/weather/history.json'].includes(u.pathname)&&route.request().method()==='GET')))return route.abort();
+              return route.continue();
+            });
+            const backupResponse=fallback.waitForResponse(r=>new URL(r.url()).hostname==='taiwan-firecloud-v50-preview.pages.dev'&&new URL(r.url()).pathname==='/preview/weather/v50.json'&&r.ok(),{timeout:30000});
+            await fallback.goto('https://taiwan-firecloud-v50-preview.pages.dev/preview/?build='+process.env.GITHUB_SHA,{waitUntil:'domcontentloaded',timeout:60000});
+            const backup=await (await backupResponse).json();assert(Array.isArray(backup.records));
+            await fallback.waitForFunction(()=>Boolean(document.querySelector('#v5-weather-health')?.dataset.cacheState));
+            await fallback.waitForFunction(()=>document.querySelector('#v5-warning')?.dataset.warningStatus&&document.querySelector('#v5-warning')?.dataset.warningStatus!=='checking');
+            const selectedDate=await fallback.locator('input[type=date]').inputValue(),selectedPeriod=await fallback.locator('select').first().inputValue();
+            const target=selectedDate+'T'+(selectedPeriod==='sunrise'?'06:00':'18:00');
+            const compatible=Number.isFinite(backup.fetchedAt)&&backup.fetchedAt<=Date.now()&&Date.now()-backup.fetchedAt<24*3600000&&backup.records.some(p=>Object.values(p.models||{}).some(m=>m?.hourly?.time?.includes(target)));
+            if(compatible)await fallback.waitForFunction(()=>document.querySelector('#v5-weather-health')?.dataset.cacheState==='retained-independent');
+            else console.log('BLOCKED fallback heatmap: no compatible retained snapshot for selected event');
+            assert.notEqual(await fallback.locator('#v5-weather-health').getAttribute('data-cache-state'),'independent');
+            assert.notEqual(await fallback.locator('#v5-warning').getAttribute('data-warning-status'),'warning');
+            console.log('Worker failure static fallback safety PASS (injected transport error; no provider calls)',backup.fetchedAt);
+            await fallback.close();
           } finally {await browser.close();}
           JS
 
