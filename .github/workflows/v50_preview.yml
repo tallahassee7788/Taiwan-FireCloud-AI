@@ -25,7 +25,7 @@ jobs:
         with:
           node-version: '22'
       - name: Inspect real WRF GRIB metadata (bounded, no full download)
-        if: github.event_name != 'push' || !contains(github.event.head_commit.message, '[heatmap-display-only]') && !contains(github.event.head_commit.message, '[model-refresh-guard]')
+        if: github.event_name != 'push' || !contains(github.event.head_commit.message, '[heatmap-display-only]') && !contains(github.event.head_commit.message, '[model-refresh-guard]') && !contains(github.event.head_commit.message, '[warning-ui]')
         continue-on-error: true
         run: |
           python - <<'PY'
@@ -96,7 +96,7 @@ jobs:
           console.log('Worker offline contract, compression and prospective pairing PASS; live evidence separate');
           JS
       - name: CWA deduplication, freshness, cadence, bias and cache guard regression (offline)
-        run: node --test tests/preview_cwa.test.mjs tests/preview_history.test.mjs tests/preview_model_updates.test.mjs
+        run: node --test tests/preview_cwa.test.mjs tests/preview_history.test.mjs tests/preview_model_updates.test.mjs tests/preview_warning.test.mjs
       - name: Scheduled preview refresh guard regression (offline)
         run: |
           node --test backend/preview-worker/scheduled-refresh.test.mjs
@@ -426,7 +426,7 @@ jobs:
           s=p.read_text().replace("const map=L.map('map').setView([23.7,120.8],7);","""const map=L.map('map').setView([23.7,120.8],7);
           const mapV5=L.map('map-v5').setView(map.getCenter(),map.getZoom());
           L.tileLayer('https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png',{attribution:'&copy; OpenStreetMap contributors',maxZoom:18}).addTo(mapV5);
-          let v50Independent=null,v50IndependentBusy=false,v50Snapshot=null,v50Adapter=null,v50Screen=null,v50Curve=null,v50LowCloud=null,v50Selected=null,v50Popup=null,v50Latest=[],v50LastWeather=null,v50WeatherChecked=false;
+          let v50Independent=null,v50IndependentBusy=false,v50Snapshot=null,v50Adapter=null,v50Screen=null,v50Curve=null,v50LowCloud=null,v50Selected=null,v50Popup=null,v50Latest=[],v50LastWeather=null,v50WeatherChecked=false,v50WarningModule=null,v50WarningState=null;
           const v50HistoryReads=new Map(),v50Hour=3600000;
           const v50IsPastDate=()=>daySelect.value<new Date(Date.now()+8*v50Hour).toISOString().slice(0,10);
           const v50HistoryKey=()=>daySelect.value+'|'+period.value;
@@ -599,6 +599,7 @@ jobs:
             v50Snapshot={fetchedAt:fetched,source,sharedData:data,records:points.map(([lat,lon],i)=>({lat,lon,models:{shared_unattributed:data[i]}}))};
           }
           Promise.all([import('../backend/weather/preview_samples.mjs'),import('../backend/weather/preview_path_lookup.mjs'),import('../backend/weather/preview_shooting_curve.mjs')]).then(([mod,pathMod,curveMod])=>{v50Adapter=mod.previewSamples;v50LowCloud=mod.lowCloudResearchSignal;v50Screen=pathMod.cachedSolarScreen;v50Curve=curveMod.shootingCurve;syncV50SharedSnapshot();heat(latest);}).catch(e=>console.warn('V5 shared snapshot unavailable',e));
+          import('../backend/weather/preview_warning.mjs').then(mod=>{v50WarningModule=mod;if(Array.isArray(latest))heat(latest);}).catch(e=>{console.warn('V5 warning unavailable',e);v50WarningModule=false;renderV50Warning([]);});
           async function refreshV50Independent(){
             if(document.hidden||v50IndependentBusy)return;
             v50IndependentBusy=true;
@@ -613,6 +614,26 @@ jobs:
           refreshV50Independent();setInterval(refreshV50Independent,300000);
           document.addEventListener('visibilitychange',()=>{if(!document.hidden)refreshV50Independent();});
           let v50Offshore=null,v50OffshoreBusy=false;
+          function renderV50Warning(candidate){
+            const top=document.getElementById('v5-current-status');if(!top)return;
+            let el=document.getElementById('v5-warning');
+            if(!el){el=document.createElement('div');el.id='v5-warning';el.style.cssText='padding:6px 0;font-size:13px;line-height:1.4';top.after(el);}
+            if(!v50WarningModule){el.dataset.warningStatus=v50WarningModule===false?'unavailable':'checking';el.textContent=v50WarningModule===false?'預警資料檢查不可用（熱力圖不受影響）':'預警：檢查資料中';return;}
+            const result=v50WarningModule.evaluatePreviewWarning({date:daySelect.value,period:period.value,source:v50Snapshot?.source,fetchedAt:v50Snapshot?.fetchedAt,modelFetchedAt:v50Snapshot?.modelFetchedAt,candidates:candidate});
+            if(v50WarningState===null){try{v50WarningState=JSON.parse(localStorage.getItem('v50-preview-warnings-v1')||'{}');}catch{v50WarningState={};}}
+            const state=v50WarningModule.dedupePreviewWarning(result,v50WarningState);v50WarningState=state.state;
+            try{localStorage.setItem('v50-preview-warnings-v1',JSON.stringify(v50WarningState));}catch{}
+            el.dataset.warningStatus=result.status;el.dataset.announcement=String(state.announce);
+            el.style.color=result.status==='warning'?'#ffd3ab':'';
+            if(result.status==='warning'||result.status==='below-threshold'){
+              const confidence=result.confidence==='higher-input-support'?'較高（雙模式及完整獨立光路）':'有限（單模式或共用光路）';
+              el.textContent=(result.status==='warning'?'火燒雲預警（實驗）':'預警未達門檻')+'｜完整光路最高指數 '+result.score+'/100（非機率）｜可信度（資料支持）：'+confidence+'｜氣象 '+result.ageMinutes+' 分鐘前｜'+result.event.slice(11)+'／'+result.lat.toFixed(2)+', '+result.lon.toFixed(2)+(result.status==='warning'?'｜同一晨昏事件去重':'');
+            }else el.textContent='預警暫停：'+(result.status==='not-current'?'歷史／過期或非獨立氣象（不作即時預警）':'本時段未有完整有效的即時光路資料');
+            let announce=document.getElementById('v5-warning-live');
+            if(!announce){announce=document.createElement('span');announce.id='v5-warning-live';announce.setAttribute('aria-live','polite');announce.style.cssText='position:absolute;width:1px;height:1px;overflow:hidden;clip-path:inset(50%)';el.after(announce);}
+            if(state.announce)announce.textContent=el.textContent;
+            else if(result.status!=='warning')announce.textContent='';
+          }
           function v50OpticalSnapshot(){
             if(v50Replay())return v50Snapshot;
             const o=v50Offshore;
@@ -1067,7 +1088,7 @@ jobs:
             independentPathCoverage=paths.length?paths.reduce((a,p)=>a+(p?.independentCoverage||0),0)/paths.length:null;
             fullPaths=tx.filter(t=>t.kind==='800km').length;
             const results=v50Adapter(v50Snapshot,v50Latest.map((p,i)=>({lat:p.lat,lon:p.lon,time:p.event,transmission:tx[i].value})),v50SampleOptions());
-            candidate=results.flatMap((r,i)=>Number.isFinite(r.score)?[{...v50Latest[i],s:r.score,model:r.model,fusion:r.fusion,cwa:r.cwa,screenKind:tx[i].kind}]:[]);
+            candidate=results.flatMap((r,i)=>Number.isFinite(r.score)?[{...v50Latest[i],s:r.score,model:r.model,fusion:r.fusion,cwa:r.cwa,screenKind:tx[i].kind,independentPathCoverage:paths[i]?.independentCoverage??0}]:[]);
             independent=candidate.some(r=>['ecmwf_ifs','gfs_seamless'].includes(r.model));
             displayProxyCount=candidate.filter(p=>p.screenKind!=='800km').length;
             validScores=v50Replay()?0:candidate.filter(p=>p.screenKind==='800km'&&['ecmwf_ifs','gfs_seamless'].includes(p.model)).length;
@@ -1103,6 +1124,7 @@ jobs:
           }
           const heading=document.getElementById('v5-source');
           if(heading)heading.textContent=candidate.length?'V5.0 '+mode+(displayProxyCount?'｜遮蔽實驗代理':''):past?(historyPending?'V5.0 正在讀取歷史氣象':'V5.0 歷史資料不足'):v50WeatherChecked?'V5.0 本時段暫無有效氣象資料':'V5.0 等待獨立氣象資料';
+          renderV50Warning(candidate);
           heatV5(candidate);
           showV50Curve(v50Latest);
           if(v50Selected&&v50Popup?.isOpen())queueMicrotask(()=>showV50Popup(v50Selected));
@@ -1284,7 +1306,7 @@ jobs:
             if [ -d "frontend/$dir" ]; then cp -r "frontend/$dir" preview-dist/preview/; fi
           done
           echo 'Live model sample deferred: provider HTTP 429; no new API requests during UI deployment'
-          cp backend/weather/preview_model.mjs backend/weather/preview_cache.mjs backend/weather/preview_cloud_ray.mjs backend/weather/preview_samples.mjs backend/weather/preview_archive.mjs backend/weather/preview_solar_path.mjs backend/weather/preview_path_lookup.mjs backend/weather/preview_offshore_grid.mjs backend/weather/preview_satellite_motion.mjs backend/weather/preview_shooting_curve.mjs backend/weather/preview_cwa.mjs preview-dist/backend/weather/
+          cp backend/weather/preview_model.mjs backend/weather/preview_cache.mjs backend/weather/preview_cloud_ray.mjs backend/weather/preview_samples.mjs backend/weather/preview_archive.mjs backend/weather/preview_solar_path.mjs backend/weather/preview_path_lookup.mjs backend/weather/preview_offshore_grid.mjs backend/weather/preview_satellite_motion.mjs backend/weather/preview_shooting_curve.mjs backend/weather/preview_cwa.mjs backend/weather/preview_warning.mjs preview-dist/backend/weather/
           printf '<meta http-equiv="refresh" content="0;url=preview/">' > preview-dist/index.html
       - name: Preserve isolated weather snapshot
         env:
@@ -1641,9 +1663,11 @@ jobs:
               assert.ok(Array.isArray(independent.records)&&independent.records.length>0&&Number.isFinite(independent.fetchedAt),'Independent cached snapshot must load in browser');
               const fresh=independent.fetchedAt<=Date.now()&&Date.now()-independent.fetchedAt<=21600000;
               await page.waitForFunction(()=>Boolean(document.querySelector('#v5-weather-health')?.dataset.cacheState));
+              await page.waitForFunction(()=>document.querySelector('#v5-warning')?.dataset.warningStatus&&document.querySelector('#v5-warning')?.dataset.warningStatus!=='checking');
               if(fresh) {await page.waitForFunction(()=>Boolean(document.querySelector('#v5-weather-health')?.dataset.cacheState));if((await page.locator('#v5-weather-health').getAttribute('data-cache-state'))!=='independent')console.log('BLOCKED independent score availability; explicit fallback only');}
               else {
                 assert.notEqual(await page.locator('#v5-weather-health').getAttribute('data-cache-state'),'independent','Stale independent data must not be presented as current');
+                assert.notEqual(await page.locator('#v5-warning').getAttribute('data-warning-status'),'warning','Expired independent snapshot cannot trigger a warning');
                 console.log('BLOCKED live freshness; browser separately checks safe degradation, not live forecast acceptance');
               }
               await page.locator('#map .leaflet-map-pane').waitFor({state:'attached',timeout:30000});
@@ -1680,6 +1704,8 @@ jobs:
               const historical=await page.locator('#v5-weather-health').getAttribute('data-display-scores');
               assert.match(await page.locator('#v5-source').innerText(),/歷史/);
               assert.equal(await page.locator('#v5-weather-health').getAttribute('data-valid-scores'),'0','Replay is not live acceptance');
+              assert.equal(await page.locator('#v5-warning').getAttribute('data-warning-status'),'not-current','Historical heatmap never emits live warning');
+              assert.equal(await page.locator('#v5-warning').getAttribute('data-announcement'),'false','Historical warning remains silent');
               if(Number(historical)>0){assert.equal(await page.locator('#map-v5 .leaflet-overlay-pane img.leaflet-image-layer').count(),1);console.log('Historical single heatmap PASS',yesterday,viewport.width,'points',historical);}
               else console.log('BLOCKED historical heatmap: no valid archived input for',yesterday,viewport.width);
               await dateInput.fill(new Date(Date.now()+8*3600000).toISOString().slice(0,10));
