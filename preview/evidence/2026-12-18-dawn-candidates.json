@@ -52,6 +52,23 @@
       "verified": false,
       "trainingEligible": false,
       "formalEligibilityReason": "Sky obscured; cannot assign defensible fire-cloud grade from this frame."
+    },
+    {
+      "id": "dec18-chat-huayuan-060226",
+      "area": "華源曙光觀景台（台東縣）",
+      "observedAt": "2026-12-18T06:02:26+08:00",
+      "lat": 22.6549218,
+      "lon": 121.0203117,
+      "period": "sunrise",
+      "label": "point-negative",
+      "condition": "Mostly overcast grey sky at capture time; no conspicuous fire-cloud coloration in frame",
+      "source": "User-provided public webcam screenshot with timestamp",
+      "coordinateSource": "user-supplied",
+      "timePrecision": "second",
+      "metadataStatus": "user-confirmed-time-and-location",
+      "verified": false,
+      "trainingEligible": false,
+      "formalEligibilityReason": "Instantaneous visual candidate, not evidence that the whole sunrise event lacked fire clouds; formal review and paired prospective archive required."
     }
   ]
 }
