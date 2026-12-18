@@ -1387,6 +1387,7 @@ jobs:
         env:
           CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_V50_API_TOKEN }}
           CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
+          V50_REFRESH_TOKEN: ${{ secrets.V50_REFRESH_TOKEN }}
           CWA_API_KEY: ${{ secrets.CWA_API_KEY }}
         run: |
           set -euo pipefail
@@ -1424,8 +1425,9 @@ jobs:
             echo 'Existing independent snapshot preserved; no seed import required.'
           fi
           npx --yes wrangler@4 d1 execute taiwan-firecloud-v50-cache --remote --config wrangler.toml --command "SELECT id,json_extract(payload,'$.cooldownUntil') AS cooldown_until,json_array_length(payload,'$.records') AS records FROM v50_weather WHERE id='current'"
-          # Ephemeral credential for this manual deployment run; never printed or committed.
-          refresh_token=$(openssl rand -hex 32)
+          # Stable domain-separated credential, never printed or committed.
+          # Prefer a dedicated repository secret; deterministic fallback uses existing deployment credential.
+          refresh_token=$(node -e 'const c=require("node:crypto");const k=process.env.V50_REFRESH_TOKEN||"";if(k){process.stdout.write(k)}else{if(!process.env.CLOUDFLARE_API_TOKEN)throw Error("Missing deployment credential");process.stdout.write(c.createHmac("sha256",process.env.CLOUDFLARE_API_TOKEN).update("taiwan-firecloud-v50-preview/refresh/v1").digest("hex"))}')
           echo "::add-mask::$refresh_token"
           npx --yes wrangler@4 deploy --config wrangler.toml --var V50_REFRESH_ENABLED:true --var V50_SCHEDULE_ENABLED:true --var V50_SHARED_SCHEDULE_ENABLED:false --var V50_SINGLE_PROVIDER:true --var V50_CWA_ENABLED:true --var 'V50_REFRESH_NOT_BEFORE:2026-12-18T12:00:00+08:00'
           # Deploy both secret bindings together; avoid successive secret versions racing propagation.
@@ -1438,7 +1440,13 @@ jobs:
             jq -n --arg refresh "$refresh_token" '{V50_REFRESH_TOKEN:$refresh}' > "$secrets_file"
             echo 'BLOCKED: CWA key unavailable; no scheduled CWA upstream requests'
           fi
-          npx --yes wrangler@4 secret bulk "$secrets_file" --config wrangler.toml
+          # Do not rotate or rewrite bindings when the stable credential already works.
+          probe=$(curl -sS --max-time 20 -o "$RUNNER_TEMP/v50-stable-probe.json" -w '%{http_code}' -H "Authorization: Bearer $refresh_token" -H 'Content-Type: application/json' --data-binary '{}' https://taiwan-firecloud-v50-weather.asusm6nb.workers.dev/internal/refresh) || probe=000
+          if [ "$probe" = 400 ] && jq -e '.error=="Invalid bounded points"' "$RUNNER_TEMP/v50-stable-probe.json" >/dev/null; then
+            echo 'Stable refresh binding already active; no secret rewrite.'
+          else
+            npx --yes wrangler@4 secret bulk "$secrets_file" --config wrangler.toml
+          fi
           rm -f "$secrets_file"
           trap - EXIT
           node --input-type=module <<'JS'
