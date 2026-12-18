@@ -1102,6 +1102,14 @@ jobs:
             independentPathCoverage=paths.length?paths.reduce((a,p)=>a+(p?.independentCoverage||0),0)/paths.length:null;
             fullPaths=tx.filter(t=>t.kind==='800km').length;
             const results=v50Adapter(v50Snapshot,v50Latest.map((p,i)=>({lat:p.lat,lon:p.lon,time:p.event,transmission:tx[i].value})),v50SampleOptions());
+            // Display-only local weather index without remote attenuation; never formal path evidence.
+            const baseline=v50Adapter(v50Snapshot,v50Latest.map(p=>({lat:p.lat,lon:p.lon,time:p.event,transmission:1})),v50SampleOptions());
+            for(let i=0;i<results.length;i++){
+              if(!Number.isFinite(results[i].score)&&Number.isFinite(baseline[i]?.score)){
+                results[i]={...baseline[i],cwa:null};
+                tx[i]={value:null,kind:'local-weather-only'};
+              }
+            }
             candidate=results.flatMap((r,i)=>Number.isFinite(r.score)?[{...v50Latest[i],s:r.score,model:r.model,fusion:r.fusion,cwa:r.cwa,screenKind:tx[i].kind,independentPathCoverage:paths[i]?.independentCoverage??0}]:[]);
             independent=candidate.some(r=>['ecmwf_ifs','gfs_seamless'].includes(r.model));
             displayProxyCount=candidate.filter(p=>p.screenKind!=='800km').length;
@@ -1127,7 +1135,7 @@ jobs:
             health.dataset.mode=past?'historical':replay?'retained':'live';
             const age=Number.isFinite(v50Snapshot?.fetchedAt)?(Date.now()-v50Snapshot.fetchedAt)/v50Hour:null;
             const cooldown=v50LastWeather?.cooldownUntil>Date.now();
-            health.textContent=daySelect.value+' '+(period.value==='sunrise'?'晨間':'黃昏')+'｜'+mode+'｜氣象來源：'+sourceText+'｜有效顯示 '+candidate.length+'/'+v50Latest.length+' 點'+(age===null?'':'｜資料取得 '+fmt(v50Snapshot.fetchedAt)+'（'+age.toFixed(1)+' 小時前）')+(displayProxyCount?'｜部分遮蔽代理 '+displayProxyCount+' 點（不計正式800 km驗收）':'')+(pathCoverage===null?'':'｜800 km 光路覆蓋 '+Math.round(pathCoverage*100)+'%（獨立 '+Math.round((independentPathCoverage||0)*100)+'%）｜完整 '+fullPaths+'/'+v50Latest.length+' 條')+(cooldown?'｜API 冷卻至 '+fmt(v50LastWeather.cooldownUntil):'');
+            health.textContent=daySelect.value+' '+(period.value==='sunrise'?'晨間':'黃昏')+'｜'+mode+'｜氣象來源：'+sourceText+'｜有效顯示 '+candidate.length+'/'+v50Latest.length+' 點'+(age===null?'':'｜資料取得 '+fmt(v50Snapshot.fetchedAt)+'（'+age.toFixed(1)+' 小時前）')+(displayProxyCount?'｜基礎氣象／部分遮蔽代理 '+displayProxyCount+' 點（不計正式800 km驗收）':'')+(pathCoverage===null?'':'｜800 km 光路覆蓋 '+Math.round(pathCoverage*100)+'%（獨立 '+Math.round((independentPathCoverage||0)*100)+'%）｜完整 '+fullPaths+'/'+v50Latest.length+' 條')+(cooldown?'｜API 冷卻至 '+fmt(v50LastWeather.cooldownUntil):'');
             if(!candidate.length)health.textContent+=historyPending?'｜正在讀取已封存資料':'｜本日期時段資料不足（不繪製猜測值）';
             if(!v50Snapshot&&v50WeatherChecked)health.textContent+='｜上次獨立快取 '+fmt(v50LastWeather?.fetchedAt);
             if(v50Snapshot?.modelFetchedAt){const times=[['ECMWF','ecmwf_ifs'],['GFS','gfs_seamless']].map(([name,key])=>name+' '+fmt(v50Snapshot.modelFetchedAt[key]));health.textContent+='｜模型各自取得 '+times.join('／');}
@@ -1137,7 +1145,7 @@ jobs:
             top.textContent=v50WeatherChecked||past?health.textContent:'V5.0 正在讀取獨立氣象快取（不重新擷取 API）';
           }
           const heading=document.getElementById('v5-source');
-          if(heading)heading.textContent=candidate.length?'V5.0 '+mode+(displayProxyCount?'｜遮蔽實驗代理':''):past?(historyPending?'V5.0 正在讀取歷史氣象':'V5.0 歷史資料不足'):v50WeatherChecked?'V5.0 本時段暫無有效氣象資料':'V5.0 等待獨立氣象資料';
+          if(heading)heading.textContent=candidate.length?'V5.0 '+mode+(displayProxyCount?'｜含未完成遮蔽修正的基礎指數':''):past?(historyPending?'V5.0 正在讀取歷史氣象':'V5.0 歷史資料不足'):v50WeatherChecked?'V5.0 本時段暫無有效氣象資料':'V5.0 等待獨立氣象資料';
           renderV50Warning(candidate);
           heatV5(candidate);
           showV50Curve(v50Latest);
