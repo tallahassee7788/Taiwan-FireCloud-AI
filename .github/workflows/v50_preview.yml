@@ -437,6 +437,10 @@ jobs:
           function v50PathOptions(){return {maxAgeMs:v50Replay()?23*24*v50Hour:12*v50Hour,shared:v50SharedReady()?{points,data,fetched}:null};}
           function v50Transmission(p,path){
             if(Number.isFinite(path?.transmission))return {value:path.transmission,kind:'800km'};
+            for(const [key,kind] of [['auxiliary500','500km'],['core300','300km']]){
+              const tier=path?.tiers?.[key];
+              if(Number.isFinite(tier?.transmission)&&tier.independentCoverage===1)return {value:tier.transmission,kind};
+            }
             // Restore the original V5 experimental index when only the same target-time shared ray cache is available.
             // This is a visibly labelled display-only proxy, not complete 800 km acceptance evidence.
             const ms=Date.parse(p.event+'+08:00');
@@ -1101,6 +1105,8 @@ jobs:
             pathCoverage=paths.length?paths.reduce((a,p)=>a+(p?.coverage||0),0)/paths.length:null;
             independentPathCoverage=paths.length?paths.reduce((a,p)=>a+(p?.independentCoverage||0),0)/paths.length:null;
             fullPaths=tx.filter(t=>t.kind==='800km').length;
+            const tierSummary=[['core300',300],['auxiliary500',500],['extended800',800]].map(([key,km])=>km+' km 獨立覆蓋 '+Math.round(100*paths.reduce((sum,p)=>sum+(p?.tiers?.[key]?.independentCoverage||0),0)/Math.max(1,paths.length))+'%／完整 '+paths.filter(p=>p?.tiers?.[key]?.independentCoverage===1&&Number.isFinite(p?.tiers?.[key]?.transmission)).length+'/'+paths.length).join('｜');
+            document.getElementById('v5-weather-health')?.setAttribute('data-tier-summary',tierSummary);
             const results=v50Adapter(v50Snapshot,v50Latest.map((p,i)=>({lat:p.lat,lon:p.lon,time:p.event,transmission:tx[i].value})),v50SampleOptions());
             // Display-only local weather index without remote attenuation; never formal path evidence.
             const baseline=v50Adapter(v50Snapshot,v50Latest.map(p=>({lat:p.lat,lon:p.lon,time:p.event,transmission:1})),v50SampleOptions());
@@ -1139,6 +1145,7 @@ jobs:
             if(!candidate.length)health.textContent+=historyPending?'｜正在讀取已封存資料':'｜本日期時段資料不足（不繪製猜測值）';
             if(!v50Snapshot&&v50WeatherChecked)health.textContent+='｜上次獨立快取 '+fmt(v50LastWeather?.fetchedAt);
             if(v50Snapshot?.modelFetchedAt){const times=[['ECMWF','ecmwf_ifs'],['GFS','gfs_seamless']].map(([name,key])=>name+' '+fmt(v50Snapshot.modelFetchedAt[key]));health.textContent+='｜模型各自取得 '+times.join('／');}
+            health.textContent+='｜'+(health.dataset.tierSummary||'分段光路尚無資料');
             health.textContent+='｜CWA 影子修正 '+candidate.filter(p=>p.cwa?.count).length+' 點（未晉級）';
             let top=document.getElementById('v5-current-status');
             if(!top){top=document.createElement('div');top.id='v5-current-status';top.setAttribute('role','status');statusEl.after(top);statusEl.style.display='none';}
