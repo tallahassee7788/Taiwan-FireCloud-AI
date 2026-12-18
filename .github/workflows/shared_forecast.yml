@@ -1,16 +1,6 @@
 name: D1 V1.3 shared forecast cache
 on:
   workflow_dispatch:
-  schedule:
-    # Eligibility checks only: D1's 6-hour cooldown, Retry-After and quota guard still control real API calls.
-    - cron: '17,47 * * * *'
-  push:
-    branches: [main]
-    paths:
-      - '.github/workflows/shared_forecast.yml'
-      - 'backend/weather/shared_cache.mjs'
-      - 'backend/weather/capacity.mjs'
-      - 'backend/weather/retention.mjs'
 permissions:
   contents: write
 concurrency:
@@ -18,6 +8,7 @@ concurrency:
   cancel-in-progress: false
 jobs:
   refresh:
+    if: ${{ false }} # V5 cutover: legacy upstream disabled; source retained for rollback
     runs-on: ubuntu-latest
     timeout-minutes: 20
     steps:
