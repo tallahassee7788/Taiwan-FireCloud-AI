@@ -33,4 +33,16 @@ test('checksum, immutable D1 shadow artifact and stable feature backup (syntheti
  await assert.rejects(saveShadow(db,p,m+'different',{...report,modelSha256:createHash('sha256').update(m+'different').digest('hex')}),/conflict/);
  assert.equal(sql.prepare('SELECT COUNT(*) n FROM v50_shadow_models').get().n,1);
  await assert.rejects(restoreShadow({...row,sha256:'corrupt'},p),/integrity/);
+ // Rebuild the database from the protected artifact after weather eviction.
+ sql.exec("DELETE FROM v50_weather");
+ const retained=sql.prepare('SELECT * FROM v50_shadow_models').get();
+ assert.equal((await restoreShadow(retained,p)).modelText,m);
+ const rebuilt=new DatabaseSync(':memory:');
+ try {
+  rebuilt.exec(fs.readFileSync(new URL('./schema.sql',import.meta.url),'utf8'));
+  rebuilt.prepare('INSERT INTO v50_shadow_models(policy,dataset_sha256,model_sha256,data,original_bytes,compressed_bytes,sha256,created_at) VALUES(?,?,?,?,?,?,?,?)').run(retained.policy,retained.dataset_sha256,retained.model_sha256,retained.data,retained.original_bytes,retained.compressed_bytes,retained.sha256,retained.created_at);
+  const recovered=await restoreShadow(rebuilt.prepare('SELECT * FROM v50_shadow_models').get(),p);
+  assert.equal(recovered.modelText,m);assert.deepEqual(recovered.dataset,p);assert.deepEqual(recovered.report,report);
+ } finally {rebuilt.close();}
+
 });
