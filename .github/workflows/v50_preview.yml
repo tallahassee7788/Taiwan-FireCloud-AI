@@ -1344,7 +1344,17 @@ jobs:
           if ! jq -e '.status=="verified-storage-roundtrip-pass"' "$RUNNER_TEMP/v50-compression.json" >/dev/null; then
             echo "::warning::Independent compression not verified; final evidence gate remains mandatory"
           fi
-          curl --fail-with-body --max-time 60 -sS -H "Authorization: Bearer $refresh_token" -H 'Content-Type: application/json' --data-binary @"$RUNNER_TEMP/v50-reviewed.json" 'https://taiwan-firecloud-v50-weather.asusm6nb.workers.dev/internal/refresh?diagnostic=pairing' > "$RUNNER_TEMP/v50-pairs.json"
+          # Worker routes may briefly return 404 during deployment propagation.
+          for attempt in $(seq 1 12); do
+            pair_http=$(curl --max-time 60 -sS -o "$RUNNER_TEMP/v50-pairs.tmp" -w '%{http_code}' -H "Authorization: Bearer $refresh_token" -H 'Content-Type: application/json' --data-binary @"$RUNNER_TEMP/v50-reviewed.json" 'https://taiwan-firecloud-v50-weather.asusm6nb.workers.dev/internal/refresh?diagnostic=pairing') || exit 1
+            if [ "$pair_http" = 200 ]; then
+              jq -e '(.pairs|type=="array")' "$RUNNER_TEMP/v50-pairs.tmp" >/dev/null
+              mv "$RUNNER_TEMP/v50-pairs.tmp" "$RUNNER_TEMP/v50-pairs.json"
+              break
+            fi
+            if [ "$pair_http" != 404 ] || [ "$attempt" = 12 ]; then exit 1; fi
+            sleep 5
+          done
           jq '{status,archiveCount,observations,pairs:(.pairs|length),diagnostics}' "$RUNNER_TEMP/v50-pairs.json"
           # Explicit manual dispatch or a single authorized repair push; persisted Worker guards remain mandatory.
           if [ "false" = true ]; then
