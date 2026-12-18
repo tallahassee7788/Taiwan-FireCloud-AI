@@ -435,6 +435,20 @@ jobs:
           const v50SharedReady=()=>Number.isFinite(fetched)&&fetched<=Date.now()&&Date.now()-fetched<24*v50Hour&&Array.isArray(points)&&Array.isArray(data)&&points.length===data.length;
           function v50SampleOptions(){return {maxAgeMs:v50Replay()?23*24*v50Hour:12*v50Hour,cwaStations:v50Replay()?[]:fusionStations};}
           function v50PathOptions(){return {maxAgeMs:v50Replay()?23*24*v50Hour:12*v50Hour,shared:v50SharedReady()?{points,data,fetched}:null};}
+          function renderCountyRanking(candidate){
+            const cities=[['臺北市',25.04,121.56],['新北市',25.01,121.46],['基隆市',25.13,121.74],['桃園市',24.99,121.30],['新竹市',24.81,120.97],['新竹縣',24.84,121.01],['苗栗縣',24.56,120.82],['臺中市',24.15,120.67],['彰化縣',24.08,120.54],['南投縣',23.91,120.68],['雲林縣',23.71,120.54],['嘉義市',23.48,120.45],['嘉義縣',23.46,120.29],['臺南市',23.00,120.20],['高雄市',22.63,120.30],['屏東縣',22.67,120.49],['宜蘭縣',24.75,121.75],['花蓮縣',23.98,121.60],['臺東縣',22.76,121.15],['澎湖縣',23.57,119.58],['金門縣',24.43,118.32],['連江縣',26.16,119.95]];
+            let panel=document.getElementById('v50-county-ranking');
+            if(!panel){panel=document.createElement('section');panel.id='v50-county-ranking';panel.style.cssText='margin:16px 0;padding:14px;border:1px solid #555;border-radius:14px;min-width:0';mapV5.getContainer().after(panel);}
+            panel.replaceChildren();
+            const heading=document.createElement('h3');heading.textContent='全台22縣市火燒雲排行榜';panel.append(heading);
+            const sub=document.createElement('p');sub.textContent=daySelect.value+' '+(period.value==='sunrise'?'晨間':'黃昏')+'｜強度由高至低｜縣市代表點附近快取估計，非全縣平均；可信度未經校準';panel.append(sub);
+            const scroll=document.createElement('div');scroll.style.cssText='max-height:65vh;overflow-y:auto;overscroll-behavior:contain;touch-action:pan-y;-webkit-overflow-scrolling:touch';scroll.tabIndex=0;panel.append(scroll);
+            const rows=cities.map(([name,lat,lon])=>{let best=null,d=Infinity;for(const p of candidate){const km=111*Math.hypot(p.lat-lat,(p.lon-lon)*Math.cos(lat*Math.PI/180));if(km<d&&km<=50&&Number.isFinite(p.s)){best=p;d=km;}}return {name,best,d};}).sort((a,b)=>(b.best?.s??-1)-(a.best?.s??-1));
+            for(const [i,r] of rows.entries()){const p=r.best,card=document.createElement('article');card.style.cssText='padding:14px 4px;border-bottom:1px solid #555';const title=document.createElement('div');title.style.cssText='display:flex;justify-content:space-between;gap:12px;font-weight:bold;font-size:18px';const name=document.createElement('span');name.textContent=(i+1)+'　'+r.name;const score=document.createElement('span');score.textContent=p?Math.round(p.s)+' 分':'無資料';score.style.color=p&&p.s>=80?'#f47b52':'#e8b64e';title.append(name,score);card.append(title);
+              const bar=document.createElement('progress');bar.max=100;bar.value=p?Math.max(0,Math.min(100,p.s)):0;bar.style.cssText='width:100%;accent-color:'+score.style.color;card.append(bar);
+              const detail=document.createElement('div');const path=p?.screenKind||'unknown';const label=({'800km':'800 km','500km':'500 km','300km':'300 km','shared-300km-proxy':'300 km 共用代理','fixed-layer-proxy':'固定雲層代理','local-weather-only':'未完成遮蔽'})[path]||'無資料';detail.textContent='預測可信度：'+(!p?'無資料':v50Replay()?'歷史／備援，未校準':path==='800km'&&p.independentPathCoverage===1?'資料支持較完整，未校準':'資料有限，未校準')+'｜太陽光路：'+label;card.append(detail);
+              const reason=document.createElement('p');reason.textContent=p?'預測原因：附近 '+r.d.toFixed(0)+' km 快取的氣象指數'+(p.s>=60?'較高':p.s>=30?'中等':'較低')+'；'+(path==='local-weather-only'?'尚未完成遠方雲層遮蔽修正。':'依現有雲層與光路資料估計。'):'預測原因：50 km 內沒有有效快取，不推測分數。';card.append(reason);scroll.append(card);}
+          }
           function v50Transmission(p,path){
             if(Number.isFinite(path?.transmission))return {value:path.transmission,kind:'800km'};
             for(const [key,kind] of [['auxiliary500','500km'],['core300','300km']]){
@@ -1155,6 +1169,7 @@ jobs:
           if(heading)heading.textContent=candidate.length?'V5.0 '+mode+(displayProxyCount?'｜含未完成遮蔽修正的基礎指數':''):past?(historyPending?'V5.0 正在讀取歷史氣象':'V5.0 歷史資料不足'):v50WeatherChecked?'V5.0 本時段暫無有效氣象資料':'V5.0 等待獨立氣象資料';
           renderV50Warning(candidate);
           heatV5(candidate);
+          renderCountyRanking(candidate);
           showV50Curve(v50Latest);
           if(v50Selected&&v50Popup?.isOpen())queueMicrotask(()=>showV50Popup(v50Selected));
           const summary=document.getElementById('v5-difference');if(summary)summary.textContent='';
