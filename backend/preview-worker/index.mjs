@@ -2,6 +2,7 @@
 import {collectPreview} from '../weather/preview_cache.mjs';
 import {storeCompressedSnapshot,encodeSnapshot,decodeSnapshot} from './compression.mjs';
 import {archiveCurrent,pairArchived} from './forecast-evidence.mjs';
+import {readHistory} from './history.mjs';
 import {cwaDue,refreshCwaDataset,readCwaCache} from '../weather/preview_cwa.mjs';
 export default {
  async scheduled(controller,env,ctx){ctx.waitUntil((async()=>{
@@ -38,8 +39,15 @@ export default {
    if(env.V50_REFRESH_ENABLED!=='true')return Response.json({status:'disabled'},{status:503});
    try{return Response.json(await refreshLocked(env,points));}catch(e){console.error('Preview refresh failed',e);return Response.json({status:'error',stage:e.stage||'refresh',message:String(e.message||e).slice(0,300)},{status:500});}
   }
-  if(request.method!=='GET'||!['/health','/weather/v50.json','/weather/offshore.json','/weather/cwa.json'].includes(url.pathname))return new Response('Not found',{status:404});
+  if(request.method!=='GET'||!['/health','/weather/v50.json','/weather/offshore.json','/weather/cwa.json','/weather/history.json'].includes(url.pathname))return new Response('Not found',{status:404});
   if(!env.V50_CACHE)return Response.json({ready:false,reason:'Independent cache binding missing'},{status:503});
+  if(url.pathname==='/weather/history.json'){
+   const headers={'Access-Control-Allow-Origin':'https://taiwan-firecloud-v50-preview.pages.dev','Cache-Control':'no-store'};
+   try{
+    const result=await readHistory(env.V50_CACHE,url.searchParams.get('date'),url.searchParams.get('period'));
+    return Response.json(result,{headers,status:result.status==='invalid-date-or-period'?400:200});
+   }catch{return Response.json({status:'history-unavailable',providerCalls:0},{headers,status:503});}
+  }
   if(url.pathname==='/weather/cwa.json'){
    try{return Response.json({...await readCwaCache(env.V50_CACHE),configured:env.V50_CWA_ENABLED==='true'&&Boolean(env.CWA_API_KEY)},{headers:{'Access-Control-Allow-Origin':'https://taiwan-firecloud-v50-preview.pages.dev','Cache-Control':'no-store'}});}
    catch{return Response.json({status:'unavailable',stations:[],datasets:{},configured:false},{status:503,headers:{'Access-Control-Allow-Origin':'https://taiwan-firecloud-v50-preview.pages.dev','Cache-Control':'no-store'}});}
