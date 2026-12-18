@@ -103,6 +103,23 @@
       "verified": false,
       "trainingEligible": false,
       "formalEligibilityReason": "Instantaneous visual candidate, not a verified whole-event negative; requires reviewed label and prospective archive pairing."
+    },
+    {
+      "id": "dec18-chat-liyushan-0641",
+      "area": "鯉魚山（台東市）",
+      "observedAt": "2026-12-18T06:41:00+08:00",
+      "lat": 22.7554342,
+      "lon": 121.13153,
+      "period": "sunrise",
+      "label": "point-negative",
+      "condition": "Extensive blue-grey cloud cover and narrow bright horizon gaps; no conspicuous red or orange illuminated clouds at capture time",
+      "source": "User-provided public webcam screenshot with timestamp; minute legible, seconds not relied upon",
+      "coordinateSource": "user-supplied",
+      "timePrecision": "minute",
+      "metadataStatus": "user-confirmed-time-and-location",
+      "verified": false,
+      "trainingEligible": false,
+      "formalEligibilityReason": "Instantaneous visual candidate, not a verified whole-event negative; requires reviewed label and prospective archive pairing."
     }
   ]
 }
