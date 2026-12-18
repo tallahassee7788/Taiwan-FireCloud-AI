@@ -87,9 +87,24 @@ for(let day=1;day<=12;day++){
 }
 const future={...obs[11],observedAt:Date.parse('2026-12-16T06:00+08:00')};
 let loads=0;
-const mock={prepare(sql){return {bind(...args){return {async all(){if(sql.startsWith('SELECT fetched_at'))return {results:hist.map(({fetched_at,available_at,sha256})=>({fetched_at,available_at,sha256}))};assert(args.length<=8);loads++;return {results:hist.filter(r=>args.includes(r.fetched_at))};}};}};}};
+// The feature table is distinct from the bounded source archive; only archive reads count against the batch guard.
+const durable=new Map();
+const mock={prepare(sql){
+ let args=[];
+ const q={bind(...values){args=values;return q;},async all(){
+  if(sql.startsWith('SELECT fetched_at'))return {results:hist.map(({fetched_at,available_at,sha256})=>({fetched_at,available_at,sha256}))};
+  if(sql.startsWith('SELECT * FROM v50_reviewed_features'))return {results:args.map(k=>durable.get(k)).filter(Boolean)};
+  if(sql.startsWith('SELECT id FROM v50_weather'))return {results:[{id:'current'}],meta:{size_after:100000}};
+  assert(sql.startsWith('SELECT * FROM v50_forecast_evidence'));assert(args.length<=8);loads++;
+  return {results:hist.filter(r=>args.includes(r.fetched_at))};
+ },async run(){
+  assert(sql.startsWith('INSERT INTO v50_reviewed_features'));
+  for(const p of JSON.parse(args[1]))if(!durable.has(p.id))durable.set(p.id,{id:p.id,archive_sha256:p.archiveSha256,data:p.data,original_bytes:p.originalBytes,compressed_bytes:p.compressedBytes,sha256:p.sha256});
+  return {meta:{changes:durable.size}};
+ }};return q;
+}};
 const audit=await pairArchived(mock,[...obs,obs[0],future,{...obs[0],lat:24.5},{...obs[0],lat:24.1,verified:false}],Date.parse('2026-12-16T08:00+08:00'));
-assert.equal(audit.pairs.length,12);assert.equal(loads,2);assert.equal(audit.diagnostics.noProspectiveArchive,1);assert.equal(audit.diagnostics.noCompatibleGridHourOrBlend,1);assert.equal(audit.diagnostics.invalidOrUnverified,1);
+assert.equal(audit.pairs.length,12);assert.equal(loads,2);assert.equal(durable.size,12);assert.equal(audit.diagnostics.durableReviewedFeatures,12);assert.equal(audit.diagnostics.noProspectiveArchive,1);assert.equal(audit.diagnostics.noCompatibleGridHourOrBlend,1);assert.equal(audit.diagnostics.invalidOrUnverified,1);
 assert.equal(new Set(audit.pairs.map(r=>new Date(r.observedAt).toISOString().slice(0,10))).size,12);
 console.log('Prospective retention and bounded archive matching PASS (synthetic only)');
 
