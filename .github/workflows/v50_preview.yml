@@ -1182,13 +1182,15 @@ jobs:
           statusEl.style.setProperty('display','none','important');
           legend.innerHTML='<div style="height:12px;border-radius:6px;background:linear-gradient(90deg,#55d68b 0%,#55d68b 30%,#f5c451 30%,#f5c451 60%,#ff6666 60%,#ff6666 100%)"></div><div style="display:flex;justify-content:space-between"><span>0–29 低</span><span>30–59 中</span><span>60–100 高</span></div>';
           color.closest('label')?.style.setProperty('display','none','important');
+          if(gps.parentElement===panel||panel.contains(gps)||gps.parentElement===toolsRow)toolsRow.before(gps);
+          const settingsGrid=panel.querySelector('.heat-settings-grid');if(settingsGrid){settingsGrid.style.gridTemplateColumns='minmax(0,1fr)';for(const label of settingsGrid.querySelectorAll('label'))label.style.gridColumn='1 / -1';for(const input of settingsGrid.querySelectorAll('input[type=range]'))input.style.width='100%';}
           if(heading){heading.dataset.weatherSource='氣象來源：'+sourceText;statusEl.dispatchEvent(new Event('v5-source-update'));const shortStatus=Array.from(document.querySelectorAll('div,p,span')).find(el=>el.childElementCount===0&&el.textContent.trim()==='使用備援氣象資料');if(shortStatus)shortStatus.textContent=heading.dataset.weatherSource;}
 
           if(heading&&candidate.length)heading.textContent='氣象來源：'+sourceText+(past?'｜歷史回顧（非即時預報）':replay?'｜上次快取（非即時預報）':'');
           renderV50Warning(candidate);
           const supported=candidate.filter(p=>['300km','500km','800km'].includes(p.screenKind)&&p.independentPathCoverage===1);
           heatV5(candidate.map(p=>({...p,displaySupport:!v50Replay()&&supported.includes(p)?1:p.screenKind==='local-weather-only'?.32:.55})));
-          if(heading&&supported.length<candidate.length)heading.textContent+='｜淡色＝基礎／代理指數（非正式預測）；深色＝光路資料支持較完整';
+          if(heading&&candidate.length)heading.textContent+='｜紅 ≥60、黃 30–59、綠 0–29';
           renderCountyRanking(candidate);
           showV50Curve(v50Latest);
           if(v50Selected&&v50Popup?.isOpen())queueMicrotask(()=>showV50Popup(v50Selected));
