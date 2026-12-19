@@ -575,7 +575,18 @@ aiPanel.before(fusionControl,cwaHealth,validationPanel,multiPanel);
 const aiForm=aiPanel.querySelector('form'), aiMsg=aiPanel.querySelector('[role=status]'), aiKey='firecloud-observations-v1';let aiRows=[];try{const v=JSON.parse(localStorage.getItem(aiKey)||'[]');if(Array.isArray(v))aiRows=v;}catch{aiMsg.textContent='無法讀取舊樣本';}
 function aiCount(){aiPanel.querySelector('[data-count]').textContent='本機樣本：'+aiRows.length+' 筆｜已配對氣象：'+aiRows.filter(x=>x.weather_features).length+' 筆｜人工已驗證：'+aiRows.filter(x=>x.verified===true).length+' 筆';if(aiPanel.querySelector('[data-dataset]'))datasetRefresh();if(aiPanel.querySelector('[data-training-count]'))updateTrainingCount();}aiCount();const obsDate=aiForm.elements.obsDate,obsHour=aiForm.elements.obsHour,obsMinute=aiForm.elements.obsMinute;for(const [el,n] of [[obsHour,24],[obsMinute,60]]){for(let i=0;i<n;i++){const v=String(i).padStart(2,'0');el.add(new Option(v,v));}}function syncObserved(){aiForm.elements.observed.value=obsDate.value+'T'+obsHour.value+':'+obsMinute.value;}function setObserved(ms){const t=new Date(ms+28800000).toISOString();obsDate.value=t.slice(0,10);obsHour.value=t.slice(11,13);obsMinute.value=t.slice(14,16);syncObserved();}for(const el of [obsHour,obsMinute])el.prepend(new Option('請選擇',''));
 for(const el of [obsDate,obsHour,obsMinute])el.addEventListener('change',syncObserved);
-obsHour.addEventListener('change',()=>{if(obsHour.value&&!aiForm.elements.period.value)aiForm.elements.period.value=Number(obsHour.value)<12?'sunrise':'sunset'});setObserved(Date.now());aiForm.elements.period.value=period.value;
+function inferReportPeriod(){
+ if(obsHour.value)aiForm.elements.period.value=Number(obsHour.value)<12?'sunrise':'sunset';
+}
+function startReportClock(){setObserved(Date.now());inferReportPeriod()}
+obsHour.addEventListener('change',inferReportPeriod);
+startReportClock();
+aiPanel.addEventListener('toggle',()=>{
+ if(aiPanel.open&&!photoInput.files.length&&!aiSaving&&!reportEdited)startReportClock();
+});
+let reportEdited=false;
+aiForm.addEventListener('input',()=>{reportEdited=true});
+aiForm.addEventListener('change',()=>{reportEdited=true});
 aiPanel.querySelector('[data-action=location]').onclick=()=>{const a=aiForm.elements.lat,b=aiForm.elements.lon;if(!a.value.trim()||!b.value.trim()||!a.checkValidity()||!b.checkValidity()){aiMsg.textContent='請輸入有效的經緯度';return;}const ll=L.latLng(Number(a.value),Number(b.value));selected=ll;map.setView(ll,Math.max(map.getZoom(),10));inspect(ll);aiMsg.textContent='已定位至輸入座標，原始經緯度保持不變';};
 aiPanel.querySelector('[data-action=from-map]').onclick=()=>{if(!selected){aiMsg.textContent='請先點選地圖位置';return;}if((aiForm.elements.lat.value||aiForm.elements.lon.value)&&!confirm('以目前地圖選點取代已輸入的經緯度？'))return;aiForm.elements.lat.value=String(selected.lat);aiForm.elements.lon.value=String(selected.lng);aiMsg.textContent='已帶入地圖選點';};
 let photoColor=null,photoCanvas=null,photoMeta=null,photoThumb=null,photoBusy=false,photoSeq=0,aiSaving=false;
@@ -618,7 +629,7 @@ function clearAnalysis(){
 function clearSavedReport(){
  ++photoSeq;photoBusy=false;gradeEdited=false;aiForm.reset();
  for(const name of ['photo','obsDate','obsHour','obsMinute','observed','period','lat','lon','grade','note'])aiForm.elements[name].value='';
- crop.value='60';clearAnalysis();
+ crop.value='60';clearAnalysis();reportEdited=false;startReportClock();
 }
 clearFailed.onclick=()=>{++photoSeq;photoInput.value='';photoBusy=false;clearAnalysis();aiForm.querySelector('[type=submit]').disabled=aiSaving};
 async function readPhoto(file){
@@ -747,7 +758,21 @@ function installPhotoReview(){
  const box=document.createElement('details');
  box.style.cssText='margin:12px 0;padding:12px;border:1px solid #64748b;border-radius:10px;overflow-wrap:anywhere';
  box.innerHTML='<summary>跨裝置人工核對</summary><form><label>管理授權碼<input type="password" autocomplete="current-password" required></label><p>登入後，這個瀏覽器的新舊回報會同步到預覽資料庫，包含壓縮照片、拍攝位置和備註。請只在自己的裝置登入。</p><button>登入並同步</button></form><p role="status"></p><div hidden><button type="button">同步待核對</button><button type="button">已核實紀錄</button><button type="button">登出</button><section></section></div>';
- aiForm.before(box);
+ const importButton=document.createElement('button'),importStatus=document.createElement('p');
+ importButton.type='button';importButton.textContent='匯入樣本（JSON）';
+ importStatus.setAttribute('role','status');
+ const picker=dataset.querySelector('[data-import]'),importRows=picker.onchange;
+ importButton.onclick=()=>picker.click();
+ picker.onchange=async e=>{
+  const count=aiRows.length;
+  importButton.disabled=true;
+  try{
+   await importRows(e);
+   importStatus.textContent=dsMsg.textContent;
+   if(session&&aiRows.length>count){if(busy)again=true;else sync.click()}
+  }finally{importButton.disabled=false}
+ };
+ aiForm.before(importButton,importStatus,box);
  central.hidden=true;adminPanel.hidden=true;
  const intro=aiPanel.querySelector(':scope > p');
  if(intro)intro.textContent='未登入時只存本機。登入人工核對後，可在手機和電腦查看同一批回報。';
@@ -761,7 +786,7 @@ function installPhotoReview(){
   const res=await fetch('https://taiwan-firecloud-v50-weather.asusm6nb.workers.dev/weather/photo-review?action='+action,{
    method:'POST',redirect:'error',cache:'no-store',headers:{Authorization:'Bearer '+token,'Content-Type':'application/json'},body:JSON.stringify(data),signal:AbortSignal.timeout(15000)});
   if(res.status===401){clear();throw Error('請確認管理授權碼或重新登入')}
-  if(res.status===503){const body=await res.json().catch(()=>({}));throw Error(body.error==='auth-unavailable'?'管理授權服務暫時無法連線，請稍後再登入。':'核對資料庫暫時無法使用，請稍後再試。')}
+  if(res.status===503){const body=await res.json().catch(()=>({}));throw Error(body.error==='auth-unavailable'?'管理授權暫時無法使用（'+(body.reason||'連線失敗')+'），本機樣本仍保留。':'核對資料庫暫時無法使用，請稍後再試。')}
   if(res.status===409)throw Error('資料已變更，請重新同步');
   if(!res.ok)throw Error('無法同步，請稍後重試');
   return res.json();

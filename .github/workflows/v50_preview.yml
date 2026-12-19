@@ -2074,6 +2074,7 @@ jobs:
               const reportForm=page.locator('form').filter({has:page.locator('input[name="obsDate"]')});
               await reportForm.evaluate(form=>form.closest('details').open=true);
               const reportPanel=page.locator('details').filter({has:reportForm}).filter({has:page.locator('[data-report-tools]')});
+              assert(await page.getByRole('button',{name:'匯入樣本（JSON）'}).isVisible());
               assert.equal(await reportForm.locator('button:visible').count(),2,'Only map selection and saving belong in the main report form');
               assert.equal(await reportForm.locator('[name="note"]').isVisible(),false);
               const tools=reportPanel.locator('[data-report-tools]');
@@ -2117,7 +2118,10 @@ jobs:
                 await form.locator('[name="grade"]').selectOption('3');
                 await form.getByRole('button',{name:'儲存實況樣本'}).click();
                 await page.getByText('實況已儲存｜已配對拍攝前的 V5 預報，待人工審核',{exact:true}).waitFor();
-                for(const field of ['obsDate','obsHour','obsMinute','period','lat','lon','grade','note','photo']){
+                for(const field of ['obsDate','obsHour','obsMinute','period']){
+                  assert(await form.locator('[name="'+field+'"]').inputValue(),'Missing default '+field);
+                }
+                for(const field of ['lat','lon','grade','note','photo']){
                   assert.equal(await form.locator('[name="'+field+'"]').inputValue(),'','Saved form must clear '+field);
                 }
                 await form.locator('[name="obsDate"]').fill(new Date(Date.now()-86400000+28800000).toISOString().slice(0,10));

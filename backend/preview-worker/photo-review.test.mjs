@@ -7,6 +7,7 @@ sql.exec(readFileSync(new URL('./schema.sql',import.meta.url),'utf8'));
 const db={prepare(q){const s=sql.prepare(q);let args=[];return {bind(...a){args=a;return this},first(){return s.get(...args)},all(){return {results:s.all(...args)}},run(){return s.run(...args)}}},batch:a=>a.map(s=>s.run())};
 const pass=crypto.randomUUID(),origin='https://taiwan-firecloud-v50-preview.pages.dev';
 globalThis.fetch=async(url,o)=>{
+ assert.equal(o.redirect,'manual');
  assert.equal(url,'https://taiwan-firecloud-reports.asusm6nb.workers.dev/admin/reports?action=stats');
  return Response.json({rows:[]},{status:o.headers.Authorization==='Bearer '+pass?200:401});
 };
@@ -15,6 +16,14 @@ const call=async(...args)=>{const r=await send(...args);assert.equal(r.status,20
 assert.equal((await send('login',pass,{},'https://other.test')).status,403);
 assert.equal((await send('login',crypto.randomUUID())).status,401);
 assert.equal((await send('list',pass)).status,401);
+const service=globalThis.fetch;
+for(const status of [302,503,200]){
+ globalThis.fetch=async()=>Response.json({},{status});
+ const failed=await send('login',pass);
+ assert.equal(failed.status,503);
+ assert.equal((await failed.json()).reason,status===200?'response':'service');
+}
+globalThis.fetch=service;
 const mobile=(await call('login',pass)).session,pc=(await call('login',pass)).session;
 const row={id:'a',observed_at:'2026-12-18T17:00+08:00',latitude:24,longitude:121,period:'sunset',grade:2,note:'雲',verified:true,photo_color_features:{color_index:33}};
 const data={row,thumbnail:'data:image/jpeg;base64,/9j/2Q=='};

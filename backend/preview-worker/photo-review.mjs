@@ -58,7 +58,10 @@ export async function photoReview(req,env){
   if(!/^Bearer [!-~]{32,512}$/.test(auth))return reply({},401);
   if(action==='login'){
    let valid;
-   try{valid=await authenticate(auth,env)}catch{return reply({error:'auth-unavailable'},503)}
+   try{valid=await authenticate(auth,env)}catch(err){
+    const reason=['binding','service','response','timeout'].includes(err.message)?err.message:'connection';
+    return reply({error:'auth-unavailable',reason},503)
+   }
    if(!valid)return reply({},401);
    const session=crypto.randomUUID()+crypto.randomUUID();
    await db.batch([db.prepare('DELETE FROM v50_review_sessions WHERE expires<=?').bind(now),
@@ -99,10 +102,14 @@ export async function photoReview(req,env){
 // Reuse existing admin validation via its read-only statistics operation.
 // Only forward to the fixed admin URL. Never return stats or store the credential.
 async function authenticate(auth,env){
+ if(!env.REPORTS_AUTH?.fetch)throw Error('binding');
+ const signal=AbortSignal.timeout(8000);
  const response=await env.REPORTS_AUTH.fetch('https://taiwan-firecloud-reports.asusm6nb.workers.dev/admin/reports?action=stats',{
   method:'POST',headers:{Authorization:auth,'Content-Type':'application/json'},body:'{}',
-  redirect:'error',signal:AbortSignal.timeout(8000)});
+  redirect:'manual',signal}).catch(err=>{throw signal.aborted?Error('timeout'):err});
  if(response.status===401)return false;
- if(!response.ok)throw Error('Admin service unavailable');
- return Array.isArray((await response.json()).rows);
+ if(response.status!==200)throw Error('service');
+ const result=await response.json().catch(()=>null);
+ if(!Array.isArray(result?.rows))throw Error('response');
+ return true;
 }
