@@ -807,8 +807,14 @@ jobs:
           old="const bands=cloudBands(p),score=cloudPotential(p,bands,sg);"
           assert old in s
           s=s.replace(old,"const bands=cloudBands(p),score=ecCloudFusion(p,bands,sg,p===valley?low:main,time);")
-          helper="""function ecCloudFusion(rows,bands,g,d,time){
-          if(!d||!Number.isFinite(g)||!Number.isFinite(d.elevation)||d.elevation>=g)return null;
+          helper="""function ecCloudHeightEvidence(bands,g){
+          if(!Number.isFinite(g))return 'unknown';
+          const layers=bands.filter(b=>Number.isFinite(b.base)&&Number.isFinite(b.top)&&b.base<b.top);
+          if(layers.some(b=>b.base<=g&&b.top>=g))return 'observer-in-layer';
+          return layers.some(b=>b.top<g)?'below-observer':'unknown';
+          }
+          function ecCloudFusion(rows,bands,g,d,time){
+          if(!d||!Number.isFinite(g)||!Number.isFinite(d.elevation)||d.elevation>=g||ecCloudHeightEvidence(bands,g)!=='below-observer')return null;
           const h=d.hourly,i=h.time.indexOf(time);if(i<0)return null;
           const v=k=>h[k]?.[i], clamp=x=>Math.max(0,Math.min(100,x));
           const low=rows.filter(r=>r.z<g&&Number.isFinite(r.rh));
@@ -850,6 +856,10 @@ jobs:
           s=s.replace("'雲頂 '+Math.round(b.top)","(b.estimated?'推估雲頂 ':'候選雲頂 ')+Math.round(b.top)")
           s=s.replace("'雲底 '+Math.round(b.base)","(b.estimated?'推估雲底 ':'候選雲底 ')+Math.round(b.base)")
           s=s.replace("!same?'兩模式有差異，先觀望':advice[grade(known[0].score)]","!same?'兩模式有差異，先觀望':!known[0].bands.length?'高度未知，先確認即時雲況，不建議僅憑指數出發':known[0].bands.some(b=>b.estimated)?'低可信度高度推估，先確認即時雲況':advice[grade(known[0].score)]")
+          s=s.replace('return {name,score,bands:bands.filter','return {name,score,heightEvidence:ecCloudHeightEvidence(bands,sg),bands:bands.filter',1)
+          s=s.replace("(!complete?'資料不足':same?labels","(!complete?(results.some(r=>r.heightEvidence==='observer-in-layer')?'拍攝點可能在雲霧中':results.every(r=>r.heightEvidence==='unknown')?'雲海高度待確認':'資料不足'):same?labels",1)
+          s=s.replace("!complete?'先確認即時雲況，暫不判定'","!complete?(results.some(r=>r.heightEvidence==='observer-in-layer')?'可能遇到霧或拍攝點在雲層內，請先看即時影像':'先確認即時雲況，暫不判定')",1)
+          assert '拍攝點可能在雲霧中' in s
           s=s.replace("line('拍攝點高於候選雲頂：'", "line('高度可信度：'+(r.bands.length?(r.bands.some(b=>b.estimated)?'低（地面露點及濕層界線推估）':'候選濕層，未經實況驗證'):'未知'));line('雲海厚度：'+(r.bands.length?r.bands.map(b=>Math.round(b.top-b.base)+' m').join('；'):'未知'));line('拍攝點高於候選雲頂：'")
           assert 'function ecHeightBands' in s
           # Remember valid typed coordinates separately from map selections.
@@ -1548,6 +1558,23 @@ jobs:
           p.write_text(s)
           PY
           node --check preview-dist/preview/app.js
+          node --input-type=module <<'JS'
+          import assert from 'node:assert/strict';
+          import fs from 'node:fs';
+          const s=fs.readFileSync('preview-dist/preview/app.js','utf8');
+          const start=s.indexOf('function ecCloudHeightEvidence('),end=s.indexOf('function ecHeightBands(',start);
+          assert(start>=0&&end>start);
+          const {ecCloudFusion,ecCloudHeightEvidence}=Function('inversionBands',s.slice(start,end)+';return {ecCloudFusion,ecCloudHeightEvidence};')(()=>[]);
+          const time='2026-12-19T06:00';
+          const valley={elevation:400,hourly:{time:[time],relative_humidity_2m:[99],cloud_cover_low:[99],temperature_2m:[18],dew_point_2m:[18],wind_speed_10m:[1]}};
+          const rows=[{z:500,rh:98},{z:800,rh:97}];
+          assert.equal(ecCloudFusion(rows,[],1200,valley,time),null,'Saturated valley with unknown cloud top cannot score as a cloud sea');
+          assert.equal(ecCloudHeightEvidence([{base:900,top:1300}],1200),'observer-in-layer');
+          assert.equal(ecCloudFusion(rows,[{base:500,top:800},{base:900,top:1300}],1200,valley,time),null,'A lower layer cannot outweigh fog at the camera altitude');
+          assert.equal(ecCloudFusion(rows,[{base:1300,top:1450}],1200,valley,time),null,'Cloud above the camera cannot be treated as cloud sea');
+          assert(Number.isFinite(ecCloudFusion(rows,[{base:500,top:800}],1200,valley,time)),'A bounded lower layer can still be evaluated');
+          console.log('Cloud-sea height and camera-in-fog regressions PASS');
+          JS
           for dir in weather satellite terrain; do
             if [ -d "frontend/$dir" ]; then cp -r "frontend/$dir" preview-dist/preview/; fi
           done
