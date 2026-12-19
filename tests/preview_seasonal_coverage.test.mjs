@@ -1,7 +1,7 @@
 import fs from 'node:fs';
 import assert from 'node:assert/strict';
 import {coverageGrid,seasonalCoverageGrid,coveragePlanMetrics} from '../backend/weather/preview_offshore_grid.mjs';
-import {screenSolarPath,solarPath} from '../backend/weather/preview_solar_path.mjs';
+import {effectiveSolarPath,screenSolarPath,solarPath} from '../backend/weather/preview_solar_path.mjs';
 import {lowCloudResearchSignal,fields} from '../backend/weather/preview_model.mjs';
 import {collectPreview} from '../backend/weather/preview_cache.mjs';
 const e=JSON.parse(fs.readFileSync(new URL('../preview/evidence/offshore-plan-2026-12-16.json',import.meta.url)));
@@ -46,3 +46,15 @@ const wrong=await collectPreview([[24,121]],{now:200000000,fetcher:async()=>({ok
 assert.equal(wrong.records.length,0);
 const wrongTime=await collectPreview([[24,121]],{now:200000000,fetcher:async()=>({ok:true,status:200,json:async()=>({...oldRow,utc_offset_seconds:0})})});
 assert.equal(wrongTime.records.length,0);
+
+const effective=effectiveSolarPath(path,0,0);
+assert.equal(effective.distanceM,500000);
+assert.equal(effective.samples.length,8);
+assert.equal(effectiveSolarPath(path,0,3000).distanceM,500000);
+assert.equal(effectiveSolarPath(path,3,0).distanceM,300000);
+assert.equal(effectiveSolarPath(path,-1,3000).distanceM,600000);
+assert.equal(effectiveSolarPath(path,-3,0).status,'unknown');
+assert.equal(effectiveSolarPath(path,NaN,0).status,'unknown');
+assert.equal(effectiveSolarPath(path,0,0,1000).status,'unknown');
+assert.equal(screenSolarPath(effective.samples,p=>p.distanceM===100000?null:clear,0,0).transmission,null);
+console.log('Dynamic effective solar path geometry and missing-data regression PASS');
