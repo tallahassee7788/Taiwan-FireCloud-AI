@@ -19,9 +19,31 @@ def decode(raw):
                 import posixpath
                 img=cv2.imdecode(np.frombuffer(z.read(posixpath.join(posixpath.dirname(name),href)),np.uint8),cv2.IMREAD_GRAYSCALE)
                 if img is None: continue
-                stamp=g.findtext("{*}TimeStamp/{*}when") or root.findtext(".//{*}TimeStamp/{*}when")
-                t=dt.datetime.fromisoformat(stamp.replace("Z","+00:00")) if stamp else None
-                if t and t.tzinfo is None: t=None
+                # Only accept timestamps attached to this overlay or its ancestor.
+                # A sibling overlay may describe a different observation.
+                parents={child:parent for parent in root.iter() for child in parent}
+                stamps=[]
+                node=g
+                while node is not None:
+                    stamp=node.findtext("{*}TimeStamp/{*}when")
+                    if stamp:
+                        stamps.append(stamp)
+                    span=node.find("{*}TimeSpan")
+                    if span is not None:
+                        begin=span.findtext("{*}begin")
+                        end=span.findtext("{*}end")
+                        if begin and begin==end:
+                            stamps.append(begin)
+                    node=parents.get(node)
+                times=[]
+                for stamp in stamps:
+                    try:
+                        value=dt.datetime.fromisoformat(stamp.replace("Z","+00:00"))
+                        if value.tzinfo is not None: times.append(value)
+                    except ValueError:
+                        continue
+                if len(set(times))>1: raise ValueError("conflicting overlay observation timestamps")
+                t=times[0] if times else None
                 # Common 0.02-degree pixel-center grid, north to south.
                 lon,lat=np.meshgrid(np.arange(114.01,127,.02),np.arange(28.99,20,-.02))
                 h,width=img.shape
