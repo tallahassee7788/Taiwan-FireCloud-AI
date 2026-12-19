@@ -755,7 +755,7 @@ jobs:
           document.addEventListener('visibilitychange',()=>{if(!document.hidden)refreshV5Satellite();});
           let syncing=false;
           for(const [a,b] of [[map,mapV5],[mapV5,map]])a.on('moveend zoomend',()=>{if(syncing)return;syncing=true;b.setView(a.getCenter(),a.getZoom(),{animate:false});syncing=false;});
-          mapV5.on('click',e=>map.fire('click',{latlng:e.latlng}));
+          mapV5.on('click',e=>{if(!receiveV5ReportPoint(e.latlng))map.fire('click',{latlng:e.latlng});});
           document.querySelector('.tag').textContent='V5.0 Preview · 單圖';
           """)
           # Show independent V5 popup for every inspect path, including GPS and left/right map clicks.
@@ -1286,6 +1286,67 @@ jobs:
           start=s.index('async function matchHistory(row){')
           end=s.index("aiPanel.querySelector('[data-action=export]').onclick",start)
           s=s[:start]+"""
+
+          const reportLat=aiForm.elements.lat,reportLon=aiForm.elements.lon;
+          const reportPosition=document.createElement('div');
+          reportPosition.dataset.reportPosition='';
+          reportPosition.style.cssText='display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:8px';
+          reportLat.closest('label').before(reportPosition);
+          reportPosition.append(reportLat.closest('label'),reportLon.closest('label'));
+          reportLat.placeholder='例 24.13759';
+          reportLon.placeholder='例 121.27622';
+          reportLat.addEventListener('paste',e=>{
+            const match=e.clipboardData?.getData('text').trim().match(/^([+-]?\\d+(?:\\.\\d+)?)\\s*[,，\\s]\\s*([+-]?\\d+(?:\\.\\d+)?)$/);
+            if(!match)return;
+            e.preventDefault();
+            reportLat.value=match[1];
+            reportLon.value=match[2];
+          });
+          const pickReportPoint=aiForm.querySelector('[data-action="from-map"]');
+          pickReportPoint.textContent='地圖選點';
+          pickReportPoint.style.cssText='width:auto;margin:8px 0;padding:6px 12px;background:transparent;color:inherit;border:1px solid #64748b';
+          const reportMapNotice=document.createElement('div');
+          reportMapNotice.dataset.reportMapNotice='';
+          reportMapNotice.hidden=true;
+          reportMapNotice.style.cssText='padding:8px;color:inherit';
+          const cancelReportPoint=document.createElement('button');
+          cancelReportPoint.type='button';
+          cancelReportPoint.textContent='取消';
+          cancelReportPoint.style.cssText='width:auto;margin-left:10px;padding:4px 10px';
+          reportMapNotice.append('點選照片的拍攝位置',cancelReportPoint);
+          mapV5.getContainer().before(reportMapNotice);
+          const returnToReport=()=>{reportMapNotice.hidden=true;reportPosition.scrollIntoView({block:'center'});pickReportPoint.focus({preventScroll:true});};
+          cancelReportPoint.onclick=returnToReport;
+          pickReportPoint.onclick=()=>{
+            reportMapNotice.hidden=false;
+            reportMapNotice.scrollIntoView({block:'start'});
+          };
+          function receiveV5ReportPoint(ll){
+            if(reportMapNotice.hidden)return false;
+            reportLat.value=ll.lat.toFixed(6);
+            reportLon.value=ll.lng.toFixed(6);
+            returnToReport();
+            return true;
+          }
+          const reportExtras=document.createElement('details');
+          reportExtras.style.margin='8px 0';
+          const reportExtrasTitle=document.createElement('summary');
+          reportExtrasTitle.textContent='備註與色彩輔助';
+          const reportNote=aiForm.elements.note.closest('label');
+          reportNote.before(reportExtras);
+          reportExtras.append(reportExtrasTitle,reportNote,colorPanel);
+          queueMicrotask(()=>{
+            const reportTools=document.createElement('details');
+            reportTools.dataset.reportTools='';
+            const reportToolsTitle=document.createElement('summary');
+            reportToolsTitle.textContent='樣本管理';
+            reportTools.append(reportToolsTitle,aiForm.querySelector('[data-action="location"]'));
+            for(const el of [...aiPanel.children]){
+              if(el!==reportExtras&&el!==aiForm&&el!==aiMsg&&el.tagName!=='SUMMARY'&&
+                (el.tagName==='DETAILS'||el.matches('[data-count],[data-action="export"],[data-action="retry"]')))reportTools.append(el);
+            }
+            aiPanel.append(reportTools);
+          });
           function saveV5LocalObservation(next){
             localStorage.setItem(aiKey,JSON.stringify(next));
             aiRows=next;
@@ -1346,7 +1407,12 @@ jobs:
             finally{aiSaving=false;retry.disabled=false;}
           };
           """+s[end:]
-          s=s.replace('獨立蒐集正負樣本，AI 權重 0%。不影響預報。','儲存時會以觀測時間、座標及晨昏時段查詢已封存的預報。照片留在此裝置。')
+          s=s.replace('獨立蒐集正負樣本，AI 權重 0%。不影響預報。','選照片後確認拍攝時間和位置，再儲存。照片留在此裝置。')
+          s=s.replace('實況照片（本機處理）','選擇實拍照片')
+          s=s.replace('EXIF 解析完成，請確認時間、GPS 與晨昏；無時區時暫按台灣時間。','已讀取照片資訊，請確認拍攝時間和位置。')
+          s=s.replace('EXIF 無法解析，請手動輸入時間與位置。','請手動填寫拍攝時間和位置。')
+          s=s.replace('重新配對待處理樣本（每次一筆）','重新配對')
+          s=s.replace('匯出 JSON 訓練資料','匯出樣本')
           s=s.replace("aiRows.filter(x=>x.weather_features).length","aiRows.filter(x=>x.weather_features||x.v50_forecast_match?.status==='matched').length",1)
           s=s.replace("f==='pending'?!x.weather_features:","f==='pending'?!(x.weather_features||x.v50_forecast_match?.status==='matched'):",1)
           s=s.replace("(x.weather_features?'已有氣象':'待配對')","(x.v50_forecast_match?.status==='matched'?'已配對拍攝前 V5 預報':x.weather_features?'已有歷史氣象':'待配對')",1)
@@ -1963,6 +2029,24 @@ jobs:
               await layers.selectOption('');
               await page.waitForFunction(()=>!document.querySelector('#map-v5 .leaflet-satellite-pane img'));
               await satellite.getByText('中央氣象署衛星疊圖',{exact:true}).click();
+              const reportForm=page.locator('form').filter({has:page.locator('input[name="obsDate"]')});
+              await reportForm.evaluate(form=>form.closest('details').open=true);
+              const reportPanel=page.locator('details').filter({has:reportForm}).filter({has:page.locator('[data-report-tools]')});
+              assert.equal(await reportForm.locator('button:visible').count(),2,'Only map selection and saving belong in the main report form');
+              assert.equal(await reportForm.locator('[name="note"]').isVisible(),false);
+              const tools=reportPanel.locator('[data-report-tools]');
+              assert.equal(await tools.locator('[data-action="export"]').isVisible(),false);
+              await tools.locator('summary').first().click();
+              assert.equal(await tools.locator('[data-action="export"]').isVisible(),true);
+              assert.equal(await tools.locator('[data-action="retry"]').isVisible(),true);
+              await tools.locator('summary').first().click();
+              await reportForm.getByRole('button',{name:'地圖選點',exact:true}).click();
+              const pickNotice=page.locator('[data-report-map-notice]');
+              await pickNotice.waitFor({state:'visible'});
+              await page.locator('#map-v5').click({position:{x:100,y:100}});
+              await pickNotice.waitFor({state:'hidden'});
+              assert.match(await reportForm.locator('[name="lat"]').inputValue(),/^-?[0-9]+\.[0-9]{6}$/);
+              assert.match(await reportForm.locator('[name="lon"]').inputValue(),/^-?[0-9]+\.[0-9]{6}$/);
               if(viewport.width===1280){
                 const matchUrl='https://taiwan-firecloud-v50-weather.asusm6nb.workers.dev/weather/observation-match';
                 const probe=await page.evaluate(async url=>{
