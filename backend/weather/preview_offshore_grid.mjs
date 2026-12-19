@@ -76,7 +76,7 @@ export function seasonalCoverageGrid(points,{date,sharedPoints=[],limit=Math.min
   for(let i=0;i<candidates.length;i++){
    // Fill gaps in both independent and combined paths; never count shared
    // geometry as independent model data. Weighted toward otherwise uncovered gaps.
-   const gain=hits[i].reduce((s,k)=>s+(pending[k]?1:0)+(combined[k]?8:0),0);
+   const gain=hits[i].reduce((s,k)=>{const d=flat[k].distanceM;const priority=d<=300000?8:d<=500000?3:1;return s+(pending[k]?priority:0)+(combined[k]?priority:0);},0);
    if(gain>bestScore){bestScore=gain;best=i;}
   }
   if(best<0)break;
