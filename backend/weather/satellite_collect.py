@@ -152,30 +152,61 @@ def run():
         else: m=old
     return finalize_frame(now,t,old,m,frame,digest,quality,seen)
 
+def motion_pair_candidates(directory,current,previous,state,now):
+    observed=dt.datetime.fromisoformat(current['observation_at'])
+    candidates=[]
+    current_verified=current.get('time_quality')=='embedded_confirmed' and current.get('verified') is True
+    for entry in [previous,*(state.get('image_index') or [])[-144:]]:
+        if not isinstance(entry,dict): continue
+        try:
+            when=dt.datetime.fromisoformat(entry['observation_at'])
+            seconds=(observed-when).total_seconds()
+            if not 300<=seconds<=1800 or entry.get('time_quality') not in ('embedded_confirmed','metadata_bracketed'): continue
+            if not entry.get('frame_sha256') or entry['frame_sha256']==current.get('frame_sha256') or not entry.get('sha256') or entry['sha256']==current.get('sha256'): continue
+            if entry is previous:
+                path=directory/'previous.png'
+            else:
+                available=dt.datetime.fromisoformat(entry['available_at'])
+                if not when<=available<=now: continue
+                expected='history-frames/'+hashlib.sha256(entry['observation_at'].encode()).hexdigest()[:24]+'.png'
+                if entry.get('path')!=expected: continue
+                path=directory/expected
+        except (KeyError,ValueError,TypeError):
+            continue
+        verified=current_verified and entry.get('verified') is True and entry.get('time_quality')=='embedded_confirmed'
+        candidates.append((verified,seconds,entry,path))
+    return sorted(candidates,key=lambda item:(not item[0],item[1]))
+
 def finalize_frame(now,t,old,m,frame,digest,quality,seen):
     previous=P/"previous.json"
     result=dict(observation_at=m["observation_at"],verified=False,vectors=[],reason="waiting for eligible distinct frame pair")
+    archive=P/"history.json"
+    state=json.loads(archive.read_text()) if archive.exists() else {}
+    p=None
     if previous.exists():
         p=json.loads(previous.read_text())
         seconds=(dt.datetime.fromisoformat(m["observation_at"])-dt.datetime.fromisoformat(p["observation_at"])).total_seconds()
         result.update(interval_seconds=seconds,previous_observation_at=p["observation_at"])
-        if p.get("time_quality") in ("embedded_confirmed","metadata_bracketed") and m.get("time_quality") in ("embedded_confirmed","metadata_bracketed") and p["sha256"]!=m["sha256"] and p.get("frame_sha256")!=m.get("frame_sha256") and 300<=seconds<=1800:
-            a=cv2.imread(str(P/"previous.png"),0);b=cv2.imread(str(P/"current.png"),0)
-            if a is None or b is None or hashlib.sha256(a.tobytes()).hexdigest()!=p.get("frame_sha256") or hashlib.sha256(b.tobytes()).hexdigest()!=m.get("frame_sha256"): raise ValueError("frame integrity")
+    if m.get('time_quality') in ('embedded_confirmed','metadata_bracketed'):
+        for confirmed,seconds,candidate,path in motion_pair_candidates(P,m,p,state,now):
+            a=cv2.imread(str(path),0)
+            if a is None or hashlib.sha256(a.tobytes()).hexdigest()!=candidate['frame_sha256']: continue
+            b=cv2.imread(str(P/"current.png"),0)
+            if b is None or hashlib.sha256(b.tobytes()).hexdigest()!=m["frame_sha256"]: raise ValueError("frame integrity")
             diagnostics={}
             vectors=motion(a,b,seconds,diagnostics,True,"tensor")
-            result.update(algorithm="structure_tensor_v1",diagnostics=diagnostics,verified=bool(p["verified"] and m["verified"]),experimental=True,time_quality="metadata_bracketed" if not (p["verified"] and m["verified"]) else "embedded_confirmed",vectors=vectors,interval_seconds=seconds,reason="experimental IR texture motion; not forecast eligible")
+            p=candidate
+            result.update(algorithm="structure_tensor_v1",diagnostics=diagnostics,verified=confirmed,experimental=True,time_quality="embedded_confirmed" if confirmed else "metadata_bracketed",vectors=vectors,interval_seconds=seconds,previous_observation_at=p['observation_at'],reason="experimental IR texture motion; not forecast eligible")
+            break
     # Actual availability is after vector computation, never the observation time.
     result["available_at"]=dt.datetime.now(dt.timezone.utc).isoformat()
     result["forecast_eligible"]=bool(result.get("verified") and 60<=result.get("interval_seconds",0)<=1800 and result.get("vectors"))
     if result["forecast_eligible"]:
         result["reason"]="verified distinct frame pair with eligible motion vectors"
     result["current_frame_sha256"]=m["frame_sha256"]
-    if previous.exists():
+    if p is not None:
         result["previous_frame_sha256"]=p.get("frame_sha256")
     (P/"vectors.json").write_text(json.dumps(result))
-    archive=P/"history.json"
-    state=json.loads(archive.read_text()) if archive.exists() else {}
     history=state.get("frames",[])
     available=dt.datetime.fromisoformat(result["available_at"])
     history=[x for x in history if 0<=(available-dt.datetime.fromisoformat(x["observation_at"])).total_seconds()<=86400]

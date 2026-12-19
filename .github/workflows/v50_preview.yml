@@ -59,7 +59,38 @@ jobs:
               if total and offset>=total: break
           PY
       - name: Satellite decoder syntax regression
-        run: python -m py_compile backend/weather/satellite_motion.py backend/weather/satellite_collect.py
+        run: |
+          python -m py_compile backend/weather/satellite_motion.py backend/weather/satellite_collect.py
+          python - <<'PY'
+          import ast
+          import datetime as dt
+          import hashlib
+          from pathlib import Path
+          
+          source=ast.parse(Path('backend/weather/satellite_collect.py').read_text())
+          helper=next(node for node in source.body if isinstance(node,ast.FunctionDef) and node.name=='motion_pair_candidates')
+          scope={'dt':dt,'hashlib':hashlib}
+          exec(compile(ast.Module(body=[helper],type_ignores=[]),'satellite_collect.py','exec'),scope)
+          choose=scope['motion_pair_candidates']
+          now=dt.datetime(2026,12,19,10,0,tzinfo=dt.timezone.utc)
+          folder=Path('/fixture')
+          def row(minutes,verified=True,available=None):
+              observed=(now-dt.timedelta(minutes=minutes)).isoformat()
+              name=hashlib.sha256(observed.encode()).hexdigest()[:24]+'.png'
+              return dict(observation_at=observed,available_at=(available or now).isoformat(),sha256='raw-'+str(minutes),frame_sha256='pixels-'+str(minutes),verified=verified,time_quality='embedded_confirmed' if verified else 'metadata_bracketed',path='history-frames/'+name)
+          current=row(0)
+          previous=row(10,False)
+          verified=row(20)
+          outside=row(35)
+          future=row(15,available=now+dt.timedelta(seconds=1))
+          altered={**row(25),'path':'history-frames/other.png'}
+          duplicate={**row(30),'frame_sha256':current['frame_sha256']}
+          chosen=choose(folder,current,previous,{'image_index':[outside,future,altered,duplicate,verified]},now)
+          assert [(c[0],c[1]) for c in chosen]==[(True,1200),(False,600)]
+          assert chosen[0][3]==folder/verified['path']
+          assert choose(folder,row(0,False),previous,{'image_index':[verified]},now)[0][0] is False
+          print('Archived satellite pair selection, checksum identity, and availability regression PASS')
+          PY
       - name: Isolated Worker contract regression (offline)
         run: |
           node --check backend/preview-worker/index.mjs
