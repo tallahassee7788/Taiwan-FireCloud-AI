@@ -46,3 +46,25 @@ test('checksum, immutable D1 shadow artifact and stable feature backup (syntheti
  } finally {rebuilt.close();}
 
 });
+
+test('isolated candidate activation and rollback preserve prior artifact and reject corrupted candidate',async()=>{
+ const p=planShadow(fixture());
+ const sql=new DatabaseSync(':memory:');
+ try {
+  sql.exec(fs.readFileSync(new URL('./schema.sql',import.meta.url),'utf8'));
+  const db={prepare(q){let params=[];const st=sql.prepare(q);const x={bind(...a){params=a;return x},async all(){return {results:st.all(...params),meta:{size_after:100000}}},async first(){return st.get(...params)??null},async run(){return {meta:st.run(...params)}}};return x}};
+  const p2=planShadow(fixture().map(o=>({...o,weight:.8})));
+  for(const [plan,m] of [[p,'fixture prior'],[p2,'fixture candidate']]){
+   await saveShadow(db,plan,m,{status:'experimental-date-heldout-complete',datasetSha256:plan.datasetSha256,modelSha256:createHash('sha256').update(m).digest('hex'),formalTrainingEligible:false,operationalPromotion:false});
+  }
+  const get=plan=>sql.prepare('SELECT * FROM v50_shadow_models WHERE dataset_sha256=?').get(plan.datasetSha256);
+  let active=await restoreShadow(get(p),p);
+  const prior=active;
+  active=await restoreShadow(get(p2),p2);
+  assert.equal(active.modelText,'fixture candidate');
+  await assert.rejects(restoreShadow({...get(p2),sha256:'corrupt'},p2),/integrity/);
+  active=await restoreShadow(get(p),p);
+  assert.deepEqual(active,prior);
+  assert.equal(sql.prepare('SELECT COUNT(*) n FROM v50_shadow_models').get().n,2);
+ } finally {sql.close();}
+});
