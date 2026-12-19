@@ -60,12 +60,12 @@ export async function collectPreview(points,{previous=null,now=Date.now(),fetche
    let r;requests++;locations+=batch.length;diag.attempted+=batch.length;
    try{r=await fetcher('https://api.open-meteo.com/v1/forecast?'+q,{signal:AbortSignal.timeout(30000)});}catch(e){diag.reason='transport: '+String(e?.name||'error');providerError=model+' '+diag.reason;break;}
    if(r.status===429){
-    diag.reason='HTTP 429';
+    diag.reason='HTTP 429';diag.httpStatus=429;try{diag.responseDetail=(await r.text()).slice(0,500);}catch{}
     const raw=r.headers?.get?.('Retry-After');
     const delay=raw&&/^\d+$/.test(raw)?Number(raw)*1000:raw?Date.parse(raw)-now:NaN;
     return finish('HTTP 429 '+model,now+(Number.isFinite(delay)&&delay>0?Math.max(60000,delay):86400000));
    }
-   if(!r.ok){diag.reason='HTTP '+r.status;providerError=diag.reason+' '+model;break;}
+   if(!r.ok){let detail='';try{detail=(await r.text()).slice(0,500);}catch{}diag.httpStatus=r.status;diag.responseDetail=detail;diag.reason='HTTP '+r.status;providerError=diag.reason+' '+model;break;}
    let j;try{j=await r.json();}catch{diag.reason='invalid JSON';providerError=model+' '+diag.reason;break;}const rows=Array.isArray(j)?j:[j];
    if(rows.length!==batch.length){diag.reason='row count mismatch';providerError=model+' '+diag.reason;break;}
    let accepted=0;
