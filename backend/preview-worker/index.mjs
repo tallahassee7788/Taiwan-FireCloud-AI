@@ -1,3 +1,4 @@
+import {photoReview,reviewedInputs} from "./photo-review.mjs";
 // Isolated preview worker. Scheduled and authenticated refresh only; public requests are cache reads.
 import {collectPreview} from '../weather/preview_cache.mjs';
 import {storeCompressedSnapshot,encodeSnapshot,decodeSnapshot} from './compression.mjs';
@@ -21,6 +22,7 @@ export default {
  })());},
  async fetch(request,env){
   const url=new URL(request.url);
+  if(url.pathname==="/weather/photo-review")return photoReview(request,env);
   if(request.method==='POST'&&url.pathname==='/weather/observation-match'){
    const origin='https://taiwan-firecloud-v50-preview.pages.dev';
    if(request.headers.get('Origin')!==origin)return new Response('Not found',{status:404});
@@ -65,7 +67,7 @@ export default {
     try{return Response.json(await dailyLearningAudit(env.V50_CACHE,Date.now(),{force:true}));}catch(e){return Response.json({status:'blocked-audit-unavailable'},{status:500});}
    }
    if(url.searchParams.get('diagnostic')==='pairing'){
-    try{const body=await request.json();return Response.json(await pairArchived(env.V50_CACHE,body.observations));}catch(e){return Response.json({status:'error',stage:'pairing',message:String(e.message||e).slice(0,300)},{status:500});}
+    try{const body=await request.json();return Response.json(await pairArchived(env.V50_CACHE,await reviewedInputs(env.V50_CACHE,body.observations)));}catch(e){return Response.json({status:'error',stage:'pairing',message:String(e.message||e).slice(0,300)},{status:500});}
    }
    let body;try{body=await request.json();}catch{return Response.json({error:'Invalid JSON'},{status:400});}
    const points=body?.points;

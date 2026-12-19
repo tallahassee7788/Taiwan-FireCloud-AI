@@ -1,0 +1,106 @@
+import {eligibleWeatherLocation} from './forecast-evidence.mjs';
+const origin='https://taiwan-firecloud-v50-preview.pages.dev';
+const enc=new TextEncoder();
+async function digest(s){
+ const bytes=new Uint8Array(await crypto.subtle.digest('SHA-256',enc.encode(s)));
+ return Array.from(bytes,b=>b.toString(16).padStart(2,'0')).join('');
+}
+const headers={'Access-Control-Allow-Origin':origin,'Cache-Control':'no-store','Vary':'Origin',
+ 'Access-Control-Allow-Headers':'Authorization, Content-Type','Access-Control-Allow-Methods':'POST, OPTIONS'};
+const reply=(body,status=200)=>Response.json(body,{headers,status});
+const grade=g=>Number.isInteger(g)&&g>=0&&g<=5;
+const key=id=>typeof id==='string'&&/^[A-Za-z0-9_-]{1,100}$/.test(id);
+async function input(req){
+ const reader=req.body?.getReader();
+ if(!reader)return null;
+ let n=0,s='';
+ const decoder=new TextDecoder();
+ for(;;){
+  const {value,done}=await reader.read();
+  if(done)break;
+  if((n+=value.length)>120000){await reader.cancel();return null}
+  s+=decoder.decode(value,{stream:true});
+ }
+ return JSON.parse(s+decoder.decode());
+}
+function clean(row,now){
+ if(!row||!key(row.id)||!grade(row.grade)||typeof row.observed_at!=='string'||
+ !/^\d{4}-\d\d-\d\dT\d\d:\d\d\+08:00$/.test(row.observed_at)||
+ !eligibleWeatherLocation({lat:row.latitude,lon:row.longitude,period:row.period,observedAt:Date.parse(row.observed_at)},now))return;
+ const {id,observed_at,latitude,longitude,period,grade:g,note='',photo_color_features,photo,weather_features,v50_forecast_match}=row;
+ if(typeof note!=='string'||note.length>500)return;
+ const payload=JSON.stringify({id,observed_at,latitude,longitude,period,grade:g,note,photo_color_features,photo,weather_features,v50_forecast_match});
+ if(enc.encode(payload).length>16000||/data:image|photo_thumbnail|base64,/i.test(payload))return;
+ return payload;
+}
+function validThumb(img){
+ if(img===null)return true;
+ if(typeof img!=='string'||img.length>96000||!/^data:image\/jpeg;base64,\/9j\/[a-zA-Z0-9+/]+=*$/.test(img))return false;
+ try{return atob(img.slice(23)).endsWith('\xff\xd9')}catch{return false}
+}
+export async function reviewedInputs(db,source){
+ if(!Array.isArray(source)||source.length>=500)return source;
+ const {results}=await db.prepare('SELECT payload,final_grade FROM v50_photo_reviews WHERE reviewed_at IS NOT NULL ORDER BY reviewed_at DESC LIMIT ?').bind(500-source.length).all();
+ return source.concat(results.map(r=>{
+  const o=JSON.parse(r.payload);
+  return {lat:o.latitude,lon:o.longitude,observedAt:Date.parse(o.observed_at),period:o.period,verified:true,grade:r.final_grade};
+ }).filter(o=>o.observedAt>=Date.UTC(2000,0,1)&&o.lat>=21.8&&o.lat<=25.4&&o.lon>=119.3&&o.lon<=122.1));
+}
+export async function photoReview(req,env){
+ if(req.headers.get('Origin')!==origin)return new Response(null,{status:403});
+ if(req.method==='OPTIONS')return new Response(null,{headers,status:204});
+ if(req.method!=='POST'||!req.headers.get('Content-Type')?.startsWith('application/json'))return reply({},400);
+ const db=env.V50_CACHE,now=Date.now();
+ if(!db)return reply({},503);
+ try{
+  const action=new URL(req.url).searchParams.get('action');
+  const auth=req.headers.get('Authorization')||'';
+  if(!/^Bearer [!-~]{32,512}$/.test(auth))return reply({},401);
+  if(action==='login'){
+   if(!await authenticate(auth,env))return reply({},401);
+   const session=crypto.randomUUID()+crypto.randomUUID();
+   await db.batch([db.prepare('DELETE FROM v50_review_sessions WHERE expires<=?').bind(now),
+    db.prepare('INSERT INTO v50_review_sessions VALUES(?,?)').bind(await digest('Bearer '+session),now+1800000)]);
+   return reply({session});
+  }
+  const token=await digest(auth);
+  if(!await db.prepare('SELECT 1 FROM v50_review_sessions WHERE digest=? AND expires>?').bind(token,now).first())return reply({},401);
+  if(action==='logout'){
+   await db.prepare('DELETE FROM v50_review_sessions WHERE digest=?').bind(token).run();
+   return reply({ok:true});
+  }
+  const data=await input(req).catch(()=>null);
+  if(!data)return reply({},400);
+  if(action==='list'){
+   const page=Number.isSafeInteger(data.page)&&data.page>=0&&data.page<100000?data.page:0;
+   const reviewed=data.reviewed===true;
+   const {results}=await db.prepare('SELECT id,payload,reviewed_at,final_grade,thumbnail FROM v50_photo_reviews WHERE reviewed_at IS '+(reviewed?'NOT ':'')+'NULL ORDER BY '+(reviewed?'reviewed_at DESC':'submitted_at')+',id LIMIT 6 OFFSET ?').bind(page*5).all();
+   return reply({rows:results.slice(0,5),more:results.length>5});
+  }
+  if(action==='sync'){
+   const payload=clean(data.row,now);
+   if(!payload||!validThumb(data.thumbnail))return reply({},400);
+   const id=data.row.id,thumbHash=await digest(data.thumbnail||'');
+   await db.prepare('INSERT INTO v50_photo_reviews(id,payload,thumbnail,submitted_at,thumb_hash) VALUES(?,?,?,?,?) ON CONFLICT(id) DO NOTHING').bind(id,payload,data.thumbnail,now,thumbHash).run();
+   const saved=await db.prepare('SELECT payload,reviewed_at,final_grade,thumb_hash FROM v50_photo_reviews WHERE id=?').bind(id).first();
+   if(!saved||saved.payload!==payload||saved.thumb_hash!==thumbHash)return reply({},409);
+   return reply({reviewed_at:saved.reviewed_at,final_grade:saved.final_grade});
+  }
+  if(action==='verify'&&key(data.id)&&grade(data.grade)&&data.removePhoto===true){
+   const done=await db.prepare('UPDATE v50_photo_reviews SET reviewed_at=?,final_grade=?,thumbnail=NULL WHERE id=? AND reviewed_at IS NULL RETURNING id,reviewed_at,final_grade').bind(now,data.grade,data.id).first();
+   return done?reply(done):reply({},409);
+  }
+  return reply({},400);
+ }catch{return reply({},503)}
+}
+
+// Reuse existing admin validation via its read-only statistics operation.
+// Only forward to the fixed admin URL. Never return stats or store the credential.
+async function authenticate(auth,env){
+ const response=await fetch('https://taiwan-firecloud-reports.asusm6nb.workers.dev/admin/reports?action=stats',{
+  method:'POST',headers:{Authorization:auth,'Content-Type':'application/json'},body:'{}',
+  redirect:'error',signal:AbortSignal.timeout(8000)});
+ if(response.status===401)return false;
+ if(!response.ok)throw Error('Admin service unavailable');
+ return Array.isArray((await response.json()).rows);
+}

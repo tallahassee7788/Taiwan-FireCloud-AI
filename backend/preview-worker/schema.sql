@@ -61,3 +61,13 @@ CREATE TABLE IF NOT EXISTS v50_shadow_models (
  original_bytes INTEGER NOT NULL, compressed_bytes INTEGER NOT NULL, sha256 TEXT NOT NULL,
  created_at INTEGER NOT NULL, PRIMARY KEY(policy,dataset_sha256)
 );
+
+-- Cross-device human review, preview only. Images never enter feature tables.
+CREATE TABLE IF NOT EXISTS v50_photo_reviews (
+ id TEXT PRIMARY KEY, payload TEXT NOT NULL, thumbnail TEXT, thumb_hash TEXT NOT NULL,
+ submitted_at INTEGER NOT NULL, reviewed_at INTEGER, final_grade INTEGER,
+ CHECK ((reviewed_at IS NULL AND final_grade IS NULL) OR
+ (reviewed_at IS NOT NULL AND thumbnail IS NULL AND final_grade IS NOT NULL AND final_grade BETWEEN 0 AND 5))
+);
+CREATE INDEX IF NOT EXISTS v50_review_queue ON v50_photo_reviews(reviewed_at, submitted_at);
+CREATE TABLE IF NOT EXISTS v50_review_sessions (digest TEXT PRIMARY KEY, expires INTEGER NOT NULL);

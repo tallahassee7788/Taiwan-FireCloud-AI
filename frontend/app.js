@@ -627,6 +627,137 @@ function adminReportCard(r){
 function adminDownload(rows,format){const records=rows.map(({payload,...r})=>({...r,features:JSON.parse(payload),training_ready:false}));let data=JSON.stringify(records,null,2);if(format==='csv'){const keys=['observed_at','latitude','longitude','period','grade','review_status','training_ready','features'];const cell=v=>'"'+String(typeof v==='object'?JSON.stringify(v):v??'').replace(/^[=+@-]/,"'const historyFields=").replace(/"/g,'""')+'"';data=[keys.join(','),...records.map(r=>keys.map(k=>cell(r[k])).join(','))].join('\r\n');}const u=URL.createObjectURL(new Blob([data],{type:format==='csv'?'text/csv;charset=utf-8':'application/json'}));const a=document.createElement('a');a.href=u;a.download='central-reviewed-'+adminMonth.value+'-'+Date.now()+'.'+format;a.click();setTimeout(()=>URL.revokeObjectURL(u),1000);}
 adminPanel.onclick=async e=>{const btn=e.target.closest('button[data-admin]');if(!btn||adminBusy)return;adminBusy=true;adminPanel.querySelectorAll('button').forEach(b=>b.disabled=true);adminMonth.disabled=true;try{const action=btn.dataset.admin;if(action==='quality_stats'){const j=await adminCall(action);adminResults.replaceChildren();for(const r of j.rows){const p=document.createElement('p');p.textContent=r.month+'｜'+(r.period==='sunrise'?'晨間':'黃昏')+'｜合格 '+r.eligible+'／'+r.total+' 筆｜不合格 '+r.ineligible;adminResults.append(p);}adminMsg.textContent='訓練資格統計（缺少可信預報配對時一律不合格）';}else if(action==='training_json'||action==='training_csv'){if(adminExportFormat!==action){adminExportCursor='';adminExportFormat=action;}const j=await adminCall('training_export',adminExportCursor);const format=action.split('_')[1],keys=['observed_at','latitude','longitude','period','grade','forecast_fetched_at','forecast_valid_at','lead_hours','archive_sha256','forecast_features'],cell=v=>'"'+String(typeof v==='object'?JSON.stringify(v):v??'').replace(/"/g,'""')+'"',data=format==='json'?JSON.stringify(j.rows,null,2):[keys.join(','),...j.rows.map(r=>keys.map(k=>cell(r[k])).join(','))].join('\r\n');const u=URL.createObjectURL(new Blob([data],{type:format==='json'?'application/json':'text/csv;charset=utf-8'}));const a=document.createElement('a');a.href=u;a.download='central-training-'+adminMonth.value+'-'+Date.now()+'.'+format;a.click();setTimeout(()=>URL.revokeObjectURL(u),1000);adminExportCursor=j.next||'';adminMsg.textContent='本頁合格 '+j.rows.length+' 筆'+(j.next?'｜再次按相同格式匯出下一頁':'｜本月匯出完成');}else if(action==='stats'){const j=await adminCall('stats');adminResults.replaceChildren();for(const r of j.rows){const p=document.createElement('p');p.textContent=r.month+'｜'+r.period+'｜'+r.review_status+'｜'+r.count+' 筆｜平均 '+Number(r.mean_grade).toFixed(2);adminResults.append(p);}adminMsg.textContent='中央總數 '+j.rows.reduce((n,r)=>n+r.count,0)+' 筆';}else if(action==='list'||action==='next'){if(action==='next'&&!adminCursor)throw Error('沒有下一頁');const j=await adminCall('list',action==='list'?'':adminCursor);adminCursor=j.next||'';adminResults.replaceChildren();for(const r of j.rows)adminResults.append(adminReportCard(r));adminMsg.textContent='本頁 '+j.rows.length+' 筆'+(j.next?'｜尚有下一頁':'｜最後一頁');}else{if(adminExportFormat!==action){adminExportCursor='';adminExportFormat=action;}const j=await adminCall('export',adminExportCursor);adminDownload(j.rows,action);adminExportCursor=j.next||'';adminMsg.textContent='已匯出 '+j.rows.length+' 筆'+(j.next?'｜再次按相同格式匯出下一頁':'｜本月匯出完成');}}catch(e){adminMsg.textContent=e.message;}finally{adminBusy=false;adminMonth.disabled=false;adminPanel.querySelectorAll('button').forEach(b=>b.disabled=false);}};
 const historyFields=['temperature_2m','relative_humidity_2m','precipitation','cloud_cover','cloud_cover_low','cloud_cover_mid','cloud_cover_high','wind_speed_10m','wind_direction_10m','surface_pressure'];
+// V5 preview cross-device review. No credential or session in browser storage.
+function installPhotoReview(){
+ if(location.origin!=='https://taiwan-firecloud-v50-preview.pages.dev'||typeof saveV5LocalObservation!=='function')return;
+ const box=document.createElement('details');
+ box.style.cssText='margin:12px 0;padding:12px;border:1px solid #64748b;border-radius:10px;overflow-wrap:anywhere';
+ box.innerHTML='<summary>跨裝置人工核對</summary><form><label>管理授權碼<input type="password" autocomplete="current-password" required></label><p>登入後，這個瀏覽器的新舊回報會同步到預覽資料庫，包含壓縮照片、拍攝位置和備註。請只在自己的裝置登入。</p><button>登入並同步</button></form><p role="status"></p><div hidden><button type="button">同步待核對</button><button type="button">已核實紀錄</button><button type="button">登出</button><section></section></div>';
+ aiForm.before(box);
+ central.hidden=true;adminPanel.hidden=true;
+ const intro=aiPanel.querySelector(':scope > p');
+ if(intro)intro.textContent='未登入時只存本機。登入人工核對後，可在手機和電腦查看同一批回報。';
+ const form=box.querySelector('form'),pwd=form.querySelector('input'),status=box.querySelector('p[role]'),panel=box.querySelector('div'),list=box.querySelector('section');
+ const [sync,history,logout]=panel.querySelectorAll('button');
+ let session='',busy=false,timer,again=false;
+ function clear(){
+  clearTimeout(timer);session='';pwd.value='';form.hidden=false;panel.hidden=true;list.replaceChildren();status.textContent='已登出';
+ }
+ async function call(action,data={},token=session){
+  const res=await fetch('https://taiwan-firecloud-v50-weather.asusm6nb.workers.dev/weather/photo-review?action='+action,{
+   method:'POST',redirect:'error',cache:'no-store',headers:{Authorization:'Bearer '+token,'Content-Type':'application/json'},body:JSON.stringify(data),signal:AbortSignal.timeout(15000)});
+  if(res.status===401){clear();throw Error('請確認管理授權碼或重新登入')}
+  if(res.status===503)throw Error('核對服務尚未就緒，請稍後重試');
+  if(res.status===409)throw Error('資料已變更，請重新同步');
+  if(!res.ok)throw Error('無法同步，請稍後重試');
+  return res.json();
+ }
+ async function run(fn){
+  if(busy)return;
+  busy=true;box.querySelectorAll('button').forEach(b=>b.disabled=true);
+  try{await fn()}catch(e){status.textContent=e.message||'暫時無法同步'}
+  finally{busy=false;box.querySelectorAll('button').forEach(b=>b.disabled=false);if(again&&session){again=false;sync.click()}}
+ }
+ async function compress(src){
+  if(!src)return null;
+  if(!/^data:image\/(jpeg|png|webp);base64,/.test(src))throw Error('照片格式錯誤');
+  const image=new Image();image.src=src;await image.decode();
+  for(const size of [400,320,240]){
+   const c=document.createElement('canvas'),scale=Math.min(1,size/Math.max(image.width,image.height));
+   c.width=Math.max(1,Math.round(image.width*scale));c.height=Math.max(1,Math.round(image.height*scale));
+   c.getContext('2d').drawImage(image,0,0,c.width,c.height);
+   const jpg=c.toDataURL('image/jpeg',.62);
+   if(jpg.length<=96000)return src.startsWith('data:image/jpeg;')&&src.length<jpg.length?src:jpg;
+  }
+  throw Error('照片壓縮失敗');
+ }
+ function updateLocal(row,patch){
+  const latest=JSON.parse(localStorage.getItem(aiKey)||'[]');
+  if(JSON.stringify(latest)!==JSON.stringify(aiRows)||!aiRows.includes(row))throw Error('本機資料已變更，請重新整理');
+  saveV5LocalObservation(aiRows.map(x=>x===row?{...x,...patch}:x));
+ }
+ function mark(row,result){
+  updateLocal(row,{photo_thumbnail:null,grade:result.final_grade,verified:true,reviewed_at:new Date(result.reviewed_at).toISOString(),v50_cloud_reviewed:true});
+  if(photoThumb&&photoThumb===row.photo_thumbnail){preview.removeAttribute('src');preview.hidden=true;photoInput.value='';photoThumb=photoCanvas=photoMeta=photoColor=null;}
+ }
+ async function synchronize(){
+  let failed=0,done=0;
+  const batch=aiRows.filter(r=>!r.v50_cloud_reviewed||r.photo_thumbnail);
+  for(const row of batch){
+   if(!session)return;
+   status.textContent='同步中 '+(++done)+' / '+batch.length;
+   try{
+    const thumbnail=row.v50_compressed?row.photo_thumbnail??null:await compress(row.photo_thumbnail);
+    const {id,observed_at,latitude,longitude,period,grade,note,photo_color_features,photo,weather_features,v50_forecast_match}=row;
+    const meta=photo?{camera:photo.camera,iso:photo.iso,exposure:photo.exposure,aperture:photo.aperture,focal_length:photo.focal_length,offset:photo.offset}:null;
+    const data={id,observed_at,latitude,longitude,period,grade,note,photo_color_features,photo:meta,weather_features,v50_forecast_match};
+    const saved=await call('sync',{row:data,thumbnail});
+    if(!session)return;
+    if(saved.reviewed_at)mark(row,saved);
+    else if(!row.v50_compressed){
+     updateLocal(row,{photo_thumbnail:thumbnail,v50_compressed:true});
+     if(photoThumb&&photoThumb===row.photo_thumbnail){photoThumb=thumbnail;preview.src=thumbnail;}
+    }
+   }catch(e){if(!session)throw e;failed++}
+  }
+  await show(false,0);
+  if(failed)status.textContent+='｜'+failed+' 筆同步失敗或內容衝突，已保留本機資料。';
+ }
+ async function show(reviewed,page){
+  const result=await call('list',{reviewed,page});
+  if(!session)return;
+  list.replaceChildren();
+  status.textContent=(reviewed?'已核實':'待核對')+' · 第 '+(page+1)+' 頁'+(result.rows.length?'':'，目前沒有紀錄');
+  function add(parent,tag,text){const el=document.createElement(tag);el.textContent=text;parent.append(el);return el}
+  for(const record of result.rows){
+   const x=JSON.parse(record.payload),card=add(list,'article','');
+   card.style.cssText='border-top:1px solid #64748b;padding:12px 0';
+   add(card,'strong',x.observed_at.slice(0,16).replace('T',' ')+' · '+(x.period==='sunrise'?'晨間':'黃昏'));
+   add(card,'p',x.latitude+', '+x.longitude+'｜'+(record.final_grade??x.grade)+' 級 '+x.note);
+   if(record.thumbnail){
+    const img=add(card,'img','');img.alt='實拍縮圖';img.src=record.thumbnail;img.style.maxWidth='100%';
+   }
+   if(reviewed){add(card,'p','已核實，僅保留資料');continue}
+   if(!record.thumbnail)add(card,'p','此筆沒有照片，請核對文字資料');
+   const select=add(card,'select','');select.setAttribute('aria-label','核實強度');
+   for(let i=0;i<=5;i++)select.add(new Option(i+' 級',String(i)));
+   select.value=String(x.grade);
+   const verify=add(card,'button',record.thumbnail?'核實並移除照片':'核實資料');
+   verify.type='button';
+   verify.onclick=()=>run(async()=>{
+    if(!confirm('已確認時間、地點及強度 '+select.value+' 級？確認後保留資料並移除系統縮圖，不影響相簿原圖。'))return;
+    const result=await call('verify',{id:x.id,grade:Number(select.value),removePhoto:true});
+    card.remove();
+    const local=aiRows.find(r=>r.id===x.id);
+    if(local&&local.photo_thumbnail===record.thumbnail&&observationKey(local)===observationKey(x)&&local.grade===x.grade&&local.note===x.note)mark(local,result);
+    await show(false,0);
+    status.textContent='已核實，保留資料。其他裝置下次同步時會清除縮圖。';
+   });
+  }
+  if(page)add(list,'button','上一頁').onclick=()=>run(()=>show(reviewed,page-1));
+  if(result.more)add(list,'button','下一頁').onclick=()=>run(()=>show(reviewed,page+1));
+ }
+ form.onsubmit=e=>{e.preventDefault();run(async()=>{
+  const password=pwd.value.trim();pwd.value='';status.textContent='登入中…';
+  if(!/^[!-~]{32,512}$/.test(password))throw Error('請使用完整的中央管理授權碼');
+  const r=await call('login',{},password);session=r.session;
+  timer=setTimeout(clear,1800000);form.hidden=true;panel.hidden=false;
+  await synchronize();
+ })};
+ sync.onclick=()=>run(synchronize);
+ history.onclick=()=>run(()=>show(true,0));
+ logout.onclick=()=>{const token=session;clear();call('logout',{},token).catch(()=>{})};
+ window.addEventListener('pagehide',clear);
+ aiForm.addEventListener('submit',()=>{
+  if(!session)return;
+  const before=new Set(aiRows.map(r=>r.id));
+  const wait=()=>{if(!session)return;if(aiSaving){setTimeout(wait,250);return}
+   if(aiRows.some(r=>!before.has(r.id))){if(busy)again=true;else sync.click()}
+  };setTimeout(wait,100);
+ },true);
+}
+queueMicrotask(()=>queueMicrotask(installPhotoReview));
+
 async function matchHistory(row){throw Error('免費額度保護：本機直接歷史 API 已停用，請先同步中央樣本，再由管理面板配對歷史氣象');}
 aiForm.onsubmit=async e=>{e.preventDefault();if(aiSaving||photoBusy)return;syncObserved();const f=new FormData(aiForm), observed=String(f.get('observed'))+'+08:00',ms=Date.parse(observed),lat=Number(f.get('lat')),lon=Number(f.get('lon')),grade=Number(f.get('grade'));if(!Number.isFinite(ms)||ms>Date.now()||!Number.isInteger(grade)||grade<0||grade>5||!Number.isFinite(lat)||!Number.isFinite(lon)){aiMsg.textContent='請確認實際觀測時間及位置、強度';return;}const row={schema_version:1,id:crypto.randomUUID(),observed_at:observed,latitude:lat,longitude:lon,period:String(f.get('period')),grade,note:String(f.get('note')),verified:false,weather_features:null,created_at:new Date().toISOString()};if(aiRows.some(x=>x.observed_at===row.observed_at&&x.latitude===lat&&x.longitude===lon&&x.period===row.period)){aiMsg.textContent='已有相同觀測紀錄';return;}aiSaving=true;const submit=aiForm.querySelector('[type=submit]');submit.disabled=true;row.schema_version=3;row.photo_color_features=photoColor;row.photo=photoMeta;row.photo_thumbnail=photoThumb;try{aiMsg.textContent='正在配對歷史氣象…';try{row.weather_features=await matchHistory(row);row.weather_match_status='matched';}catch(e){row.weather_match_status='pending';row.weather_match_error=e.message;}const next=[...aiRows,row];localStorage.setItem(aiKey,JSON.stringify(next));aiRows=next;aiCount();aiMsg.textContent='已儲存本機樣本｜'+(row.weather_features?'歷史氣象已配對':'歷史氣象待配對')+'｜請定期匯出備份。';}catch{aiMsg.textContent='儲存失敗，請先匯出備份並檢查瀏覽器空間。';}finally{aiSaving=false;submit.disabled=false;}};
 aiPanel.querySelector('[data-action=retry]').onclick=async()=>{if(aiSaving)return;const row=aiRows.find(x=>!x.weather_features);if(!row){aiMsg.textContent='沒有待配對樣本';return;}aiSaving=true;try{const updated={...row,weather_features:await matchHistory(row),weather_match_status:'matched'};delete updated.weather_match_error;const next=aiRows.map(x=>x.id===row.id?updated:x);localStorage.setItem(aiKey,JSON.stringify(next));aiRows=next;aiCount();aiMsg.textContent='歷史氣象配對成功';}catch(e){aiMsg.textContent='配對失敗：'+e.message;}finally{aiSaving=false;}};
