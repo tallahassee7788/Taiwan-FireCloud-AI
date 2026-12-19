@@ -1181,6 +1181,7 @@ jobs:
           if(heading)heading.textContent=candidate.length?'V5.0 '+mode+(displayProxyCount?'｜含未完成遮蔽修正的基礎指數':''):past?(historyPending?'V5.0 正在讀取歷史氣象':'V5.0 歷史資料不足'):v50WeatherChecked?'V5.0 本時段暫無有效氣象資料':'V5.0 等待獨立氣象資料';
           statusEl.style.setProperty('display','none','important');
           legend.innerHTML='<div style="height:12px;border-radius:6px;background:linear-gradient(90deg,#55d68b 0%,#55d68b 30%,#f5c451 30%,#f5c451 60%,#ff6666 60%,#ff6666 100%)"></div><div style="display:flex;justify-content:space-between"><span>0–29 低</span><span>30–59 中</span><span>60–100 高</span></div>';
+          if(legend.parentElement!==panel)panel.querySelector('summary').after(legend);
           color.closest('label')?.style.setProperty('display','none','important');
           if(gps.parentElement===panel||panel.contains(gps)||gps.parentElement===toolsRow)toolsRow.before(gps);
           const settingsGrid=panel.querySelector('.heat-settings-grid');if(settingsGrid){settingsGrid.style.gridTemplateColumns='minmax(0,1fr)';for(const label of settingsGrid.querySelectorAll('label'))label.style.gridColumn='1 / -1';for(const input of settingsGrid.querySelectorAll('input[type=range]'))input.style.width='100%';}
