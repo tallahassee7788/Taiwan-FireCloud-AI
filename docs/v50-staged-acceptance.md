@@ -4,7 +4,7 @@
 
 | 功能 | 程式功能證據 | 系統整合證據 | 真實資料證據 |
 |---|---|---|---|
-| 800 km 遮蔽 | 幾何、邊界、缺值測試 | 網格與評分連接 | 真實路徑 |
+| 300 km 正式遮蔽 | 幾何、邊界、缺值測試 | 網格與評分連接 | 真實路徑 |
 | 雙模型 | 權重、缺值、備援 | 同網格與時間融合 | 最新獨立預報 |
 | 衛星光流 | 合成位移測試 | 影格讀寫及評分 | 真實影格 |
 | 歷史衛星 | 時間排序及缺漏測試 | 24h 查詢及融合 | 有效歷史 |
@@ -21,7 +21,7 @@
 Weather snapshot eviction, D1 capacity cleanup and software upgrades must never delete the active or last-known-good trained model, its version manifest, or accepted training feature records. Store these independently of expiring weather snapshots, with durable backup, checksums, schema/version metadata, provenance, labels and spatial weights. Preserve accepted features before deleting their source snapshots; retain source evidence needed for audit according to policy. Validate restore after snapshot eviction and database rebuild, prediction equivalence, failed promotion rollback and backup integrity. Insufficient samples must retain the existing model. Do not claim permanent durability without verified backup and restore; fail closed if protected storage is unavailable. No lowering of training or promotion gates.
 
 ## V5.0 CWA fusion and warning upgrade (2026-12-18)
-Restore O-A0001-001 hourly and O-A0003-001 every 10 minutes through server-side shared cache, subject to actual source cadence and quota. Deduplicate station IDs, reject invalid or stale observations, retain provenance and observation timestamps, use distance/elevation-aware local residual correction only where supported. CWA failure must not block ECMWF/GFS or page rendering. Verify real station count rather than assume 400+. ECMWF primary, GFS auxiliary; fetch only on new model availability within weighted API budgets, with single-flight locking and 429 backoff. Satellite every 30 minutes within existing windows; retain 800 km obstruction and optical flow. Recompute from cache without upstream requests on page refresh or acceptance tests. Preserve V5-only UI, GPS and solar direction line.
+Restore O-A0001-001 hourly and O-A0003-001 every 10 minutes through server-side shared cache, subject to actual source cadence and quota. Deduplicate station IDs, reject invalid or stale observations, retain provenance and observation timestamps, use distance/elevation-aware local residual correction only where supported. CWA failure must not block ECMWF/GFS or page rendering. Verify real station count rather than assume 400+. ECMWF primary, GFS auxiliary; fetch only on new model availability within weighted API budgets, with single-flight locking and 429 backoff. Satellite every 30 minutes within existing windows; retain 300 km operational obstruction and optical flow; 500/800 km are research-only until independently validated. Recompute from cache without upstream requests on page refresh or acceptance tests. Preserve V5-only UI, GPS and solar direction line.
 Compare A (ECMWF/GFS/satellite), B (A+CWA), C (B+LightGBM) using identical prospective archived forecasts, lead times and locations, date-grouped held-out observations and positive/negative labels; report sample counts, hit rate, false alarms, misses and score error. Promote only on verified improvement without weakening existing gates; preserve last-known-good model and durable features. Warnings must distinguish index from calibrated probability, show data freshness and confidence, suppress duplicate alerts, and degrade gracefully when inputs are missing. Test live ingestion, stale fallback, cache reuse, quota accounting, model rollback and deployment. No simulated evidence counted as live PASS.
 
 ## Small-sample learning policy (2026-12-18)
@@ -30,7 +30,7 @@ Separate experimental training from production promotion. Count eligible paired 
 
 ### V5.0 single heatmap: selected-date display and replay
 - The existing V5 red heatmap remains a single visible map. A past selected Taiwan date reads the bounded, losslessly verified preview D1 archive first; if unavailable, the retained cache may be used only for the actual selected event's hourly values. The display may show an independent snapshot retained for up to 24 h, explicitly labelled expired/retained, never as fresh or a live warning. No extra provider request is permitted.
-- Display-only original shared 300 km cloud obstruction proxy or validated fixed-height proxy may be shown where complete 800 km transmission is unavailable; the legend/status and location popup identify this limitation. Such points, historical replays and stale caches are excluded from official current-data score counts, model promotion and live forecast acceptance. A real zero score remains zero; absent data stays absent.
+- Display-only original shared 300 km cloud obstruction proxy or validated fixed-height proxy may be shown where complete independent 300 km transmission is unavailable; the legend/status and location popup identify this limitation. Such points, historical replays and stale caches are excluded from official current-data score counts, model promotion and live forecast acceptance. A real zero score remains zero; absent data stays absent.
 - Browser acceptance must exercise yesterday's selected Taiwan calendar date and verify one actual heatmap overlay if compatible stored inputs exist, otherwise record BLOCKED, never synthesize a heatmap. GPS/sounding/wind/cloud-sea remain unchanged.
 
 ### Model-publication gate (preview only)
@@ -39,7 +39,7 @@ Separate experimental training from production promotion. Count eligible paired 
 - Main branch, official model promotion, GPS, red single heatmap and historical replay remain unchanged.
 
 ### Cache-only V5 warning display
-- Use the existing index threshold of 60, actual selected Taiwan date/period and a prospective 0–24 h target with a fresh independent model cache and complete 800 km screened path. Show the index /100 (not a probability), qualitative input support, oldest relevant model acquisition age, target and location. No warning for an expired/historical/shared-only snapshot or partial optical path; no guessed probability or AI promotion. A single inline warning is updated in place; local deduplication suppresses unchanged/minor repeats for the same date and period and retains at most eight recent event keys. Material category/location/index change may announce the updated event; no external notification or weather fetch. Test fixtures are offline only; real alert verification requires a qualifying current event.
+- Use the existing index threshold of 60, actual selected Taiwan date/period and a prospective 0–24 h target with a fresh independent model cache and complete independent 300 km screened path. Show the index /100 (not a probability), qualitative input support, oldest relevant model acquisition age, target and location. No warning for an expired/historical/shared-only snapshot or partial optical path; no guessed probability or AI promotion. A single inline warning is updated in place; local deduplication suppresses unchanged/minor repeats for the same date and period and retains at most eight recent event keys. Material category/location/index change may announce the updated event; no external notification or weather fetch. Test fixtures are offline only; real alert verification requires a qualifying current event.
 
 
 ## Incremental development and durable resume ledger (2026-12-19)
@@ -62,3 +62,9 @@ Final release gate FAIL (exit 1); preserve the following actual blockers and req
 | continuousLearning | unverified | verified-promotion-rollback-pass | inspect real promotion evidence without forcing promotion |
 | historicalSatelliteIntegration | blocked-insufficient-verified-history | verified-history-fusion-pass | inspect existing history completeness |
 Next priority: opticalPath and modelAgreement; do not refetch providers from acceptance. All nine formal gates remain unresolved. No new live evidence is asserted by this checkpoint.
+
+
+### 2026-12-19 operational scope revision (user approved)
+
+- Operational scoring and optical acceptance use the complete independent 300 km tier, with unchanged freshness, distance and missing-data checks. 500/800 km remain research diagnostics only; their prior failures are not reclassified as passes. No extra provider calls or schedules. Re-enable extended scoring only after complete fresh independent coverage, stable scheduled updates within existing consumption, and independent accuracy validation. Missing data is not clear sky; distance fallback uses existing cache only.
+- Implementation: `d94fb40994909742041ebd088e46b192319d7bfa`, [Actions #331](https://github.com/tallahassee7788/Taiwan-FireCloud-AI/actions/runs/50467886665), pending live result at time of entry. Previous #330 failed final gate; feature blend 80/80, stale offshore cache, no verified satellite observation. Offline scheduled refresh regression passed in #331; no new live schedule was created.
