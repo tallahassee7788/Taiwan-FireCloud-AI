@@ -1910,7 +1910,7 @@ jobs:
               await satellite.getByRole('slider').evaluate(el=>{el.value='27';el.dispatchEvent(new Event('input',{bubbles:true}));});
               assert.equal(await overlay.evaluate(el=>getComputedStyle(el).opacity),'0.27');
               await layers.selectOption('O-B0033-003');
-              const satelliteStatus=satellite.getByRole('status');
+              const satelliteStatus=satellite.locator('div[role="status"]');
               await satelliteStatus.getByText(/CWA 衛星影像（部署快取）|衛星載入失敗/).waitFor({timeout:45000});
               assert.match(await satelliteStatus.innerText(),/^CWA 衛星影像（部署快取）/);
               await overlay.waitFor({state:'visible'});
