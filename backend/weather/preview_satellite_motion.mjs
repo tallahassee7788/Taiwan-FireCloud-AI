@@ -12,6 +12,10 @@ export function extrapolateCloudMotion(vector,targetAt,{now=Date.now(),maxAgeMs=
  return {status:'motion-proxy',lat:p/rad,lon:((q/rad+540)%360)-180,leadMinutes:lead/60000,quality:vector.quality};
 }
 
+export function inRegionalMotionBounds({lat,lon}){
+ return lat>=20&&lat<=29&&lon>=114&&lon<=127;
+}
+
 export function ingestMotionSnapshot(snapshot,{now=Date.now()}={}){
  const observedAt=Date.parse(snapshot?.observation_at);
  const empty=reason=>({status:'unknown',reason,vectors:[]});
@@ -20,8 +24,13 @@ export function ingestMotionSnapshot(snapshot,{now=Date.now()}={}){
  const previous=Date.parse(snapshot.previous_observation_at);
  const interval=(observedAt-previous)/1000;
  if(!Number.isFinite(interval)||interval<60||interval>1800||Math.abs(interval-snapshot.interval_seconds)>1||!Number.isFinite(snapshot.interval_seconds))return empty('invalid-frame-interval');
+ if(Object.hasOwn(snapshot,'available_at')){
+  const available=Date.parse(snapshot.available_at);
+  if(!Number.isFinite(available)||available<observedAt||available>now)return empty('invalid-frame-availability');
+ }
+ if(snapshot.forecast_eligible===false)return empty('collector-ineligible');
  if(!Array.isArray(snapshot.vectors))return empty('missing-vectors');
- const vectors=snapshot.vectors.slice(0,1000).filter(v=>[v.lat,v.lon,v.speed_kmh,v.direction_deg,v.quality].every(Number.isFinite)&&v.lat>=20&&v.lat<=29&&v.lon>=114&&v.lon<=127&&v.speed_kmh>=1&&v.speed_kmh<=200&&v.direction_deg>=0&&v.direction_deg<360&&v.quality>=.6&&v.quality<=1).map(v=>({...v,observedAt,eastMps:v.speed_kmh/3.6*Math.sin(v.direction_deg*Math.PI/180),northMps:v.speed_kmh/3.6*Math.cos(v.direction_deg*Math.PI/180)}));
+ const vectors=snapshot.vectors.slice(0,1000).filter(v=>v&&[v.lat,v.lon,v.speed_kmh,v.direction_deg,v.quality].every(Number.isFinite)&&inRegionalMotionBounds(v)&&v.speed_kmh>=1&&v.speed_kmh<=200&&v.direction_deg>=0&&v.direction_deg<360&&v.quality>=.6&&v.quality<=1).map(v=>({...v,observedAt,eastMps:v.speed_kmh/3.6*Math.sin(v.direction_deg*Math.PI/180),northMps:v.speed_kmh/3.6*Math.cos(v.direction_deg*Math.PI/180)}));
  return {status:vectors.length?'verified-motion-input':'unknown',reason:vectors.length?null:'no-eligible-vectors',vectors};
 }
 
@@ -33,7 +42,7 @@ export function historicalMotionFeatures(snapshots,{issuedAt,lat,lon,radiusKm=50
  const t=Date.parse(snapshot?.observation_at);
  const available=Date.parse(snapshot?.available_at);
  if(!Number.isFinite(t)||!Number.isFinite(available)||available<t||available>issuedAt||t>issuedAt||issuedAt-t>86400000||seen.has(t))continue;
- const m=ingestMotionSnapshot(snapshot,{now:t});
+ const m=ingestMotionSnapshot(snapshot,{now:available});
  if(m.status!=='verified-motion-input')continue;
  seen.add(t);
  const rad=Math.PI/180;

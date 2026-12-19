@@ -4,6 +4,7 @@ import {coverageGrid,seasonalCoverageGrid,coveragePlanMetrics,proposeOffshoreGri
 import {effectiveSolarPath,screenSolarPath,solarPath} from '../backend/weather/preview_solar_path.mjs';
 import {cachedSolarScreen,coreIndependentGaps,distanceKm} from '../backend/weather/preview_path_lookup.mjs';
 import {planOffshoreGaps} from '../backend/weather/preview_offshore_gap.mjs';
+import {inRegionalMotionBounds} from '../backend/weather/preview_satellite_motion.mjs';
 import {lowCloudResearchSignal,fields} from '../backend/weather/preview_model.mjs';
 import {collectPreview} from '../backend/weather/preview_cache.mjs';
 const e=JSON.parse(fs.readFileSync(new URL('../preview/evidence/offshore-plan-2026-12-16.json',import.meta.url)));
@@ -27,6 +28,12 @@ assert.equal(requestBound.minimumAdditionalCoordinates,16);
 assert(requestBound.witnesses.every((p,i)=>requestBound.witnesses.slice(i+1).every(q=>distanceKm(p,q)>140)));
 assert(requestBound.witnesses.every(p=>points.every(([lat,lon])=>distanceKm(p,{lat,lon})>70)));
 export const offshoreCoreFeasibility={availableOffshoreCoordinates:80-points.length,...requestBound};
+const satellitePaths=seasonalPaths(points,date);
+export const regionalSatelliteFootprint=Object.fromEntries([300,500,800].map(km=>[km,{
+ paths:satellitePaths.length,
+ fullyInside:satellitePaths.filter(path=>path.filter(p=>p.distanceM<=km*1000).every(inRegionalMotionBounds)).length
+}]));
+assert.deepEqual(Object.values(regionalSatelliteFootprint).map(x=>x.fullyInside),[444,432,109]);
 const path=solarPath(24,121,110),clear={cloud_cover_low:0,cloud_cover_mid:0,cloud_cover_high:0};
 const proxy=screenSolarPath(path,p=>p.distanceM<=400000?clear:null,0,1000);
 assert.equal(proxy.transmission,null);
