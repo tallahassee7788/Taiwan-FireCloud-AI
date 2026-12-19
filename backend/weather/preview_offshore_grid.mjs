@@ -60,7 +60,12 @@ export function coveragePlanMetrics(points,extras,sharedPoints,date){
  const total=paths.reduce((n,path)=>n+path.length,0);
  const ownCounts=paths.map(path=>path.filter(p=>covered(p,own)).length);
  const combined=paths.map(path=>path.filter(p=>covered(p,own)||covered(p,shared)).length);
- return {paths:paths.length,total,independentSamples:ownCounts.reduce((a,b)=>a+b,0),combinedSamples:combined.reduce((a,b)=>a+b,0),completeCombinedPaths:combined.filter(n=>n===11).length};
+ const tiers=Object.fromEntries([300,500,800].map(k=>{
+  const segments=paths.map(path=>path.filter(p=>p.distanceM<=k*1000));
+  const counts=segments.map(path=>path.filter(p=>covered(p,own)).length);
+  return [k,{total:segments.reduce((n,p)=>n+p.length,0),independentSamples:counts.reduce((a,b)=>a+b,0),completeIndependentPaths:counts.filter((n,i)=>n===segments[i].length).length}];
+ }));
+ return {paths:paths.length,total,independentSamples:ownCounts.reduce((a,b)=>a+b,0),combinedSamples:combined.reduce((a,b)=>a+b,0),completeCombinedPaths:combined.filter(n=>n===11).length,tiers};
 }
 export function seasonalCoverageGrid(points,{date,sharedPoints=[],limit=Math.min(24,Math.max(0,80-points.length))}={}){
  if(!Array.isArray(points)||!points.length||!Array.isArray(sharedPoints)||!Number.isInteger(limit)||limit<0||limit>24||points.length+limit>80||sharedPoints.length>1000||points.concat(sharedPoints).some(p=>!Array.isArray(p)||p.length!==2||!p.every(Number.isFinite)))throw Error('Invalid seasonal coverage budget');
@@ -90,5 +95,5 @@ export function seasonalCoverageGrid(points,{date,sharedPoints=[],limit=Math.min
  };
  const baseline=plan(false),candidate=plan(true);
  const b=coveragePlanMetrics(points,baseline,sharedPoints,date),c=coveragePlanMetrics(points,candidate,sharedPoints,date);
- return c.combinedSamples>=b.combinedSamples&&c.completeCombinedPaths>=b.completeCombinedPaths?candidate:baseline;
+ return c.combinedSamples>=b.combinedSamples&&c.completeCombinedPaths>=b.completeCombinedPaths&&c.tiers[300].independentSamples>=b.tiers[300].independentSamples&&c.tiers[300].completeIndependentPaths>=b.tiers[300].completeIndependentPaths?candidate:baseline;
 }
