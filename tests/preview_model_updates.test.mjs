@@ -55,6 +55,21 @@ test('old auxiliary discarded; partial new grid does not replace last good snaps
  assert.equal(partial.fetchedAt,old.fetchedAt);assert.deepEqual(partial.records,old.records);assert.equal(partial.cooldownUntil,now+60000);
  assert.equal(partial.modelRunAttempts.ecmwf_ifs.ecmwf_ifs.init,fresh.init);
 });
+test('retained model keeps per-row acquisition times and never refreshes stale rows by relabeling',async()=>{
+ const old=prior(3*H);
+ old.modelFetchedAt={gfs_seamless:now-3*H};
+ old.records[0].models.gfs_seamless.v50FetchedAt=now-6*H;
+ const retained=await collectPreview(grid,{previous:old,now,refreshIntervalMs:H,modelPlan:plan,fetcher});
+ assert.equal(retained.records[0].models.gfs_seamless.v50FetchedAt,now-6*H);
+ assert.equal(retained.records[1].models.gfs_seamless.v50FetchedAt,now-3*H);
+ assert.equal(retained.modelFetchedAt.gfs_seamless,now-6*H);
+ for(const invalid of [now-6*H-1,now+1,null]){
+  old.records[0].models.gfs_seamless.v50FetchedAt=invalid;
+  const result=await collectPreview(grid,{previous:old,now,refreshIntervalMs:H,modelPlan:plan,fetcher});
+  assert(result.records.every(p=>!p.models.gfs_seamless));
+  assert.equal(result.modelFetchedAt.gfs_seamless,undefined);
+ }
+});
 test('unchanged model gate avoids quota reservation, forecast calls or data rewrite',async()=>{
  const writes=[],old=prior(7*H);
  const db={prepare(sql){return {bind(){return this},run:async()=>{writes.push(sql);return {meta:{changes:1}}},all:async()=>({meta:{size_after:1000}}),first:async()=>sql.includes('v50_quota')?{reserved:0}:{payload:JSON.stringify(old)}}}};

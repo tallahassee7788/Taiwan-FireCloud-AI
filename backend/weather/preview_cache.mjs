@@ -32,9 +32,19 @@ export async function collectPreview(points,{previous=null,now=Date.now(),fetche
      for(const p of records)p.models[model]={...p.models[model],v50FetchedAt:now};
     }else{
      const oldAt=previous?.modelFetchedAt?.[model]??previous?.fetchedAt;
-     const reuse=Number.isFinite(oldAt)&&oldAt<=now&&now-oldAt<=6*3600000&&records.every(p=>usable(oldByKey.get(p.lat+','+p.lon)?.models?.[model],p));
-     for(const p of records){delete p.models[model];if(reuse)p.models[model]={...oldByKey.get(p.lat+','+p.lon).models[model],v50FetchedAt:oldAt};}
-     if(reuse)modelFetchedAt[model]=oldAt;else delete publications[model];
+     const retained=records.map(p=>{
+      const row=oldByKey.get(p.lat+','+p.lon)?.models?.[model];
+      const fetchedAt=Object.hasOwn(row??{},'v50FetchedAt')?row.v50FetchedAt:oldAt;
+      if(!usable(row,p)||!Number.isFinite(fetchedAt)||fetchedAt>now||now-fetchedAt>6*3600000)return null;
+      return {...row,v50FetchedAt:fetchedAt};
+     });
+     const reuse=retained.every(Boolean);
+     records.forEach((p,i)=>{
+      delete p.models[model];
+      if(reuse)p.models[model]=retained[i];
+     });
+     if(reuse)modelFetchedAt[model]=Math.min(...retained.map(row=>row.v50FetchedAt));
+     else delete publications[model];
     }
    }
    return {records,fetchedAt:now,lastAttemptAt:now,cooldownUntil,lastError:error,requests,locations,modelDiagnostics,modelFetchedAt,modelRunAttempts:attempts,modelRunPublications:publications,updatedModels:updated};
