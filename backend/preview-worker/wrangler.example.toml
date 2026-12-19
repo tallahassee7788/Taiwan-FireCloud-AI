@@ -11,3 +11,7 @@ database_id = "REPLACE_WITH_VERIFIED_PREVIEW_UUID"
 
 [triggers]
 crons = ["*/10 * * * *"] # CWA 10-minute eligibility; model refresh still only at :30, with unchanged guards.
+
+[[services]]
+binding = "REPORTS_AUTH"
+service = "taiwan-firecloud-reports"

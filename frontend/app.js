@@ -569,17 +569,131 @@ function satelliteGate(meta,now,event){
  return {weight:0,reason:'等待可信地理雲層特徵及驗證模型'};
 }
 
-const aiPanel=document.createElement('details');aiPanel.style.cssText='margin:16px 0;padding:14px;border:1px solid #64748b;border-radius:8px';aiPanel.innerHTML='<summary>AI 實況回報與訓練資料（本機）</summary><p>獨立蒐集正負樣本，AI 權重 0%。不影響預報。</p><form><label>實況照片（本機處理）<input name="photo" type="file" accept="image/jpeg,image/png"></label><img data-preview hidden style="max-width:100%;max-height:200px"><p data-exif></p><fieldset style="border:0;padding:0;margin:8px 0"><legend>觀測日期時間（台灣 UTC+8，24小時制）</legend><div style="display:grid;grid-template-columns:minmax(0,2fr) minmax(0,1fr) minmax(0,1fr);gap:8px"><label>日期<input name="obsDate" type="date" required></label><label>小時<select name="obsHour" required></select></label><label>分鐘<select name="obsMinute" required></select></label></div><input name="observed" type="hidden"></fieldset><label>時段<select name="period"><option value="sunrise">晨間</option><option value="sunset">黃昏</option></select></label><label>緯度<input name="lat" type="number" step="any" min="21.1" max="27.1" required></label><label>經度<input name="lon" type="number" step="any" min="117.4" max="123" required></label><button type="button" data-action="location">將輸入座標定位至地圖</button><button type="button" data-action="from-map">從地圖選點帶入經緯度</button><label>實況強度<select name="grade" required><option value="">請選擇</option><option value="0">0 完全沒有</option><option value="1">1 微弱</option><option value="2">2 局部</option><option value="3">3 明顯</option><option value="4">4 大範圍</option><option value="5">5 極強</option></select></label><label>備註<input name="note" maxlength="500"></label><button type="submit">儲存實況樣本</button></form><p data-count></p><button type="button" data-action="export">匯出 JSON 訓練資料</button><button type="button" data-action="retry">重新配對待處理樣本（每次一筆）</button><p role="status"></p>';analysis.after(aiPanel);
+const aiPanel=document.createElement('details');aiPanel.style.cssText='margin:16px 0;padding:14px;border:1px solid #64748b;border-radius:8px';aiPanel.innerHTML='<summary>AI 實況回報與訓練資料（本機）</summary><p>獨立蒐集正負樣本，AI 權重 0%。不影響預報。</p><form><label>實況照片（本機處理）<input name="photo" type="file" accept="image/jpeg,image/png,image/webp,image/avif,image/heic,image/heif"></label><img data-preview hidden style="max-width:100%;max-height:200px"><p data-exif></p><fieldset style="border:0;padding:0;margin:8px 0"><legend>觀測日期時間（台灣 UTC+8，24小時制）</legend><div style="display:grid;grid-template-columns:minmax(0,2fr) minmax(0,1fr) minmax(0,1fr);gap:8px"><label>日期<input name="obsDate" type="date" required></label><label>小時<select name="obsHour" required></select></label><label>分鐘<select name="obsMinute" required></select></label></div><input name="observed" type="hidden"></fieldset><label>時段<select name="period" required><option value="">請選擇</option><option value="sunrise">晨間</option><option value="sunset">黃昏</option></select></label><label>緯度<input name="lat" type="number" step="any" min="21.1" max="27.1" required></label><label>經度<input name="lon" type="number" step="any" min="117.4" max="123" required></label><button type="button" data-action="location">將輸入座標定位至地圖</button><button type="button" data-action="from-map">從地圖選點帶入經緯度</button><label>實況強度<select name="grade" required><option value="">請選擇</option><option value="0">0 完全沒有</option><option value="1">1 微弱</option><option value="2">2 局部</option><option value="3">3 明顯</option><option value="4">4 大範圍</option><option value="5">5 極強</option></select></label><label>備註<input name="note" maxlength="500"></label><button type="submit">儲存實況樣本</button></form><p data-count></p><button type="button" data-action="export">匯出 JSON 訓練資料</button><button type="button" data-action="retry">重新配對待處理樣本（每次一筆）</button><p role="status"></p>';analysis.after(aiPanel);
 // Move existing controls without recreating them or losing listeners.
 aiPanel.before(fusionControl,cwaHealth,validationPanel,multiPanel);
 const aiForm=aiPanel.querySelector('form'), aiMsg=aiPanel.querySelector('[role=status]'), aiKey='firecloud-observations-v1';let aiRows=[];try{const v=JSON.parse(localStorage.getItem(aiKey)||'[]');if(Array.isArray(v))aiRows=v;}catch{aiMsg.textContent='無法讀取舊樣本';}
-function aiCount(){aiPanel.querySelector('[data-count]').textContent='本機樣本：'+aiRows.length+' 筆｜已配對氣象：'+aiRows.filter(x=>x.weather_features).length+' 筆｜人工已驗證：'+aiRows.filter(x=>x.verified===true).length+' 筆';if(aiPanel.querySelector('[data-dataset]'))datasetRefresh();if(aiPanel.querySelector('[data-training-count]'))updateTrainingCount();}aiCount();const obsDate=aiForm.elements.obsDate,obsHour=aiForm.elements.obsHour,obsMinute=aiForm.elements.obsMinute;for(const [el,n] of [[obsHour,24],[obsMinute,60]]){for(let i=0;i<n;i++){const v=String(i).padStart(2,'0');el.add(new Option(v,v));}}function syncObserved(){aiForm.elements.observed.value=obsDate.value+'T'+obsHour.value+':'+obsMinute.value;}function setObserved(ms){const t=new Date(ms+28800000).toISOString();obsDate.value=t.slice(0,10);obsHour.value=t.slice(11,13);obsMinute.value=t.slice(14,16);syncObserved();}for(const el of [obsDate,obsHour,obsMinute])el.addEventListener('change',syncObserved);setObserved(Date.now());aiForm.elements.period.value=period.value;
+function aiCount(){aiPanel.querySelector('[data-count]').textContent='本機樣本：'+aiRows.length+' 筆｜已配對氣象：'+aiRows.filter(x=>x.weather_features).length+' 筆｜人工已驗證：'+aiRows.filter(x=>x.verified===true).length+' 筆';if(aiPanel.querySelector('[data-dataset]'))datasetRefresh();if(aiPanel.querySelector('[data-training-count]'))updateTrainingCount();}aiCount();const obsDate=aiForm.elements.obsDate,obsHour=aiForm.elements.obsHour,obsMinute=aiForm.elements.obsMinute;for(const [el,n] of [[obsHour,24],[obsMinute,60]]){for(let i=0;i<n;i++){const v=String(i).padStart(2,'0');el.add(new Option(v,v));}}function syncObserved(){aiForm.elements.observed.value=obsDate.value+'T'+obsHour.value+':'+obsMinute.value;}function setObserved(ms){const t=new Date(ms+28800000).toISOString();obsDate.value=t.slice(0,10);obsHour.value=t.slice(11,13);obsMinute.value=t.slice(14,16);syncObserved();}for(const el of [obsHour,obsMinute])el.prepend(new Option('請選擇',''));
+for(const el of [obsDate,obsHour,obsMinute])el.addEventListener('change',syncObserved);
+obsHour.addEventListener('change',()=>{if(obsHour.value&&!aiForm.elements.period.value)aiForm.elements.period.value=Number(obsHour.value)<12?'sunrise':'sunset'});setObserved(Date.now());aiForm.elements.period.value=period.value;
 aiPanel.querySelector('[data-action=location]').onclick=()=>{const a=aiForm.elements.lat,b=aiForm.elements.lon;if(!a.value.trim()||!b.value.trim()||!a.checkValidity()||!b.checkValidity()){aiMsg.textContent='請輸入有效的經緯度';return;}const ll=L.latLng(Number(a.value),Number(b.value));selected=ll;map.setView(ll,Math.max(map.getZoom(),10));inspect(ll);aiMsg.textContent='已定位至輸入座標，原始經緯度保持不變';};
 aiPanel.querySelector('[data-action=from-map]').onclick=()=>{if(!selected){aiMsg.textContent='請先點選地圖位置';return;}if((aiForm.elements.lat.value||aiForm.elements.lon.value)&&!confirm('以目前地圖選點取代已輸入的經緯度？'))return;aiForm.elements.lat.value=String(selected.lat);aiForm.elements.lon.value=String(selected.lng);aiMsg.textContent='已帶入地圖選點';};
 let photoColor=null,photoCanvas=null,photoMeta=null,photoThumb=null,photoBusy=false,photoSeq=0,aiSaving=false;
 const photoInput=aiForm.elements.photo, preview=aiPanel.querySelector('[data-preview]'), exifStatus=aiPanel.querySelector('[data-exif]');
 const colorPanel=document.createElement('div');colorPanel.innerHTML='<label>天空分析範圍（照片上方比例）<input type="range" min="10" max="100" step="5" value="60"></label><p data-color-result aria-live="polite"></p><button type="button" data-use-grade disabled>採用建議評分</button><small>色彩統計輔助，非 AI 天空分割；請避開地景並人工確認，後製可能影響結果。</small>';preview.after(colorPanel);const crop=colorPanel.querySelector('input'),colorResult=colorPanel.querySelector('[data-color-result]'),useGrade=colorPanel.querySelector('button');function colorFeatures(canvas,ratio){const w=canvas.width,h=Math.max(1,Math.round(canvas.height*ratio)),p=canvas.getContext('2d').getImageData(0,0,w,h).data;let n=0,warm=0,sat=0,red=0,orange=0,magenta=0,dark=0,bright=0;for(let i=0;i<p.length;i+=4){if(p[i+3]<128)continue;const r=p[i]/255,g=p[i+1]/255,b=p[i+2]/255,m=Math.max(r,g,b),l=Math.min(r,g,b),d=m-l;n++;if(m<.12)dark++;if(m>.98&&d<.08)bright++;if(m<.12||d===0)continue;const s=d/m;let hue=60*(m===r?(g-b)/d:m===g?(b-r)/d+2:(r-g)/d+4);if(hue<0)hue+=360;if(s<.22)continue;if(hue<=55||hue>=315){warm++;sat+=s;if(hue<15||hue>=345)red++;else if(hue<=55)orange++;else magenta++;}}const pct=x=>n?Math.round(1000*x/n)/10:0;const score=Math.round(100*(n?warm/n:0)*(.5+.5*(warm?sat/warm:0)));return {method:'hsv-upper-region-v1',sky_region_fraction:ratio,pixel_count:n,warm_pct:pct(warm),red_pct:pct(red),orange_pct:pct(orange),magenta_pct:pct(magenta),mean_warm_saturation:warm?Math.round(1000*sat/warm)/10:0,dark_pct:pct(dark),near_white_pct:pct(bright),color_index:score,suggested_grade:score<5?0:score<15?1:score<30?2:score<50?3:score<75?4:5};}function updateColor(){if(!photoCanvas)return;photoColor=colorFeatures(photoCanvas,Number(crop.value)/100);const f=photoColor;colorResult.textContent='上方 '+crop.value+'%｜暖色 '+f.warm_pct+'%（紅 '+f.red_pct+'%、橙 '+f.orange_pct+'%、洋紅 '+f.magenta_pct+'%）｜暖色平均飽和度 '+f.mean_warm_saturation+'%｜暗部 '+f.dark_pct+'%｜近白 '+f.near_white_pct+'%｜色彩指數 '+f.color_index+'/100｜建議 '+f.suggested_grade+' 級';useGrade.disabled=false;}crop.oninput=updateColor;useGrade.onclick=()=>{if(photoColor)aiForm.elements.grade.value=String(photoColor.suggested_grade);};let exifLib;function getExif(){if(!exifLib)exifLib=import('https://cdn.jsdelivr.net/npm/exifr@7.1.3/dist/full.esm.mjs').catch(e=>{exifLib=null;throw e;});return exifLib;}
-photoInput.onchange=async()=>{const seq=++photoSeq;photoColor=null;photoCanvas=null;colorResult.textContent='';useGrade.disabled=true;photoMeta=null;photoThumb=null;preview.hidden=true;preview.removeAttribute('src');const file=photoInput.files[0];if(!file){photoBusy=false;return;}photoBusy=true;exifStatus.textContent='解析照片中…';try{if(file.size>30000000)throw Error('照片超過30 MB');const bitmap=await createImageBitmap(file);const canvas=document.createElement('canvas'),scale=Math.min(1,480/Math.max(bitmap.width,bitmap.height));canvas.width=Math.max(1,Math.round(bitmap.width*scale));canvas.height=Math.max(1,Math.round(bitmap.height*scale));canvas.getContext('2d').drawImage(bitmap,0,0,canvas.width,canvas.height);bitmap.close();const thumb=canvas.toDataURL('image/jpeg',.65);if(seq!==photoSeq)return;photoCanvas=canvas;updateColor();photoThumb=thumb;preview.src=thumb;preview.hidden=false;photoMeta={name:file.name,size:file.size};try{const lib=await getExif();const x=await lib.parse(file,{tiff:true,exif:true,gps:true});if(seq!==photoSeq)return;if(x){const dt=x.DateTimeOriginal;const offset=x.OffsetTimeOriginal;photoMeta={...photoMeta,camera:x.Model??null,iso:x.ISO??null,exposure:x.ExposureTime??null,aperture:x.FNumber??null,focal_length:x.FocalLength??null,offset:offset??null};if(dt instanceof Date&&Number.isFinite(dt.getTime())){const wall=[dt.getFullYear(),String(dt.getMonth()+1).padStart(2,'0'),String(dt.getDate()).padStart(2,'0')].join('-')+'T'+String(dt.getHours()).padStart(2,'0')+':'+String(dt.getMinutes()).padStart(2,'0');const ms=Date.parse(wall+(/^[+-][0-9]{2}:[0-9]{2}$/.test(offset||'')?offset:'+08:00'));if(Number.isFinite(ms))setObserved(ms);}if(Number.isFinite(x.latitude)&&Number.isFinite(x.longitude)){aiForm.elements.lat.value=x.latitude;aiForm.elements.lon.value=x.longitude;}}exifStatus.textContent='EXIF 解析完成，請確認時間、GPS 與晨昏；無時區時暫按台灣時間。';}catch{if(seq===photoSeq)exifStatus.textContent='EXIF 無法解析，請手動輸入時間與位置。';}}catch(e){if(seq===photoSeq)exifStatus.textContent=e.message;}finally{if(seq===photoSeq)photoBusy=false;}};
+const photoSuggestion=document.createElement('p');
+photoSuggestion.setAttribute('aria-live','polite');
+photoSuggestion.style.cssText='color:#ffd698;font-weight:600';
+preview.after(photoSuggestion);
+const clearFailed=document.createElement('button');
+clearFailed.type='button';
+clearFailed.hidden=true;
+clearFailed.textContent='移除無法讀取的照片';
+exifStatus.after(clearFailed);
+const gradeField=aiForm.elements.grade;
+let gradeEdited=false;
+gradeField.addEventListener('change',()=>{gradeEdited=true});
+function suggestColor(){
+ if(!photoColor)return;
+ const f=photoColor;
+ if(!f.pixel_count||f.dark_pct+f.near_white_pct>=90){
+  photoSuggestion.textContent='畫面太暗、過亮或缺少有效像素，請手動判斷強度。';
+  if(!gradeEdited)gradeField.value='';
+  useGrade.disabled=true;
+  return;
+ }
+ const grade=String(f.suggested_grade);
+ if(!gradeEdited)gradeField.value=grade;
+ photoSuggestion.textContent='照片色彩初判：'+gradeField.options[Number(grade)+1].textContent+'｜暖色占 '+f.warm_pct+'%。請確認天空範圍，可手動改分。';
+}
+crop.oninput=()=>{updateColor();suggestColor()};
+useGrade.onclick=()=>{gradeEdited=false;suggestColor()};
+function clearAnalysis(){
+ photoColor=photoCanvas=photoMeta=photoThumb=null;
+ preview.hidden=true;preview.removeAttribute('src');
+ exifStatus.textContent=colorResult.textContent=photoSuggestion.textContent='';
+ clearFailed.hidden=useGrade.disabled=true;
+ photoInput.setCustomValidity('');
+}
+function clearSavedReport(){
+ ++photoSeq;photoBusy=false;gradeEdited=false;aiForm.reset();
+ for(const name of ['photo','obsDate','obsHour','obsMinute','observed','period','lat','lon','grade','note'])aiForm.elements[name].value='';
+ crop.value='60';clearAnalysis();
+}
+clearFailed.onclick=()=>{++photoSeq;photoInput.value='';photoBusy=false;clearAnalysis();aiForm.querySelector('[type=submit]').disabled=aiSaving};
+async function readPhoto(file){
+ if(file.size>30000000)throw Error('照片超過 30 MB，請先縮小後再選。');
+ if(!file.size)throw Error('檔案是空的，請重新選擇照片。');
+ const bytes=await file.arrayBuffer(),head=new Uint8Array(bytes,0,Math.min(32,bytes.byteLength));
+ const magic=String.fromCharCode(...head);
+ let type='';
+ if(head[0]===255&&head[1]===216&&head[2]===255)type='image/jpeg';
+ else if(magic.startsWith('\x89PNG\r\n\x1a\n'))type='image/png';
+ else if(magic.startsWith('RIFF')&&magic.slice(8,12)==='WEBP')type='image/webp';
+ else if(magic.slice(4,8)==='ftyp'&&/avif|avis/.test(magic))type='image/avif';
+ else if(magic.slice(4,8)==='ftyp'&&/heic|heif|mif1|heix/.test(magic))type='image/heic';
+ else throw Error('無法辨識照片，請重新選取原圖或轉存 JPG、PNG、WebP。');
+ const blob=new Blob([bytes],{type});
+ const draw=img=>{
+  const w=img.naturalWidth||img.width,h=img.naturalHeight||img.height;
+  if(!w||!h)throw Error('沒有影像');
+  const canvas=document.createElement('canvas'),scale=Math.min(1,480/Math.max(w,h));
+  canvas.width=Math.max(1,Math.round(w*scale));canvas.height=Math.max(1,Math.round(h*scale));
+  canvas.getContext('2d').drawImage(img,0,0,canvas.width,canvas.height);
+  return canvas;
+ };
+ try{
+  const bitmap=await createImageBitmap(blob);
+  try{return draw(bitmap)}finally{bitmap.close()}
+ }catch{
+  const url=URL.createObjectURL(blob);
+  try{
+   const image=new Image();
+   await new Promise((resolve,reject)=>{image.onload=resolve;image.onerror=reject;image.src=url});
+   return draw(image);
+  }catch{throw Error('手機無法讀取這張照片，請先下載原圖或轉存 JPG 再試。')}
+  finally{URL.revokeObjectURL(url)}
+ }
+}
+photoInput.onchange=async()=>{
+ const seq=++photoSeq,file=photoInput.files[0],submit=aiForm.querySelector('[type=submit]');
+ clearAnalysis();aiMsg.textContent='';gradeEdited=false;gradeField.value='';
+ photoBusy=!!file;submit.disabled=photoBusy||aiSaving;
+ if(!file)return;
+ exifStatus.textContent='正在讀取照片…';
+ try{
+  const canvas=await readPhoto(file);
+  if(seq!==photoSeq)return;
+  photoThumb=canvas.toDataURL('image/jpeg',.65);
+  if(!photoThumb.startsWith('data:image/jpeg;base64,'))throw Error('照片壓縮失敗，請改選較小的照片。');
+  photoCanvas=canvas;preview.src=photoThumb;preview.hidden=false;
+  updateColor();suggestColor();
+  photoMeta={name:file.name,size:file.size};
+  exifStatus.textContent='正在讀取拍攝時間和位置…';
+  try{
+   const x=await Promise.race([getExif().then(lib=>lib.parse(file,{tiff:true,exif:true,gps:true})),new Promise(resolve=>setTimeout(resolve,5000))]);
+   if(seq!==photoSeq)return;
+   const dt=x?.DateTimeOriginal,offset=x?.OffsetTimeOriginal;
+   const missing=[];
+   if(x)photoMeta={...photoMeta,camera:x.Model??null,iso:x.ISO??null,exposure:x.ExposureTime??null,aperture:x.FNumber??null,focal_length:x.FocalLength??null,offset:offset??null};
+   if(dt instanceof Date&&Number.isFinite(dt.getTime())){
+    const two=n=>String(n).padStart(2,'0');
+    const wall=dt.getFullYear()+'-'+two(dt.getMonth()+1)+'-'+two(dt.getDate())+'T'+two(dt.getHours())+':'+two(dt.getMinutes());
+    const ms=Date.parse(wall+(/^[+-][0-9]{2}:[0-9]{2}$/.test(offset||'')?offset:'+08:00'));
+    if(Number.isFinite(ms)){setObserved(ms);aiForm.elements.period.value=Number(obsHour.value)<12?'sunrise':'sunset'}
+    else missing.push('時間');
+   }else missing.push('時間');
+   if(Number.isFinite(x?.latitude)&&Number.isFinite(x?.longitude)){aiForm.elements.lat.value=x.latitude;aiForm.elements.lon.value=x.longitude}
+   else missing.push('位置');
+   exifStatus.textContent=missing.length?'照片缺少'+missing.join('和')+'，請手動補齊或確認。':'請確認拍攝時間、時段和位置。';
+  }catch{if(seq===photoSeq)exifStatus.textContent='請手動填寫拍攝時間和位置。'}
+ }catch(e){
+  if(seq!==photoSeq)return;
+  clearAnalysis();gradeField.value='';
+  exifStatus.textContent=(e.message?.startsWith('照片')||e.message?.startsWith('無法辨識')||e.message?.startsWith('手機')||e.message?.startsWith('檔案')?e.message:'照片讀取失敗，請重新選擇。')+' 尚未儲存。';
+  clearFailed.hidden=false;photoInput.setCustomValidity('請重新選擇或移除無法讀取的照片');
+ }finally{if(seq===photoSeq){photoBusy=false;submit.disabled=aiSaving||!clearFailed.hidden}}
+};
 const central=document.createElement('details');central.innerHTML='<summary>中央資料庫同步（授權使用者）</summary><p>僅傳送觀測時間、座標、評分、數值特徵及備註，不傳送照片、檔名或本機審核狀態。請確認有權分享這些資料。</p><label>同步授權碼<input type="password" autocomplete="off"></label><button type="button">同步本機樣本（每次最多20筆）</button><p aria-live="polite"></p>';aiPanel.append(central);
 const centralButton=central.querySelector('button'),centralToken=central.querySelector('input'),centralStatus=central.querySelector('[aria-live]');
 centralButton.onclick=async()=>{if(!centralToken.value||!confirm('確認將本機觀測位置、時間、評分、數值特徵及備註傳送至中央資料庫？'))return;centralButton.disabled=true;const token=centralToken.value;centralToken.value='';let ok=0;try{const pending=aiRows.filter(x=>!x.central_synced_at).slice(0,20);for(const x of pending){const {observed_at,latitude,longitude,period,grade,note,photo_color_features,photo,weather_features}=x;const r=await fetch('https://taiwan-firecloud-reports.asusm6nb.workers.dev/reports',{method:'POST',headers:{Authorization:'Bearer '+token,'Content-Type':'application/json'},body:JSON.stringify({observed_at,latitude,longitude,period,grade,note,photo_color_features,photo:photo?{iso:photo.iso,exposure:photo.exposure,aperture:photo.aperture,focal_length:photo.focal_length}:null,weather_features}),signal:AbortSignal.timeout(20000)});if(!r.ok)throw Error('同步 HTTP '+r.status);const j=await r.json();if(!['saved','duplicate'].includes(j.status))throw Error('同步回應無效');const next=aiRows.map(y=>y.id===x.id?{...y,central_synced_at:new Date().toISOString(),central_sync_status:j.status}:y);localStorage.setItem(aiKey,JSON.stringify(next));aiRows=next;ok++;centralStatus.textContent='已確認 '+ok+' 筆';}centralStatus.textContent='本次完成 '+ok+' 筆｜剩餘 '+aiRows.filter(x=>!x.central_synced_at).length+' 筆；中央樣本須另行審核。';}catch(e){centralStatus.textContent='已確認 '+ok+' 筆；'+e.message+'。未確認資料保留本機，可重試。';}finally{centralButton.disabled=false;}};
@@ -647,7 +761,7 @@ function installPhotoReview(){
   const res=await fetch('https://taiwan-firecloud-v50-weather.asusm6nb.workers.dev/weather/photo-review?action='+action,{
    method:'POST',redirect:'error',cache:'no-store',headers:{Authorization:'Bearer '+token,'Content-Type':'application/json'},body:JSON.stringify(data),signal:AbortSignal.timeout(15000)});
   if(res.status===401){clear();throw Error('請確認管理授權碼或重新登入')}
-  if(res.status===503)throw Error('核對服務尚未就緒，請稍後重試');
+  if(res.status===503){const body=await res.json().catch(()=>({}));throw Error(body.error==='auth-unavailable'?'管理授權服務暫時無法連線，請稍後再登入。':'核對資料庫暫時無法使用，請稍後再試。')}
   if(res.status===409)throw Error('資料已變更，請重新同步');
   if(!res.ok)throw Error('無法同步，請稍後重試');
   return res.json();
@@ -759,7 +873,7 @@ function installPhotoReview(){
 queueMicrotask(()=>queueMicrotask(installPhotoReview));
 
 async function matchHistory(row){throw Error('免費額度保護：本機直接歷史 API 已停用，請先同步中央樣本，再由管理面板配對歷史氣象');}
-aiForm.onsubmit=async e=>{e.preventDefault();if(aiSaving||photoBusy)return;syncObserved();const f=new FormData(aiForm), observed=String(f.get('observed'))+'+08:00',ms=Date.parse(observed),lat=Number(f.get('lat')),lon=Number(f.get('lon')),grade=Number(f.get('grade'));if(!Number.isFinite(ms)||ms>Date.now()||!Number.isInteger(grade)||grade<0||grade>5||!Number.isFinite(lat)||!Number.isFinite(lon)){aiMsg.textContent='請確認實際觀測時間及位置、強度';return;}const row={schema_version:1,id:crypto.randomUUID(),observed_at:observed,latitude:lat,longitude:lon,period:String(f.get('period')),grade,note:String(f.get('note')),verified:false,weather_features:null,created_at:new Date().toISOString()};if(aiRows.some(x=>x.observed_at===row.observed_at&&x.latitude===lat&&x.longitude===lon&&x.period===row.period)){aiMsg.textContent='已有相同觀測紀錄';return;}aiSaving=true;const submit=aiForm.querySelector('[type=submit]');submit.disabled=true;row.schema_version=3;row.photo_color_features=photoColor;row.photo=photoMeta;row.photo_thumbnail=photoThumb;try{aiMsg.textContent='正在配對歷史氣象…';try{row.weather_features=await matchHistory(row);row.weather_match_status='matched';}catch(e){row.weather_match_status='pending';row.weather_match_error=e.message;}const next=[...aiRows,row];localStorage.setItem(aiKey,JSON.stringify(next));aiRows=next;aiCount();aiMsg.textContent='已儲存本機樣本｜'+(row.weather_features?'歷史氣象已配對':'歷史氣象待配對')+'｜請定期匯出備份。';}catch{aiMsg.textContent='儲存失敗，請先匯出備份並檢查瀏覽器空間。';}finally{aiSaving=false;submit.disabled=false;}};
+aiForm.onsubmit=async e=>{e.preventDefault();if(aiSaving||photoBusy)return;syncObserved();const f=new FormData(aiForm), observed=String(f.get('observed'))+'+08:00',ms=Date.parse(observed),lat=Number(f.get('lat')),lon=Number(f.get('lon')),grade=Number(f.get('grade'));if(!Number.isFinite(ms)||ms>Date.now()||!Number.isInteger(grade)||grade<0||grade>5||!Number.isFinite(lat)||!Number.isFinite(lon)){aiMsg.textContent='請確認實際觀測時間及位置、強度';return;}const row={schema_version:1,id:crypto.randomUUID(),observed_at:observed,latitude:lat,longitude:lon,period:String(f.get('period')),grade,note:String(f.get('note')),verified:false,weather_features:null,created_at:new Date().toISOString()};if(aiRows.some(x=>x.observed_at===row.observed_at&&x.latitude===lat&&x.longitude===lon&&x.period===row.period)){aiMsg.textContent='已有相同觀測紀錄';return;}aiSaving=true;const submit=aiForm.querySelector('[type=submit]');submit.disabled=true;row.schema_version=3;row.photo_color_features=photoColor;row.photo=photoMeta;row.photo_thumbnail=photoThumb;try{aiMsg.textContent='正在配對歷史氣象…';try{row.weather_features=await matchHistory(row);row.weather_match_status='matched';}catch(e){row.weather_match_status='pending';row.weather_match_error=e.message;}const next=[...aiRows,row];localStorage.setItem(aiKey,JSON.stringify(next));aiRows=next;clearSavedReport();aiCount();aiMsg.textContent='已儲存本機樣本｜'+(row.weather_features?'歷史氣象已配對':'歷史氣象待配對')+'｜請定期匯出備份。';}catch{aiMsg.textContent='儲存失敗，請先匯出備份並檢查瀏覽器空間。';}finally{aiSaving=false;submit.disabled=false;}};
 aiPanel.querySelector('[data-action=retry]').onclick=async()=>{if(aiSaving)return;const row=aiRows.find(x=>!x.weather_features);if(!row){aiMsg.textContent='沒有待配對樣本';return;}aiSaving=true;try{const updated={...row,weather_features:await matchHistory(row),weather_match_status:'matched'};delete updated.weather_match_error;const next=aiRows.map(x=>x.id===row.id?updated:x);localStorage.setItem(aiKey,JSON.stringify(next));aiRows=next;aiCount();aiMsg.textContent='歷史氣象配對成功';}catch(e){aiMsg.textContent='配對失敗：'+e.message;}finally{aiSaving=false;}};
 aiPanel.querySelector('[data-action=export]').onclick=()=>{const url=URL.createObjectURL(new Blob([JSON.stringify(aiRows,null,2)],{type:'application/json'}));const a=document.createElement('a');a.href=url;a.download='firecloud-observations.json';a.click();setTimeout(()=>URL.revokeObjectURL(url),1000);};
 const dataset=document.createElement('details');dataset.dataset.dataset='1';dataset.style.cssText='margin-top:12px;border-top:1px solid #64748b;padding-top:12px';dataset.innerHTML='<summary>AI 訓練資料集管理 V4.3.1</summary><p data-stats></p><label>時段<select data-period><option value="">全部</option><option value="sunrise">晨間</option><option value="sunset">黃昏</option></select></label><label>樣本狀態<select data-filter><option value="">全部</option><option value="pending">待配對</option><option value="review">待驗證</option><option value="ready">可供訓練候選</option></select></label><label>匯入 JSON 備份<input type="file" accept=".json,application/json" data-import></label><button type="button" data-training>匯出已驗證訓練候選 JSON（不含照片）</button><div data-list></div><p data-message role="status"></p>';aiPanel.append(dataset);

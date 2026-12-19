@@ -1413,6 +1413,7 @@ jobs:
             submit.disabled=true;
             try{
               saveV5LocalObservation([...aiRows,row]);
+              clearSavedReport();
               await matchSavedV5Observation(row);
             }catch{aiMsg.textContent='儲存失敗，請先匯出備份並檢查瀏覽器空間。';}
             finally{aiSaving=false;submit.disabled=false;}
@@ -2116,7 +2117,16 @@ jobs:
                 await form.locator('[name="grade"]').selectOption('3');
                 await form.getByRole('button',{name:'儲存實況樣本'}).click();
                 await page.getByText('實況已儲存｜已配對拍攝前的 V5 預報，待人工審核',{exact:true}).waitFor();
+                for(const field of ['obsDate','obsHour','obsMinute','period','lat','lon','grade','note','photo']){
+                  assert.equal(await form.locator('[name="'+field+'"]').inputValue(),'','Saved form must clear '+field);
+                }
+                await form.locator('[name="obsDate"]').fill(new Date(Date.now()-86400000+28800000).toISOString().slice(0,10));
+                await form.locator('[name="obsHour"]').selectOption('17');
                 await form.locator('[name="obsMinute"]').selectOption('11');
+                await form.locator('[name="period"]').selectOption('sunset');
+                await form.locator('[name="lat"]').fill('24.1');
+                await form.locator('[name="lon"]').fill('121.1');
+                await form.locator('[name="grade"]').selectOption('3');
                 await form.getByRole('button',{name:'儲存實況樣本'}).click();
                 await page.getByText('實況已儲存｜沒有拍攝前已封存的合格預報',{exact:true}).waitFor();
                 const saved=await page.evaluate(()=>JSON.parse(localStorage.getItem('firecloud-observations-v1')));

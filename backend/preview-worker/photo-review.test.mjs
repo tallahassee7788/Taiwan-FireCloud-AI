@@ -10,7 +10,7 @@ globalThis.fetch=async(url,o)=>{
  assert.equal(url,'https://taiwan-firecloud-reports.asusm6nb.workers.dev/admin/reports?action=stats');
  return Response.json({rows:[]},{status:o.headers.Authorization==='Bearer '+pass?200:401});
 };
-const send=(action,token,data={},from=origin)=>photoReview(new Request('https://example.test/weather/photo-review?action='+action,{method:'POST',headers:{Origin:from,Authorization:'Bearer '+token,'Content-Type':'application/json'},body:JSON.stringify(data)}),{V50_CACHE:db});
+const send=(action,token,data={},from=origin)=>photoReview(new Request('https://example.test/weather/photo-review?action='+action,{method:'POST',headers:{Origin:from,Authorization:'Bearer '+token,'Content-Type':'application/json'},body:JSON.stringify(data)}),{V50_CACHE:db,REPORTS_AUTH:{fetch:globalThis.fetch}});
 const call=async(...args)=>{const r=await send(...args);assert.equal(r.status,200);return r.json()};
 assert.equal((await send('login',pass,{},'https://other.test')).status,403);
 assert.equal((await send('login',crypto.randomUUID())).status,401);
