@@ -43,8 +43,9 @@ export function cachedSolarScreen(cache,event,{now=Date.now(),maxAgeMs=12*360000
  const result=evaluate(800);
  const tiers={core300:evaluate(300),auxiliary500:evaluate(500),extended800:result};
  const selectedTier=[800,500,300].find(k=>Number.isFinite(tiers[k===800?"extended800":k===500?"auxiliary500":"core300"].transmission))??null;
+ const independentTier=[800,500,300].find(k=>{const t=tiers[k===800?"extended800":k===500?"auxiliary500":"core300"];return t.independentCoverage===1&&Number.isFinite(t.transmission);})??null;
  const missing=path.filter(p=>!used.some(u=>u.distanceM===p.distanceM)).map(p=>({lat:p.lat,lon:p.lon,distanceM:p.distanceM,forecastTime:hour}));
- return {...result,tiers,selectedTier,used,missing,coverage:used.length/path.length,independentCoverage:used.filter(x=>x.source==="v5-independent").length/path.length,sharedCoverage:used.filter(x=>x.source==="v4.9.5-shared-readonly").length/path.length,forecastTime:hour};
+ return {...result,tiers,selectedTier,independentTier,used,missing,coverage:used.length/path.length,independentCoverage:used.filter(x=>x.source==="v5-independent").length/path.length,sharedCoverage:used.filter(x=>x.source==="v4.9.5-shared-readonly").length/path.length,forecastTime:hour};
 }
 
 // Read-only V4 cache is a distinct, explicitly labelled fallback, never an ECMWF/GFS record.
