@@ -452,17 +452,14 @@ jobs:
             const rows=cities.map(([name,lat,lon])=>{let best=null,d=Infinity;for(const p of candidate){const km=111*Math.hypot(p.lat-lat,(p.lon-lon)*Math.cos(lat*Math.PI/180));if(km<d&&km<=50&&Number.isFinite(p.s)){best=p;d=km;}}return {name,best,d};}).sort((a,b)=>(b.best?.s??-1)-(a.best?.s??-1));
             for(const [i,r] of rows.entries()){const p=r.best,card=document.createElement('article');card.style.cssText='padding:14px 4px;border-bottom:1px solid #555';const title=document.createElement('div');title.style.cssText='display:flex;justify-content:space-between;gap:12px;font-weight:bold;font-size:18px';const name=document.createElement('span');name.textContent=(i+1)+'　'+r.name;const score=document.createElement('span');score.textContent=p?Math.round(p.s)+' 分':'無資料';score.style.color=!p?'#9ca3af':p.s>=60?'#ff6666':p.s>=30?'#f5c451':'#55d68b';title.append(name,score);card.append(title);
               const bar=document.createElement('progress');bar.max=100;bar.value=p?Math.max(0,Math.min(100,p.s)):0;bar.style.cssText='width:100%;accent-color:'+score.style.color;card.append(bar);
-              const detail=document.createElement('div');const path=p?.screenKind||'unknown';const label=({'800km':'800 km','500km':'500 km','300km':'300 km','shared-300km-proxy':'300 km 共用代理','fixed-layer-proxy':'固定雲層代理','local-weather-only':'尚未確認'})[path]||'無資料';detail.textContent='預測可信度：'+(!p?'無資料':v50Replay()?'歷史／備援，未校準':['300km','500km','800km'].includes(path)&&p.independentPathCoverage===1?'光路資料較完整（尚未校準）':'待確認（遠方雲況資料不足）')+'｜遠方雲層遮蔽：'+label;card.append(detail);
+              const detail=document.createElement('div');const path=p?.screenKind||'unknown';const label=({'800km':'800 km','500km':'500 km','300km':'300 km','shared-300km-proxy':'300 km 共用代理','fixed-layer-proxy':'固定雲層代理','local-weather-only':'尚未確認'})[path]||'無資料';detail.textContent='預測可信度：'+(!p?'無資料':v50Replay()?'歷史／備援，未校準':path==='300km'&&p.independentPathCoverage===1?'光路資料較完整（尚未校準）':'待確認（遠方雲況資料不足）')+'｜遠方雲層遮蔽：'+label;card.append(detail);
               const reason=document.createElement('p');reason.textContent=p?'預測原因：附近 '+r.d.toFixed(0)+' km 快取的氣象指數'+(p.s>=60?'較高':p.s>=30?'中等':'較低')+'；'+(path==='local-weather-only'?'尚未完成遠方雲層遮蔽修正。':'依現有雲層與光路資料估計。'):'預測原因：50 km 內沒有有效快取，不推測分數。';if(p?.weatherValues){const v=p.weatherValues;const cloud=[v.cloud_cover_low,v.cloud_cover_mid,v.cloud_cover_high];if(cloud.every(Number.isFinite))reason.textContent+=' 低／中／高雲 '+cloud.map(n=>Math.round(n)).join('／')+'%；'+(cloud[0]>=60?'低雲較多，可能遮住視線。':cloud[1]+cloud[2]>=30?'中高雲可能提供受光雲層。':'中高雲較少，可能缺少受光雲層。');}card.append(reason);scroll.append(card);}
             scroll.scrollTop=priorScroll;
           }
           function v50Transmission(p,path){
-            if(Number.isFinite(path?.transmission))return {value:path.transmission,kind:'800km'};
-            if(Number.isFinite(path?.effective?.independentTransmission))return {value:path.effective.independentTransmission,kind:'effective-path-proxy',distanceM:path.effective.distanceM};
-            for(const [key,kind] of [['auxiliary500','500km'],['core300','300km']]){
-              const tier=path?.tiers?.[key];
-              if(Number.isFinite(tier?.transmission)&&tier.independentCoverage===1)return {value:tier.transmission,kind};
-            }
+            // Operational scope: 300 km. Extended tiers remain diagnostic only.
+            const core=path?.tiers?.core300;
+            if(core?.independentCoverage===1&&Number.isFinite(core.transmission))return {value:core.transmission,kind:'300km'};
             // Restore the original V5 experimental index when only the same target-time shared ray cache is available.
             // This is a visibly labelled display-only proxy, not complete 800 km acceptance evidence.
             const ms=Date.parse(p.event+'+08:00');
@@ -561,9 +558,9 @@ jobs:
                 const r=v50Adapter(v50Snapshot,[{lat:p.lat,lon:p.lon,time:p.event,transmission}],v50SampleOptions())[0],v=r?.values;
                 if(r?.cwa?.count)x.cwa='A '+(r.cwa.scoreA??'無資料')+' / B '+(r.cwa.scoreB??'無資料')+'｜'+r.cwa.count+' 站｜RH '+r.cwa.humidityBefore.toFixed(1)+' → '+r.cwa.humidityAfter.toFixed(1)+'%（未校準，不改正式指數）';
                 const displayed=v50DisplayedCandidates.find(q=>q.lat===p.lat&&q.lon===p.lon&&q.event===p.event);
-                x.score=displayed?.s??r?.score;if(displayed&&!(['300km','500km','800km'].includes(displayed.screenKind)&&displayed.independentPathCoverage===1)){x.sample='基礎／代理指數 '+displayed.s+' / 100（非完整預測）';x.score=displayed.s;}x.model=r?.fusion==='ecmwf80-gfs20'?'ECMWF 80% / GFS 20%（實驗）':r?.fusion==='ecmwf-only'?'ECMWF（無 GFS 同時段）':r?.fusion==='gfs-fallback'?'GFS 備援':r?.fusion==='shared-unattributed'?'V4.9.5 共用備援（非獨立）':'未知';
-                x.path=path?'800 km｜'+Math.round(path.coverage*100)+'%（獨立 '+Math.round(path.independentCoverage*100)+'%）':'未知';
-                x.screen=tx.kind==='800km'?'800 km 完整光路（代理）':tx.kind==='fixed-layer-proxy'?'固定雲層遮蔽代理（非完整800 km）':tx.kind==='shared-300km-proxy'?'原 V5.0 共用300 km 遮蔽代理（非完整800 km）':'未知';
+                x.score=displayed?.s??r?.score;if(displayed&&!(displayed.screenKind==='300km'&&displayed.independentPathCoverage===1)){x.sample='基礎／代理指數 '+displayed.s+' / 100（非完整預測）';x.score=displayed.s;}x.model=r?.fusion==='ecmwf80-gfs20'?'ECMWF 80% / GFS 20%（實驗）':r?.fusion==='ecmwf-only'?'ECMWF（無 GFS 同時段）':r?.fusion==='gfs-fallback'?'GFS 備援':r?.fusion==='shared-unattributed'?'V4.9.5 共用備援（非獨立）':'未知';
+                x.path=path?.tiers?.core300?'300 km｜'+Math.round(path.tiers.core300.coverage*100)+'%（獨立 '+Math.round(path.tiers.core300.independentCoverage*100)+'%）':'未知';
+                x.screen=tx.kind==='300km'?'300 km 完整獨立光路（尚未校準）':tx.kind==='fixed-layer-proxy'?'固定雲層遮蔽代理（非完整300 km）':tx.kind==='shared-300km-proxy'?'共用300 km 遮蔽代理（非獨立）':'未知';
                 if(displayed?.screenKind==='local-weather-only')x.screen='基礎氣象指數（尚未完成遠方遮蔽）';
                 else if(['300km','500km'].includes(displayed?.screenKind))x.screen=displayed.screenKind+' 獨立光路代理';
                 if(v){x.cloud=[v.cloud_cover_low,v.cloud_cover_mid,v.cloud_cover_high].map(n=>n.toFixed(0)).join(' / ')+'%';x.visibility=(v.visibility/1000).toFixed(1)+' km';x.humidity=v.relative_humidity_2m.toFixed(0)+'%';x.rain=v.precipitation.toFixed(1)+' mm';}
@@ -1136,9 +1133,9 @@ jobs:
             const optical=v50OpticalSnapshot(),opts=v50PathOptions();
             const paths=v50Latest.map(p=>v50Screen&&Number.isFinite(p.az)?v50Screen(optical,{lat:p.lat,lon:p.lon,time:p.event,azimuth:p.az,elevation:0},opts):null);
             const tx=v50Latest.map((p,i)=>v50Transmission(p,paths[i]));
-            pathCoverage=paths.length?paths.reduce((a,p)=>a+(p?.coverage||0),0)/paths.length:null;
-            independentPathCoverage=paths.length?paths.reduce((a,p)=>a+(p?.independentCoverage||0),0)/paths.length:null;
-            fullPaths=tx.filter(t=>t.kind==='800km').length;
+            pathCoverage=paths.length?paths.reduce((a,p)=>a+(p?.tiers?.core300?.coverage||0),0)/paths.length:null;
+            independentPathCoverage=paths.length?paths.reduce((a,p)=>a+(p?.tiers?.core300?.independentCoverage||0),0)/paths.length:null;
+            fullPaths=tx.filter(t=>t.kind==='300km').length;
             const tierSummary=[['core300',300],['auxiliary500',500],['extended800',800]].map(([key,km])=>km+' km 獨立覆蓋 '+Math.round(100*paths.reduce((sum,p)=>sum+(p?.tiers?.[key]?.independentCoverage||0),0)/Math.max(1,paths.length))+'%／完整 '+paths.filter(p=>p?.tiers?.[key]?.independentCoverage===1&&Number.isFinite(p?.tiers?.[key]?.transmission)).length+'/'+paths.length).join('｜');
             document.getElementById('v5-weather-health')?.setAttribute('data-tier-summary',tierSummary);
             const results=v50Adapter(v50Snapshot,v50Latest.map((p,i)=>({lat:p.lat,lon:p.lon,time:p.event,transmission:tx[i].value})),v50SampleOptions());
@@ -1152,8 +1149,8 @@ jobs:
             }
             candidate=results.flatMap((r,i)=>Number.isFinite(r.score)?[{...v50Latest[i],s:r.score,model:r.model,fusion:r.fusion,cwa:r.cwa,screenKind:tx[i].kind,effectiveDistanceM:tx[i].distanceM??null,weatherValues:r.values,independentPathCoverage:(tx[i].kind==='effective-path-proxy'?paths[i]?.effective?.independentCoverage:tx[i].kind==='300km'?paths[i]?.tiers?.core300?.independentCoverage:tx[i].kind==='500km'?paths[i]?.tiers?.auxiliary500?.independentCoverage:paths[i]?.independentCoverage)??0}]:[]);
             independent=candidate.some(r=>['ecmwf_ifs','gfs_seamless'].includes(r.model));
-            displayProxyCount=candidate.filter(p=>p.screenKind!=='800km').length;
-            validScores=v50Replay()?0:candidate.filter(p=>p.screenKind==='800km'&&['ecmwf_ifs','gfs_seamless'].includes(p.model)).length;
+            displayProxyCount=candidate.filter(p=>p.screenKind!=='300km'||p.independentPathCoverage!==1).length;
+            validScores=v50Replay()?0:candidate.filter(p=>p.screenKind==='300km'&&p.independentPathCoverage===1&&['ecmwf_ifs','gfs_seamless'].includes(p.model)).length;
           }}
           evaluateV50();
           if(!candidate.length&&v50IsIndependent()&&v50SharedReady()){
@@ -1175,7 +1172,7 @@ jobs:
             health.dataset.mode=past?'historical':replay?'retained':'live';
             const age=Number.isFinite(v50Snapshot?.fetchedAt)?(Date.now()-v50Snapshot.fetchedAt)/v50Hour:null;
             const cooldown=v50LastWeather?.cooldownUntil>Date.now();
-            health.textContent=daySelect.value+' '+(period.value==='sunrise'?'晨間':'黃昏')+'｜'+mode+'｜氣象來源：'+sourceText+'｜有效顯示 '+candidate.length+'/'+v50Latest.length+' 點'+(age===null?'':'｜資料取得 '+fmt(v50Snapshot.fetchedAt)+'（'+age.toFixed(1)+' 小時前）')+(displayProxyCount?'｜基礎氣象／部分遮蔽代理 '+displayProxyCount+' 點（不計正式800 km驗收）':'')+(pathCoverage===null?'':'｜800 km 光路覆蓋 '+Math.round(pathCoverage*100)+'%（獨立 '+Math.round((independentPathCoverage||0)*100)+'%）｜完整 '+fullPaths+'/'+v50Latest.length+' 條')+(cooldown?'｜API 冷卻至 '+fmt(v50LastWeather.cooldownUntil):'');
+            health.textContent=daySelect.value+' '+(period.value==='sunrise'?'晨間':'黃昏')+'｜'+mode+'｜氣象來源：'+sourceText+'｜有效顯示 '+candidate.length+'/'+v50Latest.length+' 點'+(age===null?'':'｜資料取得 '+fmt(v50Snapshot.fetchedAt)+'（'+age.toFixed(1)+' 小時前）')+(displayProxyCount?'｜基礎氣象／部分遮蔽代理 '+displayProxyCount+' 點（不計正式300 km驗收）':'')+(pathCoverage===null?'':'｜300 km 光路覆蓋 '+Math.round(pathCoverage*100)+'%（獨立 '+Math.round((independentPathCoverage||0)*100)+'%）｜完整 '+fullPaths+'/'+v50Latest.length+' 條')+(cooldown?'｜API 冷卻至 '+fmt(v50LastWeather.cooldownUntil):'');
             if(!candidate.length)health.textContent+=historyPending?'｜正在讀取已封存資料':'｜本日期時段資料不足（不繪製猜測值）';
             if(!v50Snapshot&&v50WeatherChecked)health.textContent+='｜上次獨立快取 '+fmt(v50LastWeather?.fetchedAt);
             if(v50Snapshot?.modelFetchedAt){const times=[['ECMWF','ecmwf_ifs'],['GFS','gfs_seamless']].map(([name,key])=>name+' '+fmt(v50Snapshot.modelFetchedAt[key]));health.textContent+='｜模型各自取得 '+times.join('／');}
@@ -1198,9 +1195,9 @@ jobs:
           const settingsGrid=panel.querySelector('.heat-settings-grid');if(settingsGrid){settingsGrid.style.gridTemplateColumns='minmax(0,1fr)';for(const label of settingsGrid.querySelectorAll('label'))label.style.gridColumn='1 / -1';for(const input of settingsGrid.querySelectorAll('input[type=range]'))input.style.width='100%';}
           if(heading){heading.dataset.weatherSource='氣象來源：'+sourceText;statusEl.dispatchEvent(new Event('v5-source-update'));const shortStatus=Array.from(document.querySelectorAll('div,p,span')).find(el=>el.childElementCount===0&&el.textContent.trim()==='使用備援氣象資料');if(shortStatus)shortStatus.textContent=heading.dataset.weatherSource;}
 
-          if(heading&&candidate.length){const full=candidate.filter(p=>p.screenKind==='800km'&&p.independentPathCoverage===1).length;heading.textContent='氣象來源：'+sourceText+(past?'｜歷史回顧（非即時預報）':replay?'｜上次快取（非即時預報）':full===candidate.length?'｜完整800 km光路（尚未校準）':'｜降級預報：完整800 km '+full+'/'+candidate.length+' 點，非完整預測');}
+          if(heading&&candidate.length){const full=candidate.filter(p=>p.screenKind==='300km'&&p.independentPathCoverage===1).length;heading.textContent='氣象來源：'+sourceText+(past?'｜歷史回顧（非即時預報）':replay?'｜上次快取（非即時預報）':full===candidate.length?'｜完整300 km光路（尚未校準）':'｜降級預報：完整300 km '+full+'/'+candidate.length+' 點，非完整預測');}
           renderV50Warning(candidate);
-          const supported=candidate.filter(p=>p.screenKind==='800km'&&p.independentPathCoverage===1);
+          const supported=candidate.filter(p=>p.screenKind==='300km'&&p.independentPathCoverage===1);
           heatV5(candidate.map(p=>({...p,displaySupport:!v50Replay()&&supported.includes(p)?1:p.screenKind==='local-weather-only'?.32:.55})));
           if(heading&&candidate.length)heading.textContent+='｜紅 ≥60、黃 30–59、綠 0–29';
           renderCountyRanking(candidate);
@@ -1945,14 +1942,14 @@ jobs:
           const paths=sites.flatMap(([lat,lon])=>[110,250].map(azimuth=>{
             const p=cachedSolarScreen(opticalSnapshot,{lat,lon,azimuth,elevation:0,time},{now});
             const mixed=cachedSolarScreen(opticalSnapshot,{lat,lon,azimuth,elevation:0,time},{now,shared});
-            return {lat,lon,azimuth,coverage:p.coverage,independentCoverage:p.independentCoverage,transmission:p.transmission,sharedAssistedCoverage:mixed.coverage,sharedFraction:mixed.sharedCoverage,sharedAssistedTransmission:mixed.transmission,missing:mixed.missing};
+            const core=p.tiers.core300,sharedCore=mixed.tiers.core300;return {lat,lon,azimuth,rangeKm:300,coverage:core.coverage,independentCoverage:core.independentCoverage,transmission:core.transmission,sharedAssistedCoverage:sharedCore.coverage,sharedAssistedTransmission:sharedCore.transmission,missing:p.missing.filter(v=>v.distanceM<=300000),extendedDiagnostic:{coverage:p.coverage,independentCoverage:p.independentCoverage,transmission:p.transmission,missing:p.missing}};
           }));
-          const gaps=paths.flatMap(p=>p.missing||[]);
+          const gaps=paths.flatMap(p=>p.extendedDiagnostic?.missing||[]);
           const uniqueGaps=[...new Map(gaps.map(p=>[`${p.lat.toFixed(4)},${p.lon.toFixed(4)},${p.forecastTime}`,p])).values()];
           report.offshoreGapPlan={status:uniqueGaps.length?'targeted-points-required':'no-gaps',missingSamples:gaps.length,uniquePoints:uniqueGaps.length,points:uniqueGaps,providerCalls:0};
           const {offshorePlanReplay}=await import('./tests/preview_seasonal_coverage.test.mjs');
           report.offshorePlanning=offshorePlanReplay;
-          report.opticalPath={status:paths.length>0&&paths.every(p=>p.independentCoverage===1&&Number.isFinite(p.transmission))?'verified-runtime-pass':paths.every(p=>p.sharedAssistedCoverage===1&&Number.isFinite(p.sharedAssistedTransmission))?'sample-coverage-pass':'blocked-incomplete-coverage',paths, note:'Model C shared-assisted geometry proxy; requires complete fresh path coverage; not observed optical transmission'};
+          report.opticalPath={rangeKm:300,extendedRangeStatus:'research-only',status:paths.length>0&&paths.every(p=>p.independentCoverage===1&&Number.isFinite(p.transmission))?'verified-runtime-pass':paths.every(p=>p.sharedAssistedCoverage===1&&Number.isFinite(p.sharedAssistedTransmission))?'sample-coverage-pass':'blocked-incomplete-coverage',paths, note:'Model C shared-assisted geometry proxy; requires complete fresh path coverage; not observed optical transmission'};
           const pairs=(x?.records||[]).filter(r=>r.models?.ecmwf_ifs&&r.models?.gfs_seamless).map(r=>{
             const c=shootingCurve(r.models,time,0.8);
             return {lat:r.lat,lon:r.lon,comparable:c.rows.filter(v=>Number.isFinite(v.modelDifference)).length,differences:c.rows.map(v=>v.modelDifference)};
@@ -1976,10 +1973,10 @@ jobs:
             const g=selectForecast({gfs_seamless:r.models?.gfs_seamless},time);
             if(!e||!g)return [];
             const path=cachedSolarScreen(opticalSnapshot,{lat:r.lat,lon:r.lon,azimuth:110,elevation:0,time},{now});
-            const t=path.independentCoverage===1?path.transmission:null;
+            const core=path.tiers.core300;const t=core.independentCoverage===1?core.transmission:null;
             const calc=v=>score({low:v.cloud_cover_low,mid:v.cloud_cover_mid,high:v.cloud_cover_high,visibility:v.visibility,rain:v.precipitation,transmission:t});
             const blended=selectBlendedForecast(r.models,time).values;
-            return [{lat:r.lat,lon:r.lon,coverage:path.coverage,ecmwf:calc(e.values),gfs:calc(g.values),candidate:calc(blended)}];
+            return [{lat:r.lat,lon:r.lon,rangeKm:300,coverage:core.coverage,independentCoverage:core.independentCoverage,ecmwf:calc(e.values),gfs:calc(g.values),candidate:calc(blended)}];
           });
           // Verify real model feature fusion independently of missing optical transmission.
           const blendChecks=(x?.records||[]).flatMap(r=>{
