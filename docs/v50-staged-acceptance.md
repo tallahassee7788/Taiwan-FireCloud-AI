@@ -158,3 +158,5 @@ Evidence commit: `2b4fdb812cf33c35cc88e5261292119bc37ebb85`. [Actions #341 accep
 ### Hide the standalone full-disk image on the public preview (2026-12-19)
 
 Remove the full-disk display and its browser download button. This was a visual trial without prediction inputs. The map's regional satellite overlay, existing scheduled satellite collection, motion verification, scoring and light-path verification remain independent. Browser acceptance checks that the public map does not request the standalone full-disk image, and exercises the regional overlay on desktop and mobile.
+
+Preview deployment and desktop/mobile browser tests passed in [Actions #342](https://github.com/tallahassee7788/Taiwan-FireCloud-AI/actions/runs/50474334352/job/155742242038) at `9cea9b8673f694d15f5460212becdd899fe8dcaa`. The tests confirmed the standalone image is absent and the regional map overlay still loads and clears. This is interface evidence.
