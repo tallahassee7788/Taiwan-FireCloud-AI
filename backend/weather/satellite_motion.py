@@ -1,7 +1,31 @@
 """Experimental IR texture motion; never a cloud mask or forecast correction."""
 import io, zipfile, xml.etree.ElementTree as ET, datetime as dt, math
+import re
 import numpy as np
 import cv2
+
+def cwa_root_time(z, name, href):
+    """Only trust the CWA B13 title for the exact full-domain tile it links."""
+    if name != "0/0/0.kml" or href != "0.png" or "doc.kml" not in z.namelist():
+        return None
+    if any(z.namelist().count(path) != 1 for path in ("doc.kml", name, "0/0/0.png")):
+        raise ValueError("ambiguous KMZ entry")
+    root = ET.fromstring(z.read("doc.kml"))
+    docs = root.findall("{*}Document")
+    if len(docs) != 1:
+        return None
+    links = docs[0].findall("{*}NetworkLink/{*}Link/{*}href")
+    titles = docs[0].findall("{*}name")
+    if len(links) != 1 or links[0].text != name or len(titles) != 1:
+        return None
+    title = (titles[0].text or "").strip()
+    if not re.fullmatch(r"[0-9]{4}-[0-9]{2}-[0-9]{2}_[0-9]{4}\.B13\.ASA", title):
+        return None
+    # CWA uses Taiwan local time. The collector independently brackets the
+    # download with two ObsTime reads and requires both to equal this instant.
+    local = dt.datetime.strptime(title, "%Y-%m-%d_%H%M.B13.ASA")
+    return local.replace(tzinfo=dt.timezone(dt.timedelta(hours=8)))
+
 
 def decode(raw):
     with zipfile.ZipFile(io.BytesIO(raw)) as z:
@@ -22,6 +46,7 @@ def decode(raw):
                 # Only accept timestamps attached to this overlay or its ancestor.
                 # A sibling overlay may describe a different observation.
                 parents={child:parent for parent in root.iter() for child in parent}
+                root_time=cwa_root_time(z,name,href)
                 stamps=[]
                 node=g
                 while node is not None:
@@ -32,15 +57,19 @@ def decode(raw):
                     if span is not None:
                         begin=span.findtext("{*}begin")
                         end=span.findtext("{*}end")
+                        if (not begin or begin!=end) and root_time is not None:
+                            raise ValueError("ambiguous overlay time span")
                         if begin and begin==end:
                             stamps.append(begin)
                     node=parents.get(node)
-                times=[]
+                times=[root_time] if root_time is not None else []
                 for stamp in stamps:
                     try:
                         value=dt.datetime.fromisoformat(stamp.replace("Z","+00:00"))
                         if value.tzinfo is not None: times.append(value)
+                        elif root_time is not None: raise ValueError("missing timezone")
                     except ValueError:
+                        if root_time is not None: raise ValueError("invalid overlay observation timestamp")
                         continue
                 if len(set(times))>1: raise ValueError("conflicting overlay observation timestamps")
                 t=times[0] if times else None
