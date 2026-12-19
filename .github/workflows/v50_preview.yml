@@ -1855,7 +1855,7 @@ jobs:
           const require=createRequire(process.cwd()+'/preview-browser.cjs');
           const jszipUrl='https://cdn.jsdelivr.net/npm/jszip@3.10.1/dist/jszip.min.js';
           const kmzUrl='https://cwaopendata.s3.ap-northeast-1.amazonaws.com/Observation/O-B0033-003.kmz';
-          const kmzFixture=Buffer.from('UEsDBBQAAAAIANmNk13UYTHtjgAAAM0AAAAHAAAAZG9jLmttbF2OTQrCMBCFryI9QEaDIMpzFm5EKHiGoLEttjMlSU29vbbdiLvv/fB4eHbtauxaiceiTqk/EOWcjfZeqiYa8Ym+DbLGFoxz0EHu15cPrXszLjcVRh38g5vOVd70UoFmDVrC0qVS5aQjQzSkmu0etBCiDpOxBi0E72Lijd2BZkL2k95sQTOBftbo78v0kj9QSwMEFAAAAAgA2Y2TXU+09Gs/AAAARAAAAAkAAABpbWFnZS5wbmfrDPBz5+WS4mJgYOD19HAJAtKMIMzBAiS3yvAwASluTxfHkIpbyX/+yzMwMzMxvN+f/RcozODp6ueyzimhCQBQSwECFAMUAAAACADZjZNd1GEx7Y4AAADNAAAABwAAAAAAAAAAAAAAgAEAAAAAZG9jLmttbFBLAQIUAxQAAAAIANmNk11PtPRrPwAAAEQAAAAJAAAAAAAAAAAAAACAAbMAAABpbWFnZS5wbmdQSwUGAAAAAAIAAgBsAAAAGQEAAAAA','base64');
+          const kmzFixture=Buffer.from('UEsDBBQAAAAIAEiOk13UYTHtjgAAAM0AAAAHAAAAZG9jLmttbF2OTQrCMBCFryI9QEaDIMpzFm5EKHiGoLEttjMlSU29vbbdiLvv/fB4eHbtauxaiceiTqk/EOWcjfZeqiYa8Ym+DbLGFoxz0EHu15cPrXszLjcVRh38g5vOVd70UoFmDVrC0qVS5aQjQzSkmu0etBCiDpOxBi0E72Lijd2BZkL2k95sQTOBftbo78v0kj9QSwMEFAAAAAgASI6TXY/sQatIAAAATQAAAAkAAABpbWFnZS5wbmfrDPBz5+WS4mJgYOD19HAJAtIsIMzBBCTVJnNqAikRTxfHkIo5yW9mbJzFyDZDYgJDHh9DVDvjZZbKkj9AeQZPVz+XdU4JTQBQSwECFAMUAAAACABIjpNd1GEx7Y4AAADNAAAABwAAAAAAAAAAAAAAgAEAAAAAZG9jLmttbFBLAQIUAxQAAAAIAEiOk12P7EGrSAAAAE0AAAAJAAAAAAAAAAAAAACAAbMAAABpbWFnZS5wbmdQSwUGAAAAAAIAAgBsAAAAIgEAAAAA','base64');
           const browser=await chromium.launch({headless:true});
           try {
             for(const viewport of [{width:1280,height:900},{width:390,height:844}]){
@@ -1870,7 +1870,7 @@ jobs:
               await page.route('https://cwaopendata.s3.ap-northeast-1.amazonaws.com/Observation/O-B0033-001.jpg',route=>{
                 diskRequests++;
                 return viewport.width===1280
-                  ?route.fulfill({contentType:'image/png',body:Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+/a/0AAAAASUVORK5CYII=','base64')})
+                  ?route.fulfill({contentType:'image/png',body:Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAQAAAAECAIAAAAmkwkpAAAAFElEQVR4nGPsmLGaAQaYGJAAbg4AWocB0wR5dPwAAAAASUVORK5CYII=','base64')})
                   :route.abort();
               });
               await page.route('**/*',route=>{
@@ -1913,7 +1913,9 @@ jobs:
               await satellite.getByRole('slider').evaluate(el=>{el.value='27';el.dispatchEvent(new Event('input',{bubbles:true}));});
               assert.equal(await overlay.evaluate(el=>getComputedStyle(el).opacity),'0.27');
               await layers.selectOption('O-B0033-003');
-              await satellite.getByRole('status').getByText('CWA 即時觀測影像',{exact:false}).waitFor();
+              const satelliteStatus=satellite.getByRole('status');
+              await satelliteStatus.getByText(/CWA 即時觀測影像|衛星載入失敗/).waitFor({timeout:15000});
+              assert.match(await satelliteStatus.innerText(),/^CWA 即時觀測影像/);
               await overlay.waitFor({state:'visible'});
               assert.equal(kmzRequests,1);
               await layers.selectOption('');
