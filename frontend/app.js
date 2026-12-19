@@ -23,12 +23,42 @@ function syncTime(){daySelect.min=new Intl.DateTimeFormat('sv-SE',{timeZone:'Asi
 daySelect.addEventListener('change',syncTime);
 date.value=daySelect.value+'T00:00';
 function showClock(){clock.textContent=date.value.replace('T',' ')+' UTC+8';}showClock();date.addEventListener('input',showClock);
-const uiStyle=document.createElement('style');uiStyle.textContent='.controls{grid-template-columns:minmax(90px,120px) minmax(275px,1fr) auto;align-items:end;gap:8px}.controls select,.controls input,.controls button{min-height:36px;font-size:13px}.controls button{white-space:nowrap;padding:6px 12px}.forecast-tools{display:flex;align-items:flex-start;gap:12px;flex-wrap:wrap;margin-top:10px}.forecast-tools details{flex:1 1 220px}.gps-search{flex:1 1 300px;display:flex;gap:6px;align-items:center}.gps-search input{min-width:0;min-height:36px;font-size:13px}.gps-search button{width:auto;white-space:nowrap;min-height:36px;font-size:13px;padding:6px 12px}@media(max-width:640px){.controls{grid-template-columns:1fr auto}.controls label:nth-child(2){grid-column:1/-1;grid-row:2}.controls button{grid-column:2;grid-row:1}.gps-search{flex-basis:100%}}';uiStyle.textContent+='.forecast-tools{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1.1fr);position:relative;gap:0 12px}.forecast-tools>details{display:contents}.forecast-tools>details>summary{grid-column:1;grid-row:1;align-self:center}.forecast-tools>.gps-search{grid-column:2;grid-row:1;min-width:0}.heat-settings-grid{grid-column:1/-1;grid-row:2;display:grid;grid-template-columns:64px repeat(3,minmax(0,1fr));gap:12px;padding:4px 10px 10px;align-items:start}.forecast-tools>details:not([open])>.heat-settings-grid{display:none}.heat-settings-grid label{display:flex;flex-direction:column;gap:5px;min-width:0}.heat-settings-grid input[type=range]{width:100%;min-width:0;margin:0}.heat-settings-grid input[type=color]{width:64px;max-width:100%}@media(max-width:640px){.forecast-tools{grid-template-columns:1fr}.forecast-tools>.gps-search{grid-column:1;grid-row:2}.heat-settings-grid{grid-row:3;grid-template-columns:64px minmax(0,1fr)}.heat-settings-grid label:nth-child(n+3){grid-column:1/-1}}';document.head.append(uiStyle);
+const uiStyle=document.createElement('style');uiStyle.textContent='.controls{grid-template-columns:minmax(90px,120px) minmax(275px,1fr) auto;align-items:end;gap:8px}.controls select,.controls input,.controls button{min-height:36px;font-size:13px}.controls button{white-space:nowrap;padding:6px 12px}.forecast-tools{display:flex;align-items:flex-start;gap:12px;flex-wrap:wrap;margin-top:10px}.forecast-tools details{flex:1 1 220px}.gps-search{flex:1 1 300px;display:flex;gap:6px;align-items:center}.gps-search input{min-width:0;min-height:36px;font-size:13px}.gps-search button{width:auto;white-space:nowrap;min-height:36px;font-size:13px;padding:6px 12px}@media(max-width:640px){.controls{grid-template-columns:1fr auto}.controls label:nth-child(2){grid-column:1/-1;grid-row:2}.controls button{grid-column:2;grid-row:1}.gps-search{flex-basis:100%}}';uiStyle.textContent+='.forecast-tools{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1.1fr);position:relative;gap:0 12px}.forecast-tools>details{display:contents}.forecast-tools>details>summary{grid-column:1;grid-row:1;align-self:center}.forecast-tools>.gps-search{grid-column:2;grid-row:1;min-width:0}.heat-settings-grid{grid-column:1/-1;grid-row:2;display:grid;grid-template-columns:64px repeat(3,minmax(0,1fr));gap:12px;padding:4px 10px 10px;align-items:start}.forecast-tools>details:not([open])>.heat-settings-grid{display:none}.heat-settings-grid label{display:flex;flex-direction:column;gap:5px;min-width:0}.heat-settings-grid input[type=range]{width:100%;min-width:0;margin:0}.heat-settings-grid input[type=color]{width:64px;max-width:100%}@media(max-width:640px){.forecast-tools{grid-template-columns:1fr}.forecast-tools>.gps-search{grid-column:1;grid-row:2}.heat-settings-grid{grid-row:3;grid-template-columns:64px minmax(0,1fr)}.heat-settings-grid label:nth-child(n+3){grid-column:1/-1}}';uiStyle.textContent+='.heat-range-heading,.heat-range-scale{display:flex;justify-content:space-between;gap:8px}.heat-range-heading strong,.heat-range-scale{font-variant-numeric:tabular-nums}.heat-range-scale{font-size:.75rem;line-height:1.2;text-align:center}.heat-range-scale span::before{content:"";display:block;width:1px;height:4px;margin:0 auto 2px;background:currentColor}';document.head.append(uiStyle);
 const toolsRow=document.createElement('div');toolsRow.className='forecast-tools';panel.before(toolsRow);toolsRow.append(panel);
 const gps=document.createElement('form');gps.className='gps-search';gps.innerHTML='<input aria-label="GPS 緯度、經度" placeholder="GPS：24.1477, 120.6736" required><button type="submit">定位分析</button>';toolsRow.append(gps);
 const gpsInput=gps.querySelector('input');const gpsStatus=document.createElement('div');gpsStatus.setAttribute('role','status');gpsStatus.style.cssText='font-size:12px;color:#ffd2ae';toolsRow.after(gpsStatus);
 const settings=[color,opacity,smooth,shade];
 try{const saved=JSON.parse(localStorage.getItem('firecloud-settings')||'{}');for(const el of settings){if(saved[el.id]!=null)el.value=saved[el.id];}}catch{}
+for (const [slider, suffix] of [[opacity, '%'], [smooth, ''], [shade, '%']]) {
+  const label = slider.parentElement;
+  const heading = document.createElement('span');
+  heading.className = 'heat-range-heading';
+  heading.append(label.firstChild);
+  const currentValue = document.createElement('strong');
+  currentValue.setAttribute('aria-hidden', 'true');
+  heading.append(currentValue);
+  label.prepend(heading);
+
+  const scale = document.createElement('span');
+  scale.className = 'heat-range-scale';
+  scale.setAttribute('aria-hidden', 'true');
+  const min = Number(slider.min);
+  const max = Number(slider.max);
+  for (const tick of [min, (min + max) / 2, max]) {
+    const tickLabel = document.createElement('span');
+    tickLabel.textContent = tick + suffix;
+    scale.append(tickLabel);
+  }
+  label.append(scale);
+
+  const showValue = () => {
+    currentValue.textContent = slider.value + suffix;
+    slider.setAttribute('aria-valuetext', currentValue.textContent);
+  };
+  slider.addEventListener('input', showValue);
+  slider.addEventListener('change', showValue);
+  showValue();
+}
 function saveSettings(){try{localStorage.setItem('firecloud-settings',JSON.stringify(Object.fromEntries(settings.map(el=>[el.id,el.value]))));}catch{}}
 function updateLegend(){legend.firstElementChild.style.background='linear-gradient(90deg,transparent,'+color.value+')';}
 
