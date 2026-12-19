@@ -135,7 +135,7 @@ export function sharedProviderDecision(status,quota,{now,reserved,reserve,notBef
  if(used+reserved+reserve+mainReserve+1000>Math.min(limit,8000))return {status:'shared-quota-headroom'};
  return {status:'shared-budget-pass',estimatedCombined:used+reserved+reserve,mainReserve};
 }
-async function checkSharedProvider(env,db,now,reserve){
+export async function checkSharedProvider(env,db,now,reserve){
  // Single-version cutover is opt-in only after legacy upstream jobs are disabled.
  if(env.V50_SINGLE_PROVIDER==='true'){
   const notBefore=Date.parse(env.V50_REFRESH_NOT_BEFORE);

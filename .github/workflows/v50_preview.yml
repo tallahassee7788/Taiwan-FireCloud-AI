@@ -14,6 +14,9 @@ concurrency:
   cancel-in-progress: false
 permissions:
   contents: write
+env:
+  V50_SINGLE_PROVIDER: 'true'
+  V50_REFRESH_NOT_BEFORE: '2026-12-18T12:00:00+08:00'
 jobs:
   acceptance:
     # Explicit live runs must produce their inputs before the integrated audit.
@@ -1699,7 +1702,7 @@ jobs:
           # Prefer a dedicated repository secret; deterministic fallback uses existing deployment credential.
           refresh_token=$(node -e 'const c=require("node:crypto");const k=process.env.V50_REFRESH_TOKEN||"";if(k){process.stdout.write(k)}else{if(!process.env.CLOUDFLARE_API_TOKEN)throw Error("Missing deployment credential");process.stdout.write(c.createHmac("sha256",process.env.CLOUDFLARE_API_TOKEN).update("taiwan-firecloud-v50-preview/refresh/v1").digest("hex"))}')
           echo "::add-mask::$refresh_token"
-          npx --yes wrangler@4 deploy --config wrangler.toml --var V50_REFRESH_ENABLED:true --var V50_SCHEDULE_ENABLED:true --var V50_SHARED_SCHEDULE_ENABLED:false --var V50_SINGLE_PROVIDER:true --var V50_CWA_ENABLED:true --var 'V50_REFRESH_NOT_BEFORE:2026-12-18T12:00:00+08:00'
+          npx --yes wrangler@4 deploy --config wrangler.toml --var V50_REFRESH_ENABLED:true --var V50_SCHEDULE_ENABLED:true --var V50_SHARED_SCHEDULE_ENABLED:false --var "V50_SINGLE_PROVIDER:$V50_SINGLE_PROVIDER" --var V50_CWA_ENABLED:true --var "V50_REFRESH_NOT_BEFORE:$V50_REFRESH_NOT_BEFORE"
           # Deploy both secret bindings together; avoid successive secret versions racing propagation.
           secrets_file=$(mktemp)
           chmod 600 "$secrets_file"
