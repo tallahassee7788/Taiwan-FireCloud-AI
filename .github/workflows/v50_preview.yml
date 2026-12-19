@@ -457,6 +457,7 @@ jobs:
             scroll.scrollTop=priorScroll;
           }
           function v50Transmission(p,path){
+            if(Number.isFinite(path?.effective?.independentTransmission))return {value:path.effective.independentTransmission,kind:'effective-path-proxy',distanceM:path.effective.distanceM};
             if(Number.isFinite(path?.transmission))return {value:path.transmission,kind:'800km'};
             for(const [key,kind] of [['auxiliary500','500km'],['core300','300km']]){
               const tier=path?.tiers?.[key];
@@ -1149,7 +1150,7 @@ jobs:
                 tx[i]={value:null,kind:'local-weather-only'};
               }
             }
-            candidate=results.flatMap((r,i)=>Number.isFinite(r.score)?[{...v50Latest[i],s:r.score,model:r.model,fusion:r.fusion,cwa:r.cwa,screenKind:tx[i].kind,weatherValues:r.values,independentPathCoverage:(tx[i].kind==='300km'?paths[i]?.tiers?.core300?.independentCoverage:tx[i].kind==='500km'?paths[i]?.tiers?.auxiliary500?.independentCoverage:paths[i]?.independentCoverage)??0}]:[]);
+            candidate=results.flatMap((r,i)=>Number.isFinite(r.score)?[{...v50Latest[i],s:r.score,model:r.model,fusion:r.fusion,cwa:r.cwa,screenKind:tx[i].kind,effectiveDistanceM:tx[i].distanceM??null,weatherValues:r.values,independentPathCoverage:(tx[i].kind==='effective-path-proxy'?paths[i]?.effective?.independentCoverage:tx[i].kind==='300km'?paths[i]?.tiers?.core300?.independentCoverage:tx[i].kind==='500km'?paths[i]?.tiers?.auxiliary500?.independentCoverage:paths[i]?.independentCoverage)??0}]:[]);
             independent=candidate.some(r=>['ecmwf_ifs','gfs_seamless'].includes(r.model));
             displayProxyCount=candidate.filter(p=>p.screenKind!=='800km').length;
             validScores=v50Replay()?0:candidate.filter(p=>p.screenKind==='800km'&&['ecmwf_ifs','gfs_seamless'].includes(p.model)).length;
