@@ -455,7 +455,7 @@ jobs:
           python - <<'PY'
           from pathlib import Path
           p=Path('preview-dist/preview/index.html')
-          s=p.read_text().replace('<head>', '<head><meta http-equiv="Content-Security-Policy" content="connect-src \'self\' https://api.open-meteo.com https://taiwan-firecloud-v50-weather.asusm6nb.workers.dev https://cwaopendata.s3.ap-northeast-1.amazonaws.com/Observation/O-B0033-003.kmz; form-action \'none\'">').replace('</head>','<style>.map-wrap{display:grid;grid-template-columns:1fr;gap:8px}.map-wrap>div{min-width:0}#map,#map-v5{height:56vh;min-height:360px}.map-wrap>div:first-child{position:absolute;left:-20000px;width:100%;pointer-events:none}.map-wrap>div:nth-child(2){width:100%}#v5-difference,#v5-delta-toggle,#v5-delta-toggle+span{display:none}#v5-delta-toggle{width:18px;height:18px;min-height:0;margin:0 6px 0 0;vertical-align:middle}@media(max-width:640px){.map-wrap{grid-template-columns:1fr}#map,#map-v5{height:55vh}#map.preview-popup-open .leaflet-control-container,#map-v5:has(.leaflet-popup) .leaflet-control-container{visibility:hidden}#map-v5 .leaflet-popup-content{max-height:220px;overflow:auto}}</style></head>').replace('<div id="map" aria-label="台灣預測地圖"></div>','<div><b>V4.9.5 正式演算法</b><div id="map" aria-label="台灣預測地圖"></div></div><div><b id="v5-source">V5.0 火燒雲預測（等待氣象資料）</b><div id="map-v5"></div><label hidden><input type="checkbox" id="v5-delta-toggle"> 顯示差值熱力圖（紅：提高／藍：降低；20點達最大色深）</label><div id="v5-satellite-health" role="status" style="padding:8px;font-size:13px">衛星資料檢查中</div><details id="v5-full-disk" style="margin:0 8px 8px"><summary>全圓盤紅外線衛星圖</summary><p>中央氣象署 O-B0033-001，用於查看台灣外海雲系。</p><button type="button">載入全圓盤原圖</button> <a href="https://opendata.cwa.gov.tw/dataset/all/O-B0033-001" target="_blank" rel="noopener noreferrer">資料來源</a><div role="status"></div><img hidden alt="中央氣象署全圓盤紅外線衛星圖" style="max-width:100%;height:auto"></details><div id="v5-weather-health" role="status" style="padding:8px;font-size:13px"></div><div id="v5-shooting" role="status" style="padding:8px;font-size:13px">點選地圖查看攝影時段</div><div id="v5-difference" role="status" style="padding:8px;font-size:13px"></div></div>')
+          s=p.read_text().replace('<head>', '<head><meta http-equiv="Content-Security-Policy" content="connect-src \'self\' https://api.open-meteo.com https://taiwan-firecloud-v50-weather.asusm6nb.workers.dev; form-action \'none\'">').replace('</head>','<style>.map-wrap{display:grid;grid-template-columns:1fr;gap:8px}.map-wrap>div{min-width:0}#map,#map-v5{height:56vh;min-height:360px}.map-wrap>div:first-child{position:absolute;left:-20000px;width:100%;pointer-events:none}.map-wrap>div:nth-child(2){width:100%}#v5-difference,#v5-delta-toggle,#v5-delta-toggle+span{display:none}#v5-delta-toggle{width:18px;height:18px;min-height:0;margin:0 6px 0 0;vertical-align:middle}@media(max-width:640px){.map-wrap{grid-template-columns:1fr}#map,#map-v5{height:55vh}#map.preview-popup-open .leaflet-control-container,#map-v5:has(.leaflet-popup) .leaflet-control-container{visibility:hidden}#map-v5 .leaflet-popup-content{max-height:220px;overflow:auto}}</style></head>').replace('<div id="map" aria-label="台灣預測地圖"></div>','<div><b>V4.9.5 正式演算法</b><div id="map" aria-label="台灣預測地圖"></div></div><div><b id="v5-source">V5.0 火燒雲預測（等待氣象資料）</b><div id="map-v5"></div><label hidden><input type="checkbox" id="v5-delta-toggle"> 顯示差值熱力圖（紅：提高／藍：降低；20點達最大色深）</label><div id="v5-satellite-health" role="status" style="padding:8px;font-size:13px">衛星資料檢查中</div><details id="v5-full-disk" style="margin:0 8px 8px"><summary>全圓盤紅外線衛星圖</summary><p>中央氣象署 O-B0033-001，用於查看台灣外海雲系。</p><button type="button">載入全圓盤原圖</button> <a href="https://opendata.cwa.gov.tw/dataset/all/O-B0033-001" target="_blank" rel="noopener noreferrer">資料來源</a><div role="status"></div><img hidden alt="中央氣象署全圓盤紅外線衛星圖" style="max-width:100%;height:auto"></details><div id="v5-weather-health" role="status" style="padding:8px;font-size:13px"></div><div id="v5-shooting" role="status" style="padding:8px;font-size:13px">點選地圖查看攝影時段</div><div id="v5-difference" role="status" style="padding:8px;font-size:13px"></div></div>')
           s=s.replace("short.textContent=(t.includes(", "short.textContent=(document.getElementById('v5-source')?.dataset.weatherSource||'氣象來源：讀取中');return;short.textContent=(t.includes(")
           assert 'id="map-v5"' in s, 'Dual map insertion failed'
           p.write_text(s)
@@ -1854,8 +1854,7 @@ jobs:
           import {createRequire} from 'node:module';
           const require=createRequire(process.cwd()+'/preview-browser.cjs');
           const jszipUrl='https://cdn.jsdelivr.net/npm/jszip@3.10.1/dist/jszip.min.js';
-          const kmzUrl='https://cwaopendata.s3.ap-northeast-1.amazonaws.com/Observation/O-B0033-003.kmz';
-          const kmzFixture=Buffer.from('UEsDBBQAAAAIAEiOk13UYTHtjgAAAM0AAAAHAAAAZG9jLmttbF2OTQrCMBCFryI9QEaDIMpzFm5EKHiGoLEttjMlSU29vbbdiLvv/fB4eHbtauxaiceiTqk/EOWcjfZeqiYa8Ym+DbLGFoxz0EHu15cPrXszLjcVRh38g5vOVd70UoFmDVrC0qVS5aQjQzSkmu0etBCiDpOxBi0E72Lijd2BZkL2k95sQTOBftbo78v0kj9QSwMEFAAAAAgASI6TXY/sQatIAAAATQAAAAkAAABpbWFnZS5wbmfrDPBz5+WS4mJgYOD19HAJAtIsIMzBBCTVJnNqAikRTxfHkIo5yW9mbJzFyDZDYgJDHh9DVDvjZZbKkj9AeQZPVz+XdU4JTQBQSwECFAMUAAAACABIjpNd1GEx7Y4AAADNAAAABwAAAAAAAAAAAAAAgAEAAAAAZG9jLmttbFBLAQIUAxQAAAAIAEiOk12P7EGrSAAAAE0AAAAJAAAAAAAAAAAAAACAAbMAAABpbWFnZS5wbmdQSwUGAAAAAAIAAgBsAAAAIgEAAAAA','base64');
+          const kmzManifest='/preview/satellite/O-B0033-003.parts.json';
           const browser=await chromium.launch({headless:true});
           try {
             for(const viewport of [{width:1280,height:900},{width:390,height:844}]){
@@ -1863,10 +1862,7 @@ jobs:
               const errors=[];
               let diskRequests=0,kmzRequests=0;
               await page.route(jszipUrl,route=>route.fulfill({path:require.resolve('jszip/dist/jszip.min.js'),contentType:'application/javascript'}));
-              await page.route(kmzUrl,route=>{
-                kmzRequests++;
-                return route.fulfill({body:kmzFixture,contentType:'application/vnd.google-earth.kmz',headers:{'Access-Control-Allow-Origin':'*'}});
-              });
+              page.on('request',req=>{if(new URL(req.url()).pathname===kmzManifest)kmzRequests++;});
               await page.route('https://cwaopendata.s3.ap-northeast-1.amazonaws.com/Observation/O-B0033-001.jpg',route=>{
                 diskRequests++;
                 return viewport.width===1280
@@ -1874,7 +1870,7 @@ jobs:
                   :route.abort();
               });
               await page.route('**/*',route=>{
-                if([jszipUrl,kmzUrl].includes(route.request().url()))return route.fallback();
+                if(route.request().url()===jszipUrl)return route.fallback();
                 if(route.request().url()==='https://cwaopendata.s3.ap-northeast-1.amazonaws.com/Observation/O-B0033-001.jpg')return route.fallback();
                 const u=new URL(route.request().url());
                 if(u.hostname.includes('open-meteo.com')||(u.hostname.endsWith('workers.dev')&&!(u.hostname==='taiwan-firecloud-v50-weather.asusm6nb.workers.dev'&&['/weather/v50.json','/weather/offshore.json','/weather/cwa.json','/weather/history.json'].includes(u.pathname)&&route.request().method()==='GET')))return route.abort();
@@ -1904,6 +1900,7 @@ jobs:
               for(const id of ['#map-v5']) await page.locator(id+' .leaflet-bottom.leaflet-right button[aria-label="定位我的位置"]').waitFor({state:'visible'});
               assert.equal(await page.locator('#v5-delta-toggle').isVisible(),false);
               const satellite=page.locator('#map-v5 .leaflet-top.leaflet-right .v5-satellite-overlay-control');
+              await page.waitForFunction(()=>typeof window.JSZip==='function');
               await satellite.getByText('中央氣象署衛星疊圖',{exact:true}).click();
               assert.equal(kmzRequests,0,'Satellite overlay is off by default');
               const layers=satellite.getByRole('combobox',{name:'衛星圖層'});
@@ -1914,8 +1911,8 @@ jobs:
               assert.equal(await overlay.evaluate(el=>getComputedStyle(el).opacity),'0.27');
               await layers.selectOption('O-B0033-003');
               const satelliteStatus=satellite.getByRole('status');
-              await satelliteStatus.getByText(/CWA 即時觀測影像|衛星載入失敗/).waitFor({timeout:15000});
-              assert.match(await satelliteStatus.innerText(),/^CWA 即時觀測影像/);
+              await satelliteStatus.getByText(/CWA 衛星影像（部署快取）|衛星載入失敗/).waitFor({timeout:45000});
+              assert.match(await satelliteStatus.innerText(),/^CWA 衛星影像（部署快取）/);
               await overlay.waitFor({state:'visible'});
               assert.equal(kmzRequests,1);
               await layers.selectOption('');
