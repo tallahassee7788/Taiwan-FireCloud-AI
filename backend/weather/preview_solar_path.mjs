@@ -22,3 +22,17 @@ export function screenSolarPath(path,lookup,elevation,observerAltitude=0){
  const proxy=valid?cloudRay(relevant,elevation,observerAltitude):null;
  return {...full,relevantProxy:{status:!valid?'geometry-unknown':proxy.transmission===null?'incomplete-model-layer-path':'experimental-fixed-layer-proxy',transmission:proxy?.transmission??null,relevant:relevant.length,covered:proxy?.covered??0,ceilingM:13000},heightSource:'fixed-altitude-proxy-not-observed-cloud-base',requested:samples.length};
 }
+
+ // Conservative sampled geometry: retain every sample up to the last potentially
+ // cloud-intersecting position. Negative twilight angles may extend the path.
+ // Fixed cloud ceiling is a research assumption, not observed cloud height.
+export function effectiveSolarPath(path,elevation,observerAltitude=0,ceilingM=16000){
+ if(!Array.isArray(path)||!path.length||!Number.isFinite(ceilingM)||ceilingM<13000||ceilingM>20000)return {status:'unknown',samples:[],distanceM:null};
+ const heights=path.map(p=>rayAltitude(p.distanceM,elevation,observerAltitude));
+ if(heights.some(h=>h===null||h<0))return {status:'unknown',samples:[],distanceM:null};
+ let last=-1;
+ for(let i=0;i<path.length;i++)if(heights[i]<=ceilingM)last=i;
+ // Keep one boundary sample to avoid treating a coarse sample as an exact crossing.
+ const end=Math.min(path.length-1,Math.max(0,last+1));
+ return {status:'experimental-effective-geometry',samples:path.slice(0,end+1),distanceM:path[end].distanceM,ceilingM};
+}
