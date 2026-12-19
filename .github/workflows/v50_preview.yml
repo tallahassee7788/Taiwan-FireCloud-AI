@@ -16,11 +16,19 @@ permissions:
   contents: write
 jobs:
   acceptance:
-    if: github.event_name != 'push' || (!contains(github.event.head_commit.message, '[observations-only]') && !contains(github.event.head_commit.message, '[shared-live-evidence]') && github.event.head_commit.message != 'V5.0 bounded research matching [research-only]' && github.event.head_commit.message != 'V5.0 all-observation weak training [training-only]')
+    # Explicit live runs must produce their inputs before the integrated audit.
+    needs: [offshore-integration, satellite-live-collection]
+    if: ${{ !cancelled() && (github.event_name != 'push' || (!contains(github.event.head_commit.message, '[observations-only]') && !contains(github.event.head_commit.message, '[shared-live-evidence]') && github.event.head_commit.message != 'V5.0 bounded research matching [research-only]' && github.event.head_commit.message != 'V5.0 all-observation weak training [training-only]')) }}
     runs-on: ubuntu-24.04
     timeout-minutes: 15
     steps:
       - uses: actions/checkout@v5
+      - name: Restore satellite evidence from this run
+        if: needs.satellite-live-collection.result == 'success'
+        uses: actions/download-artifact@v4
+        with:
+          name: preview-satellite-live-evidence
+          path: frontend/satellite/motion
       - uses: actions/setup-node@v6
         with:
           node-version: '22'
@@ -2605,6 +2613,9 @@ jobs:
 
   satellite-live-collection:
     if: github.event_name == 'push' && contains(github.event.head_commit.message, '[satellite-live-preview]')
+    concurrency:
+      group: v50-satellite-acquisition
+      cancel-in-progress: false
     runs-on: ubuntu-24.04
     timeout-minutes: 10
     steps:
