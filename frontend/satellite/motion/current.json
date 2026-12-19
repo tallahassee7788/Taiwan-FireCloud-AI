@@ -1,1 +1,1 @@
-{"observation_at": "2026-12-20T02:20:00+08:00", "sha256": "486cadef4e1e67286268bf98187f9d7697c5eeb8369ed2d835c9c7a0ff05a146", "verified": false, "time_quality": "metadata_bracketed", "frame_sha256": "6b7f061d2e1d115ac875415f8283ee0f83fc7e07fbbcf2a65270f0832019b3f6"}
+{"observation_at": "2026-12-20T05:30:00+08:00", "sha256": "4f7d6d1153ca1339dfb68153c121aba3676c1df1745eecdce08c8e9c20855708", "verified": true, "time_quality": "embedded_confirmed", "frame_sha256": "13f81670b01b267e39e26e0f45b3d3cf18778b21a2791d69d702d3d1c53266c2"}
