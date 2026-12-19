@@ -154,3 +154,7 @@ Evidence commit: `2b4fdb812cf33c35cc88e5261292119bc37ebb85`. [Actions #341 accep
 
 - PASS: V5 preview deployment and desktop/mobile browser checks. The restored top-right control loaded the East Asia cached image, changed opacity, decoded the real split KMZ package, and removed all overlay tiles when switched off. The separate regional overlay and full-disk viewer remain separate. Early acceptance failures were caused by tests assuming a different KMZ endpoint, a single status element, or a single image tile; live checks and the corrected regression confirmed the control.
 - Formal live acceptance remains 5/14. Still 23 core native-grid gaps; last accepted display observation 16:00 Taiwan time with zero eligible motion vectors. Check the existing evening acquisition pair after the 20:30 and 21:00 nominal slots, subject to actual runs and source timestamp verification. The hourly model check alone cannot certify offshore coverage.
+
+### Hide the standalone full-disk image on the public preview (2026-12-19)
+
+Remove the full-disk display and its browser download button. This was a visual trial without prediction inputs. The map's regional satellite overlay, existing scheduled satellite collection, motion verification, scoring and light-path verification remain independent. Browser acceptance checks that the public map does not request the standalone full-disk image, and exercises the regional overlay on desktop and mobile.

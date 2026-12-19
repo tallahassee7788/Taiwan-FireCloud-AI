@@ -455,7 +455,7 @@ jobs:
           python - <<'PY'
           from pathlib import Path
           p=Path('preview-dist/preview/index.html')
-          s=p.read_text().replace('<head>', '<head><meta http-equiv="Content-Security-Policy" content="connect-src \'self\' https://api.open-meteo.com https://taiwan-firecloud-v50-weather.asusm6nb.workers.dev; form-action \'none\'">').replace('</head>','<style>.map-wrap{display:grid;grid-template-columns:1fr;gap:8px}.map-wrap>div{min-width:0}#map,#map-v5{height:56vh;min-height:360px}.map-wrap>div:first-child{position:absolute;left:-20000px;width:100%;pointer-events:none}.map-wrap>div:nth-child(2){width:100%}#v5-difference,#v5-delta-toggle,#v5-delta-toggle+span{display:none}#v5-delta-toggle{width:18px;height:18px;min-height:0;margin:0 6px 0 0;vertical-align:middle}@media(max-width:640px){.map-wrap{grid-template-columns:1fr}#map,#map-v5{height:55vh}#map.preview-popup-open .leaflet-control-container,#map-v5:has(.leaflet-popup) .leaflet-control-container{visibility:hidden}#map-v5 .leaflet-popup-content{max-height:220px;overflow:auto}}</style></head>').replace('<div id="map" aria-label="台灣預測地圖"></div>','<div><b>V4.9.5 正式演算法</b><div id="map" aria-label="台灣預測地圖"></div></div><div><b id="v5-source">V5.0 火燒雲預測（等待氣象資料）</b><div id="map-v5"></div><label hidden><input type="checkbox" id="v5-delta-toggle"> 顯示差值熱力圖（紅：提高／藍：降低；20點達最大色深）</label><div id="v5-satellite-health" role="status" style="padding:8px;font-size:13px">衛星資料檢查中</div><details id="v5-full-disk" style="margin:0 8px 8px"><summary>全圓盤紅外線衛星圖</summary><p>中央氣象署 O-B0033-001，用於查看台灣外海雲系。</p><button type="button">載入全圓盤原圖</button> <a href="https://opendata.cwa.gov.tw/dataset/all/O-B0033-001" target="_blank" rel="noopener noreferrer">資料來源</a><div role="status"></div><img hidden alt="中央氣象署全圓盤紅外線衛星圖" style="max-width:100%;height:auto"></details><div id="v5-weather-health" role="status" style="padding:8px;font-size:13px"></div><div id="v5-shooting" role="status" style="padding:8px;font-size:13px">點選地圖查看攝影時段</div><div id="v5-difference" role="status" style="padding:8px;font-size:13px"></div></div>')
+          s=p.read_text().replace('<head>', '<head><meta http-equiv="Content-Security-Policy" content="connect-src \'self\' https://api.open-meteo.com https://taiwan-firecloud-v50-weather.asusm6nb.workers.dev; form-action \'none\'">').replace('</head>','<style>.map-wrap{display:grid;grid-template-columns:1fr;gap:8px}.map-wrap>div{min-width:0}#map,#map-v5{height:56vh;min-height:360px}.map-wrap>div:first-child{position:absolute;left:-20000px;width:100%;pointer-events:none}.map-wrap>div:nth-child(2){width:100%}#v5-difference,#v5-delta-toggle,#v5-delta-toggle+span{display:none}#v5-delta-toggle{width:18px;height:18px;min-height:0;margin:0 6px 0 0;vertical-align:middle}@media(max-width:640px){.map-wrap{grid-template-columns:1fr}#map,#map-v5{height:55vh}#map.preview-popup-open .leaflet-control-container,#map-v5:has(.leaflet-popup) .leaflet-control-container{visibility:hidden}#map-v5 .leaflet-popup-content{max-height:220px;overflow:auto}}</style></head>').replace('<div id="map" aria-label="台灣預測地圖"></div>','<div><b>V4.9.5 正式演算法</b><div id="map" aria-label="台灣預測地圖"></div></div><div><b id="v5-source">V5.0 火燒雲預測（等待氣象資料）</b><div id="map-v5"></div><label hidden><input type="checkbox" id="v5-delta-toggle"> 顯示差值熱力圖（紅：提高／藍：降低；20點達最大色深）</label><div id="v5-satellite-health" role="status" style="padding:8px;font-size:13px">衛星資料檢查中</div><div id="v5-weather-health" role="status" style="padding:8px;font-size:13px"></div><div id="v5-shooting" role="status" style="padding:8px;font-size:13px">點選地圖查看攝影時段</div><div id="v5-difference" role="status" style="padding:8px;font-size:13px"></div></div>')
           s=s.replace("short.textContent=(t.includes(", "short.textContent=(document.getElementById('v5-source')?.dataset.weatherSource||'氣象來源：讀取中');return;short.textContent=(t.includes(")
           assert 'id="map-v5"' in s, 'Dual map insertion failed'
           p.write_text(s)
@@ -751,27 +751,6 @@ jobs:
             }catch(e){el.textContent='衛星光流：資料不可用｜不修正指數';}finally{v50SatelliteBusy=false;}
           }
           refreshV5Satellite();
-          const fullDisk=document.getElementById('v5-full-disk');
-          const diskImage=fullDisk.querySelector('img');
-          const diskButton=fullDisk.querySelector('button');
-          const diskStatus=fullDisk.querySelector('[role="status"]');
-          diskImage.addEventListener('load',()=>{
-            diskImage.hidden=false;
-            diskButton.disabled=false;
-            diskStatus.textContent='原圖已載入。觀測時間請以氣象署產品資料為準。';
-          });
-          diskImage.addEventListener('error',()=>{
-            diskImage.hidden=true;
-            diskButton.disabled=false;
-            diskStatus.textContent='原圖無法載入，可重試或開啟氣象署資料來源。';
-          });
-          diskButton.addEventListener('click',()=>{
-            diskButton.disabled=true;
-            diskImage.hidden=true;
-            diskImage.removeAttribute('src');
-            diskStatus.textContent='正在載入原圖';
-            diskImage.src='https://cwaopendata.s3.ap-northeast-1.amazonaws.com/Observation/O-B0033-001.jpg';
-          });
           setInterval(refreshV5Satellite,210000);
           document.addEventListener('visibilitychange',()=>{if(!document.hidden)refreshV5Satellite();});
           let syncing=false;
@@ -1863,15 +1842,12 @@ jobs:
               let diskRequests=0,kmzRequests=0;
               await page.route(jszipUrl,route=>route.fulfill({path:require.resolve('jszip/dist/jszip.min.js'),contentType:'application/javascript'}));
               page.on('request',req=>{if(new URL(req.url()).pathname===kmzManifest)kmzRequests++;});
-              await page.route('https://cwaopendata.s3.ap-northeast-1.amazonaws.com/Observation/O-B0033-001.jpg',route=>{
-                diskRequests++;
-                return viewport.width===1280
-                  ?route.fulfill({contentType:'image/png',body:Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAQAAAAECAIAAAAmkwkpAAAAFElEQVR4nGPsmLGaAQaYGJAAbg4AWocB0wR5dPwAAAAASUVORK5CYII=','base64')})
-                  :route.abort();
-              });
               await page.route('**/*',route=>{
                 if(route.request().url()===jszipUrl)return route.fallback();
-                if(route.request().url()==='https://cwaopendata.s3.ap-northeast-1.amazonaws.com/Observation/O-B0033-001.jpg')return route.fallback();
+                if(route.request().url()==='https://cwaopendata.s3.ap-northeast-1.amazonaws.com/Observation/O-B0033-001.jpg'){
+                  diskRequests++;
+                  return route.abort();
+                }
                 const u=new URL(route.request().url());
                 if(u.hostname.includes('open-meteo.com')||(u.hostname.endsWith('workers.dev')&&!(u.hostname==='taiwan-firecloud-v50-weather.asusm6nb.workers.dev'&&['/weather/v50.json','/weather/offshore.json','/weather/cwa.json','/weather/history.json'].includes(u.pathname)&&route.request().method()==='GET')))return route.abort();
                 return route.continue();
@@ -1919,14 +1895,8 @@ jobs:
               await layers.selectOption('');
               await page.waitForFunction(()=>!document.querySelector('#map-v5 .leaflet-satellite-pane img'));
               await satellite.getByText('中央氣象署衛星疊圖',{exact:true}).click();
-              const disk=page.locator('#v5-full-disk');
-              await disk.locator('summary').click();
-              assert.equal(diskRequests,0,'Opening the section must not request a full-disk image');
-              await disk.getByRole('button',{name:'載入全圓盤原圖'}).click();
-              await disk.getByRole('status').getByText(viewport.width===1280?'原圖已載入。':'原圖無法載入',{exact:false}).waitFor();
-              assert.equal(await disk.locator('img').isVisible(),viewport.width===1280);
-              assert.equal(diskRequests,1);
-              await disk.locator('summary').click();
+              assert.equal(await page.locator('#v5-full-disk').count(),0);
+              assert.equal(diskRequests,0,'The public map must not request a full-disk preview image');
               const oldRect=await page.locator('#map').boundingBox();
               assert.ok(oldRect&&oldRect.x+oldRect.width<0,'Legacy map must be outside viewport');
               await page.locator('#map-v5').click({position:{x:100,y:100}});
