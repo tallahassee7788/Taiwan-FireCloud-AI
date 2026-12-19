@@ -1,4 +1,4 @@
-import {solarPath,screenSolarPath} from './preview_solar_path.mjs';
+import {solarPath,screenSolarPath,effectiveSolarPath} from './preview_solar_path.mjs';
 import {forecastEventHours,selectForecastAt,filterModelRowsAtAge} from './preview_model.mjs';
 const rad=Math.PI/180;
 export function distanceKm(a,b){
@@ -40,12 +40,16 @@ export function cachedSolarScreen(cache,event,{now=Date.now(),maxAgeMs=12*360000
  };
  for(const p of path)valuesByDistance.set(p.distanceM,lookup(p));
  const evaluate=limit=>{const segment=path.filter(p=>p.distanceM<=limit*1000);const result=screenSolarPath(segment,p=>valuesByDistance.get(p.distanceM),event.elevation,event.observerAltitude??0);return {...result,coverage:used.filter(u=>u.distanceM<=limit*1000).length/segment.length,independentCoverage:used.filter(u=>u.distanceM<=limit*1000&&u.source==="v5-independent").length/segment.length};};
+ const geometry=effectiveSolarPath(path,event.elevation,event.observerAltitude??0);
+ const effective=geometry.distanceM===null?{status:'geometry-unknown',transmission:null,independentCoverage:0,distanceM:null}:{...evaluate(geometry.distanceM/1000),distanceM:geometry.distanceM,ceilingM:geometry.ceilingM,geometryStatus:geometry.status};
+ // Do not treat shared fallback or incomplete effective coverage as independent.
+ effective.independentTransmission=effective.independentCoverage===1&&Number.isFinite(effective.transmission)?effective.transmission:null;
  const result=evaluate(800);
  const tiers={core300:evaluate(300),auxiliary500:evaluate(500),extended800:result};
  const selectedTier=[800,500,300].find(k=>Number.isFinite(tiers[k===800?"extended800":k===500?"auxiliary500":"core300"].transmission))??null;
  const independentTier=[800,500,300].find(k=>{const t=tiers[k===800?"extended800":k===500?"auxiliary500":"core300"];return t.independentCoverage===1&&Number.isFinite(t.transmission);})??null;
  const missing=path.filter(p=>!used.some(u=>u.distanceM===p.distanceM)).map(p=>({lat:p.lat,lon:p.lon,distanceM:p.distanceM,forecastTime:hour}));
- return {...result,tiers,selectedTier,independentTier,used,missing,coverage:used.length/path.length,independentCoverage:used.filter(x=>x.source==="v5-independent").length/path.length,sharedCoverage:used.filter(x=>x.source==="v4.9.5-shared-readonly").length/path.length,forecastTime:hour};
+ return {...result,tiers,effective,selectedTier,independentTier,used,missing,coverage:used.length/path.length,independentCoverage:used.filter(x=>x.source==="v5-independent").length/path.length,sharedCoverage:used.filter(x=>x.source==="v4.9.5-shared-readonly").length/path.length,forecastTime:hour};
 }
 
 // Read-only V4 cache is a distinct, explicitly labelled fallback, never an ECMWF/GFS record.
