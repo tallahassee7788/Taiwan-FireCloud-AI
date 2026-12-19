@@ -1977,6 +1977,18 @@ jobs:
             const blended=selectBlendedForecast(r.models,time).values;
             return [{lat:r.lat,lon:r.lon,coverage:path.coverage,ecmwf:calc(e.values),gfs:calc(g.values),candidate:calc(blended)}];
           });
+          // Verify real model feature fusion independently of missing optical transmission.
+          const blendChecks=(x?.records||[]).flatMap(r=>{
+            const e=selectForecast({ecmwf_ifs:r.models?.ecmwf_ifs},time);
+            const g=selectForecast({gfs_seamless:r.models?.gfs_seamless},time);
+            if(!e||!g)return [];
+            const b=selectBlendedForecast(r.models,time);
+            const keys=Object.keys(e.values);
+            const pass=keys.length>0&&b?.fusion==='ecmwf80-gfs20'&&keys.every(k=>Number.isFinite(e.values[k])&&Number.isFinite(g.values[k])&&Number.isFinite(b.values[k])&&Math.abs(b.values[k]-(.8*e.values[k]+.2*g.values[k]))<=1e-9*Math.max(1,Math.abs(b.values[k])));
+            return [{lat:r.lat,lon:r.lon,pass,fields:keys.length}];
+          });
+          report.realModelFeatureFusion={status:blendChecks.length>0&&blendChecks.every(r=>r.pass)?'verified-real-feature-fusion-pass':'blocked-or-failed',checked:blendChecks.length,passed:blendChecks.filter(r=>r.pass).length,rows:blendChecks,note:'Independent feature arithmetic only; optical score and predictive accuracy remain separately gated.'};
+          console.log('Real model feature fusion:',JSON.stringify({status:report.realModelFeatureFusion.status,checked:report.realModelFeatureFusion.checked,passed:report.realModelFeatureFusion.passed}));
           report.modelAgreement={status:fusion.some(p=>Number.isFinite(p.candidate))?'proxy-fusion-sample-available':pairs.some(p=>p.comparable>0)?'conditional-score-comparison':'blocked',pairs,fusion,note:'Runtime 80/20 feature blend; same selector used by preview samples and cloud path; fixed azimuth/elevation proxy, not calibrated. Unknown transmission remains null.'};
           async function readMainSatellite(name){try{const r=await fetch('https://raw.githubusercontent.com/tallahassee7788/Taiwan-FireCloud-AI/main/frontend/satellite/motion/'+name,{signal:AbortSignal.timeout(20000)});return r.ok?await r.json():null;}catch{return null;}}
           const newest=(items,key)=>items.filter(x=>Number.isFinite(Date.parse(x?.[key]))&&Date.parse(x[key])<=now).sort((a,b)=>Date.parse(b[key])-Date.parse(a[key]))[0]??null;
