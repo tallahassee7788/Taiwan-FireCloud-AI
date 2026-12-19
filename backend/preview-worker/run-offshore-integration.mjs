@@ -19,8 +19,8 @@ try{
  await sql("CREATE TABLE IF NOT EXISTS v50_offshore_supplement (id TEXT PRIMARY KEY,data TEXT NOT NULL,original_bytes INTEGER NOT NULL,compressed_bytes INTEGER NOT NULL,sha256 TEXT NOT NULL)");
  const prior=(await sql("SELECT * FROM v50_offshore_supplement WHERE id='current'")).results[0];
  const previous=prior?JSON.parse(await decodeSnapshot(prior)):null;
- const response=await fetch('https://taiwan-firecloud-v50-preview.pages.dev/preview/shared-cache/forecast.json',{signal:AbortSignal.timeout(20000)});assert(response.ok);
- const shared=await response.json();assert(shared.fetched<=now&&now-shared.fetched<=43200000);
+ // Independent offshore coverage does not depend on the shared forecast cache.
+ const shared=null;
  const time=new Date(Math.ceil(now/3600000)*3600000+28800000).toISOString().slice(0,16);
  const events=[[25.1,121.45],[23.85,120.35],[22.85,120.25],[22.04,121.55]].flatMap(([lat,lon])=>[110,250].map(azimuth=>({lat,lon,azimuth,elevation:0,time})));
  const result=await supplementOffshore(snapshot,shared,events,{now,previous,reserve:async n=>{
