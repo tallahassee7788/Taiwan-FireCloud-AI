@@ -13,7 +13,8 @@ export async function supplementOffshore(snapshot,shared,events,{now=Date.now(),
  if(previous?.cooldownUntil>now||previous?.lastAttemptAt>now-21600000)return {status:'cooldown-or-not-due',points,providerCalls:0};
  if(typeof reserve!=='function'||!await reserve(points.length*4))return {status:'blocked-quota',points,providerCalls:0};
  const supplemental=await collectPreview(points,{now,previous,fetcher});
- const combined={fetchedAt:Math.min(now,...[snapshot,supplemental].filter(x=>Number.isFinite(x?.fetchedAt)&&x.fetchedAt<=now&&now-x.fetchedAt<=43200000).map(x=>x.fetchedAt)),records:[...(snapshot?.fetchedAt<=now&&now-snapshot.fetchedAt<=43200000?snapshot.records:[]),...(supplemental.fetchedAt<=now&&now-supplemental.fetchedAt<=43200000?supplemental.records:[])]};
+ const valid=[...fresh,supplemental].filter(v=>Number.isFinite(v?.fetchedAt)&&v.fetchedAt<=now&&now-v.fetchedAt<=43200000&&Array.isArray(v.records));
+ const combined={fetchedAt:Math.min(now,...valid.map(v=>v.fetchedAt)),records:valid.flatMap(v=>v.records)};
  const paths=events.map(event=>cachedSolarScreen(combined,event,{now}));
  return {status:paths.every(p=>p.independentCoverage===1&&Number.isFinite(p.transmission))?'sample-coverage-pass':'blocked-incomplete-coverage',points,supplemental,paths,providerCalls:supplemental.requests??0};
 }
