@@ -134,3 +134,10 @@ Evidence commit: `b7c2d57fa11ca7a0ff76ed942f4ff8bbc42083c1`. [Actions #335 accep
 - The supplement validator previously saw current and older fresh patches in memory, but persisted only the just-requested coordinates. A subsequent load could lose earlier coverage. Persist the bounded union keyed by reference coordinate and model, preserve row-specific acquisition times, and retain only valid-age rows. The 80 supplemental-record limit, quota reservation, cooldown, forecast weights and schedule stay in force.
 - The collector previously used its immediate predecessor even when a time-confirmed image in the local 24-hour archive was a better eligible match. Within the existing 5–30 minute pairing window, try confirmed pairs first, then the closest older frame. Verify image identities, archive filename, and availability before using them. Provisional frames remain provisional. No fetch is added.
 - Offline proof: the new offshore regression first covers half a core path with retained cells, adds the other half through test replies, verifies complete coverage after reopening the stored result, then confirms the older half expires at its own acquisition time. The satellite regression verifies preference for an earlier confirmed frame, rejection of duplicate, future, unrecognized and out-of-window candidates, and exclusion of unconfirmed pairs from trusted motion.
+
+### Resume checkpoint — run 50472008741
+
+Evidence commit: `71f4b765439d8b722c540b586e4312c03149bb55`. [Actions #336 acceptance job](https://github.com/tallahassee7788/Taiwan-FireCloud-AI/actions/runs/50472008741/job/155734999880).
+
+- PASS: offline supplement persistence and expiry, archived satellite-pair selection and availability, preview deployment, post-deploy assets and browser acceptance.
+- Final live acceptance remained 5/14. The same 23 missing native-grid samples still lacked source data, offshore cache returned stale (503), and the 16:00 frame still supplied zero eligible vectors. Do not use the offline recovery regressions as evidence of live source recovery.
