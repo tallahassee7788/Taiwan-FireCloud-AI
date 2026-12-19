@@ -2012,8 +2012,12 @@ jobs:
           assert.equal(historicalMotionFeatures([f,g],{issuedAt:now,lat:22,lon:120})[6].frameCount,0);
           report.historicalMotionRegression={status:'synthetic-pass',cases:7,note:'No real archived frames or live score integration verified'};
 
-          report.satellite={status:motion.status,reason:motion.reason,observation:sat?.observation_at??null,eligible:motion.vectors.length,extrapolated:motion.vectors.filter(v=>extrapolateCloudMotion(v,now+1800000,{now}).status==='motion-proxy').length};
-          const history=newest([await readMainSatellite('history.json'),read('preview-dist/preview/satellite/motion/history.json'),read('frontend/satellite/motion/history.json')],'updated_at');
+          const extrapolated=motion.vectors.filter(v=>extrapolateCloudMotion(v,now+1800000,{now}).status==='motion-proxy').length;
+          report.satellite={status:motion.status==='verified-motion-input'&&motion.vectors.length>0&&extrapolated===motion.vectors.length?'verified-runtime-pass':motion.status,reason:motion.reason,observation:sat?.observation_at??null,eligible:motion.vectors.length,extrapolated};
+          const historySources=[await readMainSatellite('history.json'),read('preview-dist/preview/satellite/motion/history.json'),read('frontend/satellite/motion/history.json')].filter(Boolean);
+          // Preserve distinct verified frames across sources; historicalMotionFeatures enforces as-of time, quality and deduplication.
+          const history={...newest(historySources,'updated_at'),frames:historySources.flatMap(h=>Array.isArray(h.frames)?h.frames:[])};
+          report.historySourceEvidence={sources:historySources.length,rawFrames:history.frames.length};
           const hist=sites.map(([lat,lon])=>({lat,lon,windows:historicalMotionFeatures(history?.frames,{issuedAt:now,lat,lon})}));
           report.researchSatelliteHistory={status:history?.research_frames?.length?'actual-provisional-history':'unavailable',frames:history?.research_frames?.length??0,images:history?.image_index?.length??0,forecastWeight:0};
           report.historicalSatelliteIntegration={status:hist.some(p=>p.windows.some(v=>v.frameCount>=2))?'real-history-features-available':'blocked-insufficient-verified-history',sites:hist,note:'No forecast weight until independent accuracy verification'};
