@@ -55,6 +55,17 @@ export function seasonalPaths(points,date){
 }
 const asLocation=([lat,lon])=>({lat,lon});
 const covered=(p,locations)=>locations.some(q=>distanceKm(p,q)<=35);
+
+// One request can cover only one witness: a native grid cell is at most 35 km
+// from its request, and a path sample at most another 35 km from that cell.
+export function coreRequestLowerBound(localPoints,paths){
+ const local=localPoints.map(asLocation);
+ const reachKm=70;
+ const missing=paths.flat().filter(p=>p.distanceM<=300000&&local.every(q=>distanceKm(p,q)>reachKm));
+ const witnesses=[];
+ for(const p of missing)if(witnesses.every(q=>distanceKm(p,q)>2*reachKm))witnesses.push(p);
+ return {minimumAdditionalCoordinates:witnesses.length,missingSamplesBeyondLocalReach:missing.length,witnesses};
+}
 export function coveragePlanMetrics(points,extras,sharedPoints,date){
  const paths=seasonalPaths(points,date), own=points.concat(extras).map(asLocation),shared=sharedPoints.map(asLocation);
  const total=paths.reduce((n,path)=>n+path.length,0);
@@ -99,8 +110,8 @@ export function seasonalCoverageGrid(points,{date,sharedPoints=[],limit=Math.min
 }
 
 // The preview grid is ordered as 74 local sites followed by six offshore samples.
-// Rotate only the offshore positions, and only for a provable geometric gain.
-export function improveScheduledOffshoreGrid(points,now){
+// Produce a candidate for comparison without moving the deployed coordinates.
+export function proposeOffshoreGrid(points,now){
  if(points.length!==80)return points;
  const local=points.slice(0,74),current=points.slice(74);
  const date=new Date(now+28800000).toISOString().slice(0,10);

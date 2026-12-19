@@ -6,7 +6,6 @@ import {readHistory} from './history.mjs';
 import {dailyLearningAudit} from './learning-audit.mjs';
 import {fetchModelPublications,planModelRefresh,PREVIEW_RESERVED_LIMIT} from '../weather/preview_model_updates.mjs';
 import {cwaDue,refreshCwaDataset,readCwaCache} from '../weather/preview_cwa.mjs';
-import {improveScheduledOffshoreGrid} from '../weather/preview_offshore_grid.mjs';
 export default {
  async scheduled(controller,env,ctx){ctx.waitUntil((async()=>{
   // CWA is independent of model refresh/cooldown. The existing hourly weather trigger remains :30.
@@ -144,7 +143,7 @@ async function checkSharedProvider(env,db,now,reserve){
  const before=(t,window)=>((t-minute+1440)%1440)<=window;
  return before(noon-4*angle,480)||before(noon+4*angle,360)?3600000:21600000;
 }
-export async function refreshLocked(env,points,now=Date.now(),{metadata=fetchModelPublications,collect=refreshCandidate,replanOffshore=false}={}){
+export async function refreshLocked(env,points,now=Date.now(),{metadata=fetchModelPublications,collect=refreshCandidate}={}){
  const db=env.V50_CACHE;
  if(!db||env.V50_REFRESH_ENABLED!=='true')throw Error('Preview refresh disabled');
  const owner=crypto.randomUUID();
@@ -182,12 +181,6 @@ export async function refreshLocked(env,points,now=Date.now(),{metadata=fetchMod
  }
  const modelPlan=planModelRefresh(previous,meta.domains,now);
  if(modelPlan.status!=='new-model-update'){console.log('Model publication guard',JSON.stringify({decisions:modelPlan.decisions,metadata:meta.status,providerForecastCalls:0}));return {status:modelPlan.status,decisions:modelPlan.decisions};}
- // Read the active grid under the refresh lock. A concurrent manual update may
- // have replaced the snapshot after the scheduler read it.
- const sameGrid=previous.records.length===points.length&&points.every(([lat,lon],i)=>previous.records[i].lat===lat&&previous.records[i].lon===lon);
- if(replanOffshore&&!sameGrid)return {status:'grid-changed-before-lock'};
- const requestedPoints=replanOffshore&&modelPlan.models.length===2?improveScheduledOffshoreGrid(points,now):points;
- const rotating=requestedPoints!==points;
  // Each updated model costs two weighted units per coordinate. Unchanged models are not requested.
  const reserve=points.length*2*modelPlan.models.length;
  const day=new Date(now).toISOString().slice(0,10);
@@ -195,8 +188,7 @@ export async function refreshLocked(env,points,now=Date.now(),{metadata=fetchMod
  const q=await db.prepare("INSERT INTO v50_quota(day,reserved) VALUES(?,?) ON CONFLICT(day) DO UPDATE SET reserved=reserved+excluded.reserved WHERE reserved+excluded.reserved<=?").bind(day,reserve,PREVIEW_RESERVED_LIMIT).run();
  if(q.meta.changes!==1)return {status:'quota'};
  stage='provider';
- const candidate=await collect(requestedPoints,previous,{now,refreshIntervalMs,modelPlan,requireAllUpdates:rotating});
- if(rotating)console.log('Scheduled offshore grid',JSON.stringify({status:candidate.updatedModels?.length===2&&candidate.fetchedAt===now?'rotated':'retained-prior-grid',points:requestedPoints.length}));
+ const candidate=await collect(points,previous,{now,refreshIntervalMs,modelPlan});
  const snapshot=!candidate.records.some(p=>Object.keys(p.models||{}).length)&&previous.records.some(p=>Object.keys(p.models||{}).length)?{...previous,lastAttemptAt:candidate.lastAttemptAt,cooldownUntil:candidate.cooldownUntil,lastError:candidate.lastError,requests:candidate.requests,locations:candidate.locations,modelDiagnostics:candidate.modelDiagnostics}:candidate;
  stage='persist';
  const payload=JSON.stringify(snapshot);
@@ -227,8 +219,8 @@ async function withCompressionLock(env){
  }finally{await db.prepare("DELETE FROM v50_lock WHERE id='refresh' AND owner=?").bind(owner).run();}
 }
 
-// Start from the last validated grid and replan its offshore points only when
-// both models already qualify for refresh. A retry of the same scheduled time is inert.
+// Cron uses the last validated grid; existing lock, daily quota, cooldown and 6h
+// freshness rules remain authoritative. A retry of the same scheduled time is inert.
 export async function runScheduledRefresh(env,scheduledAt,{now=Date.now(),refresh=refreshLocked}={}){
  if(env.V50_SCHEDULE_ENABLED!=='true'||env.V50_REFRESH_ENABLED!=='true')return {status:'disabled'};
  if(!Number.isFinite(scheduledAt)||scheduledAt>now||now-scheduledAt>3600000)return {status:'invalid-or-delayed-event'};
@@ -242,7 +234,7 @@ export async function runScheduledRefresh(env,scheduledAt,{now=Date.now(),refres
   const prior=JSON.parse(row.payload);
   const points=(prior.records??[]).map(p=>[p.lat,p.lon]);
   if(points.length!==80||new Set(points.map(p=>p.join(','))).size!==80||points.some(p=>!p.every(Number.isFinite)||p[0]<15||p[0]>32||p[1]<110||p[1]>135))throw Error('Invalid previous grid; no upstream request');
-  const result=await refresh(env,points,now,{replanOffshore:true});
+  const result=await refresh(env,points,now);
   if(result.status==='stored'){
    fetchedAt=result.archive?.fetchedAt??null;
    const current=JSON.parse((await db.prepare("SELECT payload FROM v50_weather WHERE id='current'").first()).payload);

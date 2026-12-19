@@ -1890,7 +1890,9 @@ jobs:
         run: |
           node --input-type=module <<'JS'
           import fs from 'node:fs';
-          import {cachedSolarScreen} from './backend/weather/preview_path_lookup.mjs';
+          import {cachedSolarScreen,coreIndependentGaps} from './backend/weather/preview_path_lookup.mjs';
+          import {solarPath} from './backend/weather/preview_solar_path.mjs';
+          import {coreRequestLowerBound} from './backend/weather/preview_offshore_grid.mjs';
           import {shootingCurve} from './backend/weather/preview_shooting_curve.mjs';
           import {ingestMotionSnapshot,extrapolateCloudMotion} from './backend/weather/preview_satellite_motion.mjs';
           const report={};
@@ -1942,13 +1944,18 @@ jobs:
           const paths=sites.flatMap(([lat,lon])=>[110,250].map(azimuth=>{
             const p=cachedSolarScreen(opticalSnapshot,{lat,lon,azimuth,elevation:0,time},{now});
             const mixed=cachedSolarScreen(opticalSnapshot,{lat,lon,azimuth,elevation:0,time},{now,shared});
-            const core=p.tiers.core300,sharedCore=mixed.tiers.core300;return {lat,lon,azimuth,rangeKm:300,coverage:core.coverage,independentCoverage:core.independentCoverage,transmission:core.transmission,sharedAssistedCoverage:sharedCore.coverage,sharedAssistedTransmission:sharedCore.transmission,missing:p.missing.filter(v=>v.distanceM<=300000),extendedDiagnostic:{coverage:p.coverage,independentCoverage:p.independentCoverage,transmission:p.transmission,missing:p.missing}};
+            const core=p.tiers.core300,sharedCore=mixed.tiers.core300;return {lat,lon,azimuth,rangeKm:300,coverage:core.coverage,independentCoverage:core.independentCoverage,transmission:core.transmission,sharedAssistedCoverage:sharedCore.coverage,sharedAssistedTransmission:sharedCore.transmission,missing:coreIndependentGaps(opticalSnapshot,{lat,lon,azimuth,time},{now}),extendedDiagnostic:{coverage:p.coverage,independentCoverage:p.independentCoverage,transmission:p.transmission,missing:p.missing}};
           }));
-          const gaps=paths.flatMap(p=>p.extendedDiagnostic?.missing||[]);
+          const gaps=paths.flatMap(p=>p.missing);
           const uniqueGaps=[...new Map(gaps.map(p=>[`${p.lat.toFixed(4)},${p.lon.toFixed(4)},${p.forecastTime}`,p])).values()];
-          report.offshoreGapPlan={status:uniqueGaps.length?'targeted-points-required':'no-gaps',missingSamples:gaps.length,uniquePoints:uniqueGaps.length,points:uniqueGaps,providerCalls:0};
-          const {offshorePlanReplay}=await import('./tests/preview_seasonal_coverage.test.mjs');
+          const reasons=Object.fromEntries([...new Set(gaps.map(p=>p.reason))].map(reason=>[reason,gaps.filter(p=>p.reason===reason).length]));
+          report.offshoreGapPlan={status:uniqueGaps.length?'targeted-points-required':'no-gaps',rangeKm:300,missingSamples:gaps.length,uniquePoints:uniqueGaps.length,reasons,points:uniqueGaps,providerCalls:0};
+          const {offshorePlanReplay,offshoreCoreFeasibility}=await import('./tests/preview_seasonal_coverage.test.mjs');
           report.offshorePlanning=offshorePlanReplay;
+          const local=(x?.records??[]).slice(0,74).map(r=>[r.lat,r.lon]);
+          const budget=6;
+          const bound=x?.records?.length===80&&local.every(p=>p.every(Number.isFinite))?coreRequestLowerBound(local,paths.map(p=>solarPath(p.lat,p.lon,p.azimuth))):null;
+          report.offshoreCoreCapacity={status:!bound?'blocked-missing-grid':bound.minimumAdditionalCoordinates>budget?'insufficient-coordinate-budget':'bound-inconclusive',availableOffshoreCoordinates:budget,currentGateGeometry:bound,archivedSeasonalGeometry:offshoreCoreFeasibility,providerCalls:0};
           report.opticalPath={rangeKm:300,extendedRangeStatus:'research-only',status:paths.length>0&&paths.every(p=>p.independentCoverage===1&&Number.isFinite(p.transmission))?'verified-runtime-pass':paths.every(p=>p.sharedAssistedCoverage===1&&Number.isFinite(p.sharedAssistedTransmission))?'sample-coverage-pass':'blocked-incomplete-coverage',paths, note:'Model C shared-assisted geometry proxy; requires complete fresh path coverage; not observed optical transmission'};
           const pairs=(x?.records||[]).filter(r=>r.models?.ecmwf_ifs&&r.models?.gfs_seamless).map(r=>{
             const c=shootingCurve(r.models,time,0.8);
@@ -2042,7 +2049,7 @@ jobs:
           report.cwaIngestion={status:cwaFresh&&cwaSources.every(id=>cwa.datasets?.[id]?.freshStations>0&&cwa.datasets[id].status==='stored')?'verified-real-stations-pass':'blocked-awaiting-fresh-both-datasets',unique:cwaIds.size,datasets:cwa?.datasets??{},configured:cwa?.configured??false};
           report.cwaFusion={status:'blocked-awaiting-real-matched-shadow-evidence',note:'Offline regression does not establish prospective CWA improvement'};
           const requiredEvidence={cwaIngestion:'verified-real-stations-pass',cwaFusion:'verified-prospective-cwa-pass',opticalPath:'verified-runtime-pass',modelAgreement:'verified-runtime-pass',satellite:'verified-runtime-pass',dec16:'verified-backtest-pass',aiPairing:'verified-real-pairing-pass',lightGBM:'verified-heldout-pass',continuousLearning:'verified-promotion-rollback-pass',automaticRefresh:'verified-scheduled-refresh-pass',d1CompressionIntegration:'verified-storage-roundtrip-pass',historicalSatelliteIntegration:'verified-history-fusion-pass',compression:'real-snapshot-roundtrip-pass',pairingRegression:'synthetic-pass'};
-          const unreachableLegacyStatuses={opticalPath:['sample-coverage-pass','blocked-incomplete-coverage'],modelAgreement:['proxy-fusion-sample-available','conditional-score-comparison','blocked'],continuousLearning:['unverified'],cwaFusion:['blocked-awaiting-real-matched-shadow-evidence'],historicalSatelliteIntegration:['real-history-features-available','blocked-insufficient-verified-history']};
+          const unreachableLegacyStatuses={continuousLearning:['unverified'],cwaFusion:['blocked-awaiting-real-matched-shadow-evidence'],historicalSatelliteIntegration:['real-history-features-available','blocked-insufficient-verified-history']};
           report.acceptanceContract={status:'diagnostic',implementationBlockers:Object.entries(unreachableLegacyStatuses).filter(([k,states])=>states.includes(report[k]?.status)).map(([capability])=>({capability,reason:'Formal evidence producer not implemented; repeated unchanged runs cannot establish release evidence'})),note:'Distinguishes implementation blockers from missing observations; never promotes a diagnostic to formal PASS.'};
           const blockers=Object.entries(requiredEvidence).filter(([k,v])=>report[k]?.status!==v).map(([k,v])=>({capability:k,actual:report[k]?.status??'missing',required:v}));
           report.fullAcceptance={status:blockers.length?'not-passed':'passed',blockers,note:'Release gate requires runtime evidence; missing evidence fails closed.'};

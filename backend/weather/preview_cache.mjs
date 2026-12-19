@@ -5,7 +5,7 @@ const validHours=row=>row?.hourly?.time?.filter((t,i)=>fields.every(f=>validValu
 const coordinateValid=(row,p)=>[row?.latitude,row?.longitude].every(Number.isFinite)&&Math.abs(row.latitude)<=90&&Math.abs(row.longitude)<=180&&distanceKm(p,{lat:row.latitude,lon:row.longitude})<=35;
 const usable=(row,p)=>validate(row)&&coordinateValid(row,p)&&(row.utc_offset_seconds===undefined||row.utc_offset_seconds===28800)&&validHours(row)>0;
 // Default remains six hours for existing callers; the guarded Worker may request a shorter interval.
-export async function collectPreview(points,{previous=null,now=Date.now(),fetcher=fetch,refreshIntervalMs=6*3600000,modelPlan=null,requireAllUpdates=false}={}){
+export async function collectPreview(points,{previous=null,now=Date.now(),fetcher=fetch,refreshIntervalMs=6*3600000,modelPlan=null}={}){
  if(![3600000,21600000].includes(refreshIntervalMs))throw Error('Invalid refresh interval');
  if(!Array.isArray(points)||!points.length||points.length>80||points.some(p=>!Array.isArray(p)||p.length!==2||!p.every(Number.isFinite)))throw Error('Invalid bounded point list');
  const requested=modelPlan?modelPlan.models:preferredModels;
@@ -24,7 +24,7 @@ export async function collectPreview(points,{previous=null,now=Date.now(),fetche
    const attempts={...previous?.modelRunAttempts},publications={...previous?.modelRunPublications},modelFetchedAt={};
    for(const model of requested)if(modelDiagnostics[model]?.attempted>0)attempts[model]=modelPlan.publications[model];
    const updated=requested.filter(model=>records.every(p=>usable(p.models[model],p)));
-   if(!updated.length||requireAllUpdates&&updated.length!==requested.length)return {...previous,lastAttemptAt:now,cooldownUntil,lastError:error||'New run did not produce a complete model grid; retained prior snapshot',requests,locations,modelDiagnostics,modelRunAttempts:attempts};
+   if(!updated.length)return {...previous,lastAttemptAt:now,cooldownUntil,lastError:error||'New run did not produce a complete model grid; retained prior snapshot',requests,locations,modelDiagnostics,modelRunAttempts:attempts};
    const oldByKey=new Map((previous?.records||[]).map(p=>[p.lat+','+p.lon,p]));
    for(const model of preferredModels){
     if(updated.includes(model)){

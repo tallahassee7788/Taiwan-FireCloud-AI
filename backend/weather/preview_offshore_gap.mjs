@@ -1,7 +1,7 @@
-import {cachedSolarScreen} from './preview_path_lookup.mjs';
+import {cachedSolarScreen,coreIndependentGaps} from './preview_path_lookup.mjs';
 import {collectPreview} from './preview_cache.mjs';
 export function planOffshoreGaps(snapshot,shared,events,now=Date.now()){
- const gaps=events.flatMap(event=>cachedSolarScreen(snapshot,event,{now}).missing); // Shared fallback must not conceal independent coverage gaps.
+ const gaps=events.flatMap(event=>coreIndependentGaps(snapshot,event,{now})); // Shared fallback and research tiers cannot enlarge the core request.
  return [...new Map(gaps.map(p=>[p.lat.toFixed(4)+','+p.lon.toFixed(4),[Number(p.lat.toFixed(4)),Number(p.lon.toFixed(4))]])).values()];
 }
 export async function supplementOffshore(snapshot,shared,events,{now=Date.now(),previous=null,reserve,fetcher=fetch}={}){
@@ -15,6 +15,6 @@ export async function supplementOffshore(snapshot,shared,events,{now=Date.now(),
  const supplemental=await collectPreview(points,{now,previous,fetcher});
  const valid=[...fresh,supplemental].filter(v=>Number.isFinite(v?.fetchedAt)&&v.fetchedAt<=now&&now-v.fetchedAt<=43200000&&Array.isArray(v.records));
  const combined={fetchedAt:Math.min(now,...valid.map(v=>v.fetchedAt)),records:valid.flatMap(v=>v.records)};
- const paths=events.map(event=>cachedSolarScreen(combined,event,{now}));
+ const paths=events.map(event=>cachedSolarScreen(combined,event,{now}).tiers.core300);
  return {status:paths.every(p=>p.independentCoverage===1&&Number.isFinite(p.transmission))?'sample-coverage-pass':'blocked-incomplete-coverage',points,supplemental,paths,providerCalls:supplemental.requests??0};
 }
