@@ -1198,9 +1198,9 @@ jobs:
           const settingsGrid=panel.querySelector('.heat-settings-grid');if(settingsGrid){settingsGrid.style.gridTemplateColumns='minmax(0,1fr)';for(const label of settingsGrid.querySelectorAll('label'))label.style.gridColumn='1 / -1';for(const input of settingsGrid.querySelectorAll('input[type=range]'))input.style.width='100%';}
           if(heading){heading.dataset.weatherSource='氣象來源：'+sourceText;statusEl.dispatchEvent(new Event('v5-source-update'));const shortStatus=Array.from(document.querySelectorAll('div,p,span')).find(el=>el.childElementCount===0&&el.textContent.trim()==='使用備援氣象資料');if(shortStatus)shortStatus.textContent=heading.dataset.weatherSource;}
 
-          if(heading&&candidate.length)heading.textContent='氣象來源：'+sourceText+(past?'｜歷史回顧（非即時預報）':replay?'｜上次快取（非即時預報）':'');
+          if(heading&&candidate.length){const full=candidate.filter(p=>p.screenKind==='800km'&&p.independentPathCoverage===1).length;heading.textContent='氣象來源：'+sourceText+(past?'｜歷史回顧（非即時預報）':replay?'｜上次快取（非即時預報）':full===candidate.length?'｜完整800 km光路（尚未校準）':'｜降級預報：完整800 km '+full+'/'+candidate.length+' 點，非完整預測');}
           renderV50Warning(candidate);
-          const supported=candidate.filter(p=>['300km','500km','800km'].includes(p.screenKind)&&p.independentPathCoverage===1);
+          const supported=candidate.filter(p=>p.screenKind==='800km'&&p.independentPathCoverage===1);
           heatV5(candidate.map(p=>({...p,displaySupport:!v50Replay()&&supported.includes(p)?1:p.screenKind==='local-weather-only'?.32:.55})));
           if(heading&&candidate.length)heading.textContent+='｜紅 ≥60、黃 30–59、綠 0–29';
           renderCountyRanking(candidate);
