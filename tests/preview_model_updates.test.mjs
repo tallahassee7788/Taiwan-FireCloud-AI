@@ -70,6 +70,19 @@ test('retained model keeps per-row acquisition times and never refreshes stale r
   assert.equal(result.modelFetchedAt.gfs_seamless,undefined);
  }
 });
+test('offshore rotation keeps the previous grid if either model fails and persists attempted generations',async()=>{
+ const old=prior(7*H),rotated=[grid[0],[24.2,121]];
+ const dualPlan=planModelRefresh(old,meta(fresh,fresh),now);
+ const collect=fetcher=>collectPreview(rotated,{previous:old,now,refreshIntervalMs:H,modelPlan:dualPlan,requireAllUpdates:true,fetcher});
+ const retained=await collect(url=>new URL(url).searchParams.get('models')==='gfs_seamless'?{status:429,headers:{get:()=> '60'}}:fetcher(url));
+ assert.deepEqual(retained.records,old.records);
+ assert.equal(retained.fetchedAt,old.fetchedAt);
+ assert.equal(retained.cooldownUntil,now+60000);
+ assert.deepEqual(planModelRefresh(retained,meta(fresh,fresh),now+H).models,[]);
+ const published=await collect(fetcher);
+ assert.deepEqual(published.records.map(p=>[p.lat,p.lon]),rotated);
+ assert.deepEqual(published.updatedModels,dualPlan.models);
+});
 test('unchanged model gate avoids quota reservation, forecast calls or data rewrite',async()=>{
  const writes=[],old=prior(7*H);
  const db={prepare(sql){return {bind(){return this},run:async()=>{writes.push(sql);return {meta:{changes:1}}},all:async()=>({meta:{size_after:1000}}),first:async()=>sql.includes('v50_quota')?{reserved:0}:{payload:JSON.stringify(old)}}}};

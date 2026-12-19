@@ -3,7 +3,7 @@ import {runScheduledRefresh} from './index.mjs';
 const now=1797408777559,points=Array.from({length:80},(_,i)=>({lat:22+i*.02,lon:121,models:{}}));let claims=0,updates=0,calls=0,seen=new Set();
 const db={prepare(sql){return {bind(...args){return {run:async()=>{if(sql.startsWith('INSERT INTO v50_schedule_runs')){if(seen.has(args[0]))return {meta:{changes:0}};seen.add(args[0]);claims++;return {meta:{changes:1}};}if(sql.startsWith('UPDATE v50_schedule_runs'))updates++;return {meta:{changes:1}};}};},run:async()=>({meta:{changes:1}}),first:async()=>({payload:JSON.stringify({records:points})})};}};
 const env={V50_CACHE:db,V50_REFRESH_ENABLED:'true',V50_SCHEDULE_ENABLED:'true'};
-const refresh=async(_e,p)=>{calls++;assert.equal(p.length,80);return {status:'not-due'};};
+const refresh=async(_e,p,_now,options)=>{calls++;assert.equal(p.length,80);assert.equal(options.replanOffshore,true);return {status:'not-due'};};
 assert.equal((await runScheduledRefresh({...env,V50_SCHEDULE_ENABLED:'false'},now,{now,refresh})).status,'disabled');
 assert.equal((await runScheduledRefresh(env,now-7200000,{now,refresh})).status,'invalid-or-delayed-event');
 assert.equal((await runScheduledRefresh(env,now,{now,refresh})).status,'scheduled-not-due');

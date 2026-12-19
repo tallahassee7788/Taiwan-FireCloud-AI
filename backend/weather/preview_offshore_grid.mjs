@@ -97,3 +97,18 @@ export function seasonalCoverageGrid(points,{date,sharedPoints=[],limit=Math.min
  const b=coveragePlanMetrics(points,baseline,sharedPoints,date),c=coveragePlanMetrics(points,candidate,sharedPoints,date);
  return c.combinedSamples>=b.combinedSamples&&c.completeCombinedPaths>=b.completeCombinedPaths&&c.tiers[300].independentSamples>=b.tiers[300].independentSamples&&c.tiers[300].completeIndependentPaths>=b.tiers[300].completeIndependentPaths?candidate:baseline;
 }
+
+// The preview grid is ordered as 74 local sites followed by six offshore samples.
+// Rotate only the offshore positions, and only for a provable geometric gain.
+export function improveScheduledOffshoreGrid(points,now){
+ if(points.length!==80)return points;
+ const local=points.slice(0,74),current=points.slice(74);
+ const date=new Date(now+28800000).toISOString().slice(0,10);
+ const proposal=seasonalCoverageGrid(local,{date});
+ if(proposal.length!==current.length)return points;
+ const before=coveragePlanMetrics(local,current,[],date).tiers[300];
+ const after=coveragePlanMetrics(local,proposal,[],date).tiers[300];
+ if(after.completeIndependentPaths<before.completeIndependentPaths||after.independentSamples<before.independentSamples)return points;
+ if(after.completeIndependentPaths===before.completeIndependentPaths&&after.independentSamples===before.independentSamples)return points;
+ return local.concat(proposal);
+}
