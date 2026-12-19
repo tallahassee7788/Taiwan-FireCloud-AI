@@ -109,8 +109,19 @@ def run():
     if old and dt.datetime.fromisoformat(old["observation_at"])==t and old.get("frame_sha256"):
         saved=cv2.imread(str(P/"current.png"),0)
         if saved is not None and hashlib.sha256(saved.tobytes()).hexdigest()==old["frame_sha256"]:
+            # Only skip when the matching vector and archive transaction completed.
+            try:
+                prior=json.loads((P/"vectors.json").read_text())
+                archive_state=json.loads((P/"history.json").read_text())
+                completed=prior.get("observation_at")==old["observation_at"] and prior.get("current_frame_sha256")==old["frame_sha256"] and any(x.get("observation_at")==old["observation_at"] and x.get("frame_sha256")==old["frame_sha256"] for x in archive_state.get("image_index",[]))
+            except (OSError,ValueError,TypeError):
+                completed=False
             budget["duplicate_skips"]+=1;save()
-            print("DUPLICATE_METADATA_SKIP",t.isoformat());return
+            if completed:
+                print("DUPLICATE_METADATA_SKIP",t.isoformat());return
+            print("DUPLICATE_INCOMPLETE_TRANSACTION",t.isoformat())
+            # Recover from the already downloaded, hash-checked frame without another image request.
+            return finalize_frame(now,t,old,old,saved,old["sha256"],old["time_quality"],now)
     budget["image_requests"]+=1;save()
     seen=dt.datetime.now(dt.timezone.utc)
     raw=get(URL,30000000)
@@ -139,6 +150,10 @@ def run():
             if saved is None or hashlib.sha256(saved.tobytes()).hexdigest()!=m["frame_sha256"]: raise ValueError("legacy frame integrity")
             current.write_text(json.dumps(m))
         else: m=old
+    return finalize_frame(now,t,old,m,frame,digest,quality,seen)
+
+def finalize_frame(now,t,old,m,frame,digest,quality,seen):
+    previous=P/"previous.json"
     result=dict(observation_at=m["observation_at"],verified=False,vectors=[],reason="waiting for eligible distinct frame pair")
     if previous.exists():
         p=json.loads(previous.read_text())
@@ -153,6 +168,8 @@ def run():
     # Actual availability is after vector computation, never the observation time.
     result["available_at"]=dt.datetime.now(dt.timezone.utc).isoformat()
     result["forecast_eligible"]=bool(result.get("verified") and 60<=result.get("interval_seconds",0)<=1800 and result.get("vectors"))
+    if result["forecast_eligible"]:
+        result["reason"]="verified distinct frame pair with eligible motion vectors"
     result["current_frame_sha256"]=m["frame_sha256"]
     if previous.exists():
         result["previous_frame_sha256"]=p.get("frame_sha256")
