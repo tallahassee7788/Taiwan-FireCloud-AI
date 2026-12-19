@@ -1,7 +1,7 @@
 // Isolated preview worker. Scheduled and authenticated refresh only; public requests are cache reads.
 import {collectPreview} from '../weather/preview_cache.mjs';
 import {storeCompressedSnapshot,encodeSnapshot,decodeSnapshot} from './compression.mjs';
-import {archiveCurrent,pairArchived} from './forecast-evidence.mjs';
+import {archiveCurrent,eligibleWeatherLocation,matchWeatherStates,pairArchived} from './forecast-evidence.mjs';
 import {readHistory} from './history.mjs';
 import {dailyLearningAudit} from './learning-audit.mjs';
 import {fetchModelPublications,planModelRefresh,PREVIEW_RESERVED_LIMIT} from '../weather/preview_model_updates.mjs';
@@ -21,6 +21,34 @@ export default {
  })());},
  async fetch(request,env){
   const url=new URL(request.url);
+  if(request.method==='POST'&&url.pathname==='/weather/observation-match'){
+   const origin='https://taiwan-firecloud-v50-preview.pages.dev';
+   if(request.headers.get('Origin')!==origin)return new Response('Not found',{status:404});
+   const headers={'Access-Control-Allow-Origin':origin,'Cache-Control':'no-store'};
+   const reply=(status,http,match)=>Response.json({status,match:match??null,providerCalls:0},{headers,status:http});
+   if(!request.body||!/^text\/plain(?:\s*;|$)/i.test(request.headers.get('Content-Type')??''))return reply('invalid-observation',400);
+   const reader=request.body.getReader(), decoder=new TextDecoder();
+   let size=0,body='',observation;
+   try{
+    for(;;){
+     const {done,value}=await reader.read();
+     if(done)break;
+     size+=value.byteLength;
+     if(size>512){await reader.cancel();return reply('observation-too-large',413);}
+     body+=decoder.decode(value,{stream:true});
+    }
+    const o=JSON.parse(body+decoder.decode());
+    observation={lat:o.lat,lon:o.lon,observedAt:o.observedAt,period:o.period};
+   }catch{return reply('invalid-observation',400);}
+   const now=Date.now();
+   if(!eligibleWeatherLocation(observation,now))return reply('invalid-observation',400);
+   if(!env.V50_CACHE)return reply('archive-unavailable',503);
+   try{
+    const {states:[state]}=await matchWeatherStates(env.V50_CACHE,[observation],now);
+    if(!state.best)return reply(state.prior?'no-compatible-grid-or-hour':'no-pre-event-archive',200);
+    return reply('matched',200,state.best);
+   }catch{return reply('archive-unavailable',503);}
+  }
   if(request.method==='POST'&&url.pathname==='/internal/refresh'){
    if(!env.V50_REFRESH_TOKEN||request.headers.get('Authorization')!=='Bearer '+env.V50_REFRESH_TOKEN)return new Response('Not found',{status:404});
 

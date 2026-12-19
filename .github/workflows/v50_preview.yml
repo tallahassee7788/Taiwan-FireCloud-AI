@@ -1283,6 +1283,73 @@ jobs:
           s=s.replace("await loadFusionStations();","void loadFusionStations();")
           s=s.replace("statusEl.before(fusionControl);","statusEl.before(fusionControl);fusionControl.style.display='none';")
           s=s.replace("cwaHealth.after(cwaCompare);","cwaHealth.after(cwaCompare);cwaCompare.style.display='none';")
+          start=s.index('async function matchHistory(row){')
+          end=s.index("aiPanel.querySelector('[data-action=export]').onclick",start)
+          s=s[:start]+"""
+          function saveV5LocalObservation(next){
+            localStorage.setItem(aiKey,JSON.stringify(next));
+            aiRows=next;
+            aiCount();
+          }
+          async function matchSavedV5Observation(row){
+            const labels={
+              'no-pre-event-archive':'沒有拍攝前已封存的合格預報',
+              'no-compatible-grid-or-hour':'封存預報缺少符合時間或位置的雙模型資料',
+              'invalid-observation':'請核對拍攝時間、座標與晨昏時段',
+              'archive-unavailable':'暫時無法讀取預報封存，可稍後重試'
+            };
+            aiMsg.textContent='實況已儲存，正在查找拍攝前的 V5 預報…';
+            let result;
+            try{
+              const r=await fetch('https://taiwan-firecloud-v50-weather.asusm6nb.workers.dev/weather/observation-match',{
+                method:'POST',headers:{'Content-Type':'text/plain;charset=UTF-8'},signal:AbortSignal.timeout(12000),
+                body:JSON.stringify({lat:row.latitude,lon:row.longitude,observedAt:Date.parse(row.observed_at),period:row.period})
+              });
+              result=await r.json();
+              if(!r.ok&&!Object.hasOwn(labels,result?.status))throw Error('archive unavailable');
+              if(result?.status==='matched'&&!(result.match?.observedAt===Date.parse(row.observed_at)&&result.match.period===row.period&&result.match.fusion==='ecmwf80-gfs20'))throw Error('invalid match');
+            }catch{result={status:'archive-unavailable'};}
+            const status=result?.status==='matched'?'已配對拍攝前的 V5 預報，待人工審核':(labels[result?.status]??labels['archive-unavailable']);
+            try{
+              saveV5LocalObservation(aiRows.map(x=>x.id===row.id?{...x,v50_forecast_match:{status:result.status,match:result.match??null,checked_at:new Date().toISOString()}}:x));
+              aiMsg.textContent='實況已儲存｜'+status;
+            }catch{aiMsg.textContent='實況已儲存｜配對結果未能儲存，可稍後重試';}
+          }
+          aiForm.onsubmit=async e=>{
+            e.preventDefault();
+            if(aiSaving||photoBusy)return;
+            syncObserved();
+            const f=new FormData(aiForm),observed=String(f.get('observed'))+'+08:00',ms=Date.parse(observed),lat=Number(f.get('lat')),lon=Number(f.get('lon')),grade=Number(f.get('grade'));
+            if(!Number.isFinite(ms)||ms>Date.now()||!Number.isInteger(grade)||grade<0||grade>5||!Number.isFinite(lat)||!Number.isFinite(lon)){
+              aiMsg.textContent='請確認實際觀測時間及位置、強度';
+              return;
+            }
+            const row={schema_version:3,id:crypto.randomUUID(),observed_at:observed,latitude:lat,longitude:lon,period:String(f.get('period')),grade,note:String(f.get('note')),verified:false,weather_features:null,created_at:new Date().toISOString(),photo_color_features:photoColor,photo:photoMeta,photo_thumbnail:photoThumb};
+            if(aiRows.some(x=>x.observed_at===row.observed_at&&x.latitude===lat&&x.longitude===lon&&x.period===row.period)){aiMsg.textContent='已有相同觀測紀錄';return;}
+            aiSaving=true;
+            const submit=aiForm.querySelector('[type=submit]');
+            submit.disabled=true;
+            try{
+              saveV5LocalObservation([...aiRows,row]);
+              await matchSavedV5Observation(row);
+            }catch{aiMsg.textContent='儲存失敗，請先匯出備份並檢查瀏覽器空間。';}
+            finally{aiSaving=false;submit.disabled=false;}
+          };
+          aiPanel.querySelector('[data-action=retry]').onclick=async e=>{
+            if(aiSaving)return;
+            const row=aiRows.find(x=>x.v50_forecast_match?.status!=='matched');
+            if(!row){aiMsg.textContent='沒有待配對樣本';return;}
+            const retry=e.currentTarget;
+            aiSaving=true;
+            retry.disabled=true;
+            try{await matchSavedV5Observation(row);}
+            finally{aiSaving=false;retry.disabled=false;}
+          };
+          """+s[end:]
+          s=s.replace('獨立蒐集正負樣本，AI 權重 0%。不影響預報。','儲存時會以觀測時間、座標及晨昏時段查詢已封存的預報。照片留在此裝置。')
+          s=s.replace("aiRows.filter(x=>x.weather_features).length","aiRows.filter(x=>x.weather_features||x.v50_forecast_match?.status==='matched').length",1)
+          s=s.replace("f==='pending'?!x.weather_features:","f==='pending'?!(x.weather_features||x.v50_forecast_match?.status==='matched'):",1)
+          s=s.replace("(x.weather_features?'已有氣象':'待配對')","(x.v50_forecast_match?.status==='matched'?'已配對拍攝前 V5 預報':x.weather_features?'已有歷史氣象':'待配對')",1)
           p.write_text(s)
           PY
           # Bounded diagnostic and same-origin fallback; no weather API calls.
@@ -1849,6 +1916,7 @@ jobs:
                   return route.abort();
                 }
                 const u=new URL(route.request().url());
+                if(u.hostname==='taiwan-firecloud-v50-weather.asusm6nb.workers.dev'&&u.pathname==='/weather/observation-match'&&route.request().method()==='POST')return route.continue();
                 if(u.hostname.includes('open-meteo.com')||(u.hostname.endsWith('workers.dev')&&!(u.hostname==='taiwan-firecloud-v50-weather.asusm6nb.workers.dev'&&['/weather/v50.json','/weather/offshore.json','/weather/cwa.json','/weather/history.json'].includes(u.pathname)&&route.request().method()==='GET')))return route.abort();
                 return route.continue();
               });
@@ -1895,6 +1963,41 @@ jobs:
               await layers.selectOption('');
               await page.waitForFunction(()=>!document.querySelector('#map-v5 .leaflet-satellite-pane img'));
               await satellite.getByText('中央氣象署衛星疊圖',{exact:true}).click();
+              if(viewport.width===1280){
+                const matchUrl='https://taiwan-firecloud-v50-weather.asusm6nb.workers.dev/weather/observation-match';
+                const probe=await page.evaluate(async url=>{
+                  const r=await fetch(url,{method:'POST',body:'{}'});
+                  return [r.status,(await r.json()).status];
+                },matchUrl);
+                assert.deepEqual(probe,[400,'invalid-observation'],'Preview pairing endpoint must be deployed');
+                let attempts=0;
+                await page.route(matchUrl,async route=>{
+                  attempts++;
+                  const input=JSON.parse(route.request().postData());
+                  assert.deepEqual(Object.keys(input).sort(),['lat','lon','observedAt','period']);
+                  const rows=await page.evaluate(()=>JSON.parse(localStorage.getItem('firecloud-observations-v1')||'[]'));
+                  assert.equal(rows.length,attempts,'Save locally before starting the lookup');
+                  const report=attempts===1?{status:'matched',match:{observedAt:input.observedAt,period:input.period,fusion:'ecmwf80-gfs20'}}:{status:'no-pre-event-archive',match:null};
+                  await route.fulfill({json:report,headers:{'Access-Control-Allow-Origin':'https://taiwan-firecloud-v50-preview.pages.dev'}});
+                });
+                const form=page.locator('form').filter({has:page.locator('input[name="obsDate"]')});
+                await form.evaluate(el=>el.closest('details').open=true);
+                await form.locator('[name="obsDate"]').fill(new Date(Date.now()-86400000+28800000).toISOString().slice(0,10));
+                await form.locator('[name="obsHour"]').selectOption('17');
+                await form.locator('[name="obsMinute"]').selectOption('10');
+                await form.locator('[name="period"]').selectOption('sunset');
+                await form.locator('[name="lat"]').fill('24.1');
+                await form.locator('[name="lon"]').fill('121.1');
+                await form.locator('[name="grade"]').selectOption('3');
+                await form.getByRole('button',{name:'儲存實況樣本'}).click();
+                await page.getByText('實況已儲存｜已配對拍攝前的 V5 預報，待人工審核',{exact:true}).waitFor();
+                await form.locator('[name="obsMinute"]').selectOption('11');
+                await form.getByRole('button',{name:'儲存實況樣本'}).click();
+                await page.getByText('實況已儲存｜沒有拍攝前已封存的合格預報',{exact:true}).waitFor();
+                const saved=await page.evaluate(()=>JSON.parse(localStorage.getItem('firecloud-observations-v1')));
+                assert.deepEqual(saved.map(x=>[x.verified,x.weather_features,x.v50_forecast_match.status]),[[false,null,'matched'],[false,null,'no-pre-event-archive']]);
+                assert.equal(attempts,2);
+              }
               assert.equal(await page.locator('#v5-full-disk').count(),0);
               assert.equal(diskRequests,0,'The public map must not request a full-disk preview image');
               const oldRect=await page.locator('#map').boundingBox();
