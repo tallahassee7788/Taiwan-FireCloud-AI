@@ -1564,10 +1564,13 @@ jobs:
           const s=fs.readFileSync('preview-dist/preview/app.js','utf8');
           const start=s.indexOf('function ecCloudHeightEvidence('),end=s.indexOf('function ecHeightBands(',start);
           assert(start>=0&&end>start);
-          const {ecCloudFusion,ecCloudHeightEvidence}=Function('inversionBands',s.slice(start,end)+';return {ecCloudFusion,ecCloudHeightEvidence};')(()=>[]);
+          const thermo=s.slice(s.indexOf('function thermoDiagnostics('),s.indexOf('function soundingPanel('));
+          const inversions=s.slice(s.indexOf('function inversionBands('),s.indexOf('function cloudPotential('));
+          assert(thermo.includes('return out')&&inversions.includes('return out'));
+          const {ecCloudFusion,ecCloudHeightEvidence}=Function(inversions+thermo+s.slice(start,end)+';return {ecCloudFusion,ecCloudHeightEvidence};')();
           const time='2026-12-19T06:00';
           const valley={elevation:400,hourly:{time:[time],relative_humidity_2m:[99],cloud_cover_low:[99],temperature_2m:[18],dew_point_2m:[18],wind_speed_10m:[1]}};
-          const rows=[{z:500,rh:98},{z:800,rh:97}];
+          const rows=[{z:500,rh:98,t:17},{z:800,rh:97,t:16}];
           assert.equal(ecCloudFusion(rows,[],1200,valley,time),null,'Saturated valley with unknown cloud top cannot score as a cloud sea');
           assert.equal(ecCloudHeightEvidence([{base:900,top:1300}],1200),'observer-in-layer');
           assert.equal(ecCloudFusion(rows,[{base:500,top:800},{base:900,top:1300}],1200,valley,time),null,'A lower layer cannot outweigh fog at the camera altitude');
