@@ -2,7 +2,7 @@ name: V5 Preview isolated acceptance
 on:
   push:
     branches: ['test/v5.0-preview']
-    paths: ['frontend/index.html','frontend/style.css','frontend/app.js','tests/preview_dawn_replay.test.mjs','backend/weather/preview_*.mjs','.github/workflows/v50_preview.yml','preview/**','backend/weather/preview_storage_guard.mjs','tests/preview_storage_guard.test.mjs','backend/preview-worker/**','backend/ai/preview_train.py','backend/ai/preview_shadow_train.py','tests/preview_*.test.mjs','backend/weather/satellite_collect.py']
+    paths: ['frontend/index.html','frontend/style.css','frontend/app.js','tests/preview_dawn_replay.test.mjs','backend/weather/preview_*.mjs','.github/workflows/v50_preview.yml','preview/**','backend/weather/preview_storage_guard.mjs','tests/preview_storage_guard.test.mjs','backend/preview-worker/**','backend/ai/preview_train.py','backend/ai/preview_shadow_train.py','tests/preview_*.test.mjs','backend/weather/satellite_collect.py','backend/weather/satellite_motion.py']
   workflow_dispatch:
     inputs:
       refresh_weather:
@@ -58,6 +58,8 @@ jobs:
               offset+=size
               if total and offset>=total: break
           PY
+      - name: Satellite decoder syntax regression
+        run: python -m py_compile backend/weather/satellite_motion.py backend/weather/satellite_collect.py
       - name: Isolated Worker contract regression (offline)
         run: |
           node --check backend/preview-worker/index.mjs
