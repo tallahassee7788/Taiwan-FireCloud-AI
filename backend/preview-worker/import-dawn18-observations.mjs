@@ -1,7 +1,8 @@
 // User-provided public-webcam metadata; do not distribute the image or invent a fire-cloud grade.
 import fs from 'node:fs';
 import assert from 'node:assert/strict';
-const batch=JSON.parse(fs.readFileSync(new URL('../../preview/evidence/2026-12-18-dawn-candidates.json',import.meta.url)));
+const batches=['2026-12-18','2026-12-19'].map(day=>JSON.parse(fs.readFileSync(new URL('../../preview/evidence/'+day+'-dawn-candidates.json',import.meta.url))));
+for(const batch of batches){
 assert(batch.observations.length>0&&batch.observations.length<=100&&new Set(batch.observations.map(o=>o.id)).size===batch.observations.length);
 for(const o of batch.observations){assert(['fog-obscured','positive','point-negative'].includes(o.label)&&o.verified===false&&o.trainingEligible===false&&o.grade===undefined);const at=Date.parse(o.observedAt);assert(Number.isFinite(at)&&o.lat>=21.1&&o.lat<=27.1&&o.lon>=117.4&&o.lon<=123);}
 const {CLOUDFLARE_API_TOKEN,CLOUDFLARE_ACCOUNT_ID}=process.env;assert(CLOUDFLARE_API_TOKEN&&CLOUDFLARE_ACCOUNT_ID);
@@ -21,3 +22,5 @@ assert(after.length===1&&after[0].id===o.id&&after[0].payload===payload&&after[0
 if(before.length)prior++;else added++;
 }
 console.log(JSON.stringify({status:'verified-new-dawn-observation-import',candidates:batch.observations.length,alreadyPresent:prior,added,formalTrainingEligible:0,providerCalls:0,productionWrites:0}));
+
+}
