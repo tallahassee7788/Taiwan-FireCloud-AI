@@ -669,6 +669,12 @@ jobs:
               const confidence=result.confidence==='higher-input-support'?'較高（雙模式及完整獨立光路）':'有限（單模式或共用光路）';
               el.textContent=(result.status==='warning'?'火燒雲預警（實驗）':'預警未達門檻')+'｜完整光路最高指數 '+result.score+'/100（非機率）｜可信度（資料支持）：'+confidence+'｜氣象 '+result.ageMinutes+' 分鐘前｜'+result.event.slice(11)+'／'+result.lat.toFixed(2)+', '+result.lon.toFixed(2)+(result.status==='warning'?'｜同一晨昏事件去重':'');
             }else el.textContent='火燒雲預警：'+(result.status==='not-current'?'非即時氣象，暫不發出預警':'遠方雲況尚待確認，暫不發出預警');
+            // Advisory only: never promote incomplete optical evidence to a formal warning.
+            if(result.status!=='warning'&&v50Snapshot?.source==='independent'&&Number.isFinite(v50Snapshot.fetchedAt)&&Date.now()-v50Snapshot.fetchedAt>=0&&Date.now()-v50Snapshot.fetchedAt<=21600000){
+              const potential=candidate.filter(p=>{const t=Date.parse(p.event+'+08:00'),m=v50Snapshot.modelFetchedAt?.[p.model]??v50Snapshot.fetchedAt;return p.event?.slice(0,10)===daySelect.value&&t>=Date.now()&&t-Date.now()<=86400000&&Number.isFinite(p.s)&&p.s>=60&&p.s<=100&&['ecmwf_ifs','gfs_seamless'].includes(p.model)&&Number.isFinite(m)&&m<=Date.now()&&Date.now()-m<=21600000;}).sort((a,b)=>b.s-a.s)[0];
+              if(potential){el.dataset.advisory='potential';el.style.color='#f5c451';el.textContent='潛在火燒雲提醒：最高 '+Math.round(potential.s)+' 分｜遠方雲況或衛星證據尚待確認，建議持續關注（非正式預警）';}
+              else {delete el.dataset.advisory;}
+            }else{delete el.dataset.advisory;}
             let announce=document.getElementById('v5-warning-live');
             if(!announce){announce=document.createElement('span');announce.id='v5-warning-live';announce.setAttribute('aria-live','polite');announce.style.cssText='position:absolute;width:1px;height:1px;overflow:hidden;clip-path:inset(50%)';el.after(announce);}
             if(state.announce)announce.textContent=el.textContent;
