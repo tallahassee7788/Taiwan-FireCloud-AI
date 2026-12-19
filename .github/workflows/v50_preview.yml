@@ -657,7 +657,7 @@ jobs:
           function renderV50Warning(candidate){
             const top=document.getElementById('v5-current-status');if(!top)return;
             let el=document.getElementById('v5-warning');
-            if(!el){el=document.createElement('div');el.id='v5-warning';el.style.cssText='padding:6px 0;font-size:13px;line-height:1.4';top.after(el);}
+            if(!el){el=document.createElement('div');el.id='v5-warning';el.style.cssText='padding:6px 0;font-size:13px;line-height:1.4';(document.getElementById('v5-weather-details')||top).after(el);}
             if(!v50WarningModule){el.dataset.warningStatus=v50WarningModule===false?'unavailable':'checking';el.textContent=v50WarningModule===false?'預警資料檢查不可用（熱力圖不受影響）':'預警：檢查資料中';return;}
             const result=v50WarningModule.evaluatePreviewWarning({date:daySelect.value,period:period.value,source:v50Snapshot?.source,fetchedAt:v50Snapshot?.fetchedAt,modelFetchedAt:v50Snapshot?.modelFetchedAt,candidates:candidate});
             if(v50WarningState===null){try{v50WarningState=JSON.parse(localStorage.getItem('v50-preview-warnings-v1')||'{}');}catch{v50WarningState={};}}
@@ -668,7 +668,7 @@ jobs:
             if(result.status==='warning'||result.status==='below-threshold'){
               const confidence=result.confidence==='higher-input-support'?'較高（雙模式及完整獨立光路）':'有限（單模式或共用光路）';
               el.textContent=(result.status==='warning'?'火燒雲預警（實驗）':'預警未達門檻')+'｜完整光路最高指數 '+result.score+'/100（非機率）｜可信度（資料支持）：'+confidence+'｜氣象 '+result.ageMinutes+' 分鐘前｜'+result.event.slice(11)+'／'+result.lat.toFixed(2)+', '+result.lon.toFixed(2)+(result.status==='warning'?'｜同一晨昏事件去重':'');
-            }else el.textContent='預警暫停：'+(result.status==='not-current'?'歷史／過期或非獨立氣象（不作即時預警）':'本時段未有完整有效的即時光路資料');
+            }else el.textContent='火燒雲預警：'+(result.status==='not-current'?'非即時氣象，暫不發出預警':'遠方雲況尚待確認，暫不發出預警');
             let announce=document.getElementById('v5-warning-live');
             if(!announce){announce=document.createElement('span');announce.id='v5-warning-live';announce.setAttribute('aria-live','polite');announce.style.cssText='position:absolute;width:1px;height:1px;overflow:hidden;clip-path:inset(50%)';el.after(announce);}
             if(state.announce)announce.textContent=el.textContent;
@@ -1174,6 +1174,8 @@ jobs:
             health.textContent+='｜CWA 影子修正 '+candidate.filter(p=>p.cwa?.count).length+' 點（未晉級）';
             let top=document.getElementById('v5-current-status');
             if(!top){top=document.createElement('div');top.id='v5-current-status';top.setAttribute('role','status');statusEl.after(top);statusEl.style.display='none';}
+            let details=document.getElementById('v5-weather-details');
+            if(!details){details=document.createElement('details');details.id='v5-weather-details';details.style.cssText='margin:8px 0;overflow-wrap:anywhere';const summary=document.createElement('summary');summary.textContent='氣象資料與預測詳細資訊';details.append(summary);top.before(details);details.append(top);}
             top.textContent=v50WeatherChecked||past?health.textContent:'V5.0 正在讀取獨立氣象快取（不重新擷取 API）';
             statusEl.style.display='none';
           }
