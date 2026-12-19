@@ -1942,16 +1942,16 @@ jobs:
           try{const response=await fetch('https://taiwan-firecloud-v50-weather.asusm6nb.workers.dev/weather/offshore.json',{signal:AbortSignal.timeout(20000)});if(response.ok){const supplement=await response.json();const fresh=[x,supplement].filter(v=>Number.isFinite(v?.fetchedAt)&&v.fetchedAt<=now&&now-v.fetchedAt<=43200000&&Array.isArray(v.records));if(fresh.length)opticalSnapshot={fetchedAt:Math.min(...fresh.map(v=>v.fetchedAt)),records:fresh.flatMap(v=>v.records)};}}catch(e){console.warn('Offshore supplement unavailable',e.message);}
           const sites=[[25.1,121.45],[23.85,120.35],[22.85,120.25],[22.04,121.55]];
           const paths=sites.flatMap(([lat,lon])=>[110,250].map(azimuth=>{
-            const p=cachedSolarScreen(x,{lat,lon,azimuth,elevation:0,time},{now});
+            const p=cachedSolarScreen(opticalSnapshot,{lat,lon,azimuth,elevation:0,time},{now});
             const mixed=cachedSolarScreen(opticalSnapshot,{lat,lon,azimuth,elevation:0,time},{now,shared});
-            return {lat,lon,azimuth,coverage:p.coverage,transmission:p.transmission,sharedAssistedCoverage:mixed.coverage,sharedFraction:mixed.sharedCoverage,sharedAssistedTransmission:mixed.transmission,missing:mixed.missing};
+            return {lat,lon,azimuth,coverage:p.coverage,independentCoverage:p.independentCoverage,transmission:p.transmission,sharedAssistedCoverage:mixed.coverage,sharedFraction:mixed.sharedCoverage,sharedAssistedTransmission:mixed.transmission,missing:mixed.missing};
           }));
           const gaps=paths.flatMap(p=>p.missing||[]);
           const uniqueGaps=[...new Map(gaps.map(p=>[`${p.lat.toFixed(4)},${p.lon.toFixed(4)},${p.forecastTime}`,p])).values()];
           report.offshoreGapPlan={status:uniqueGaps.length?'targeted-points-required':'no-gaps',missingSamples:gaps.length,uniquePoints:uniqueGaps.length,points:uniqueGaps,providerCalls:0};
           const {offshorePlanReplay}=await import('./tests/preview_seasonal_coverage.test.mjs');
           report.offshorePlanning=offshorePlanReplay;
-          report.opticalPath={status:paths.every(p=>p.sharedAssistedCoverage===1&&Number.isFinite(p.sharedAssistedTransmission))?'sample-coverage-pass':'blocked-incomplete-coverage',paths, note:'Model C shared-assisted geometry proxy; requires complete fresh path coverage; not observed optical transmission'};
+          report.opticalPath={status:paths.length>0&&paths.every(p=>p.independentCoverage===1&&Number.isFinite(p.transmission))?'verified-runtime-pass':paths.every(p=>p.sharedAssistedCoverage===1&&Number.isFinite(p.sharedAssistedTransmission))?'sample-coverage-pass':'blocked-incomplete-coverage',paths, note:'Model C shared-assisted geometry proxy; requires complete fresh path coverage; not observed optical transmission'};
           const pairs=(x?.records||[]).filter(r=>r.models?.ecmwf_ifs&&r.models?.gfs_seamless).map(r=>{
             const c=shootingCurve(r.models,time,0.8);
             return {lat:r.lat,lon:r.lon,comparable:c.rows.filter(v=>Number.isFinite(v.modelDifference)).length,differences:c.rows.map(v=>v.modelDifference)};
@@ -1974,8 +1974,8 @@ jobs:
             const e=selectForecast({ecmwf_ifs:r.models?.ecmwf_ifs},time);
             const g=selectForecast({gfs_seamless:r.models?.gfs_seamless},time);
             if(!e||!g)return [];
-            const path=cachedSolarScreen(x,{lat:r.lat,lon:r.lon,azimuth:110,elevation:0,time},{now});
-            const t=path.transmission;
+            const path=cachedSolarScreen(opticalSnapshot,{lat:r.lat,lon:r.lon,azimuth:110,elevation:0,time},{now});
+            const t=path.independentCoverage===1?path.transmission:null;
             const calc=v=>score({low:v.cloud_cover_low,mid:v.cloud_cover_mid,high:v.cloud_cover_high,visibility:v.visibility,rain:v.precipitation,transmission:t});
             const blended=selectBlendedForecast(r.models,time).values;
             return [{lat:r.lat,lon:r.lon,coverage:path.coverage,ecmwf:calc(e.values),gfs:calc(g.values),candidate:calc(blended)}];
@@ -1992,7 +1992,7 @@ jobs:
           });
           report.realModelFeatureFusion={status:blendChecks.length>0&&blendChecks.every(r=>r.pass)?'verified-real-feature-fusion-pass':'blocked-or-failed',checked:blendChecks.length,passed:blendChecks.filter(r=>r.pass).length,rows:blendChecks,note:'Independent feature arithmetic only; optical score and predictive accuracy remain separately gated.'};
           console.log('Real model feature fusion:',JSON.stringify({status:report.realModelFeatureFusion.status,checked:report.realModelFeatureFusion.checked,passed:report.realModelFeatureFusion.passed}));
-          report.modelAgreement={featureEvidence:report.realModelFeatureFusion,scoreEvidence:{checked:fusion.length,finite:fusion.filter(p=>Number.isFinite(p.candidate)).length},status:fusion.some(p=>Number.isFinite(p.candidate))?'proxy-fusion-sample-available':pairs.some(p=>p.comparable>0)?'conditional-score-comparison':'blocked',pairs,fusion,note:'Runtime 80/20 feature blend; same selector used by preview samples and cloud path; fixed azimuth/elevation proxy, not calibrated. Unknown transmission remains null.'};
+          report.modelAgreement={featureEvidence:report.realModelFeatureFusion,scoreEvidence:{checked:fusion.length,finite:fusion.filter(p=>Number.isFinite(p.candidate)).length},status:report.realModelFeatureFusion.status==='verified-real-feature-fusion-pass'&&fusion.length>0&&fusion.every(p=>[p.ecmwf,p.gfs,p.candidate].every(Number.isFinite))?'verified-runtime-pass':fusion.some(p=>Number.isFinite(p.candidate))?'proxy-fusion-sample-available':pairs.some(p=>p.comparable>0)?'conditional-score-comparison':'blocked',pairs,fusion,note:'Runtime 80/20 feature blend; same selector used by preview samples and cloud path; fixed azimuth/elevation proxy, not calibrated. Unknown transmission remains null.'};
           async function readMainSatellite(name){try{const r=await fetch('https://raw.githubusercontent.com/tallahassee7788/Taiwan-FireCloud-AI/main/frontend/satellite/motion/'+name,{signal:AbortSignal.timeout(20000)});return r.ok?await r.json():null;}catch{return null;}}
           const newest=(items,key)=>items.filter(x=>Number.isFinite(Date.parse(x?.[key]))&&Date.parse(x[key])<=now).sort((a,b)=>Date.parse(b[key])-Date.parse(a[key]))[0]??null;
           const satelliteCandidates=[await readMainSatellite('vectors.json'),read('preview-dist/preview/satellite/motion/vectors.json'),read('frontend/satellite/motion/vectors.json')];
