@@ -2037,6 +2037,12 @@ jobs:
           const requiredEvidence={cwaIngestion:'verified-real-stations-pass',cwaFusion:'verified-prospective-cwa-pass',opticalPath:'verified-runtime-pass',modelAgreement:'verified-runtime-pass',satellite:'verified-runtime-pass',dec16:'verified-backtest-pass',aiPairing:'verified-real-pairing-pass',lightGBM:'verified-heldout-pass',continuousLearning:'verified-promotion-rollback-pass',automaticRefresh:'verified-scheduled-refresh-pass',d1CompressionIntegration:'verified-storage-roundtrip-pass',historicalSatelliteIntegration:'verified-history-fusion-pass',compression:'real-snapshot-roundtrip-pass',pairingRegression:'synthetic-pass'};
           const blockers=Object.entries(requiredEvidence).filter(([k,v])=>report[k]?.status!==v).map(([k,v])=>({capability:k,actual:report[k]?.status??'missing',required:v}));
           report.fullAcceptance={status:blockers.length?'not-passed':'passed',blockers,note:'Release gate requires runtime evidence; missing evidence fails closed.'};
+          const sampleDependent=new Set(['cwaFusion','dec16','aiPairing','lightGBM']);
+          const runtimeBlockers=blockers.filter(b=>!sampleDependent.has(b.capability));
+          const sampleBlockers=blockers.filter(b=>sampleDependent.has(b.capability));
+          report.stagedAcceptance={status:runtimeBlockers.length?'runtime-incomplete':sampleBlockers.length?'runtime-passed-accuracy-pending':'passed',realFeatureFusion:report.realModelFeatureFusion,runtimeBlockers,sampleBlockers,formalPassed:Object.keys(requiredEvidence).length-blockers.length,formalTotal:Object.keys(requiredEvidence).length};
+          fs.appendFileSync(process.env.GITHUB_STEP_SUMMARY,'## Staged acceptance (release gate unchanged)\n\n- Real model feature fusion: '+report.realModelFeatureFusion.status+' ('+report.realModelFeatureFusion.passed+'/'+report.realModelFeatureFusion.checked+')\n- Runtime blockers: '+runtimeBlockers.map(b=>b.capability).join(', ')+'\n- Observation/accuracy blockers: '+sampleBlockers.map(b=>b.capability).join(', ')+'\n');
+
           console.log(JSON.stringify(report,null,2));
           fs.writeFileSync(process.env.RUNNER_TEMP+'/v50-remaining-evidence.json',JSON.stringify(report,null,2));
           fs.appendFileSync(process.env.GITHUB_STEP_SUMMARY,'## Remaining capability evidence (not full acceptance)\n\n'+Object.entries(report).map(([k,v])=>'- '+k+': '+v.status).join('\n')+'\n');
