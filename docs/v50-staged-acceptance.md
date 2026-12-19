@@ -40,3 +40,25 @@ Separate experimental training from production promotion. Count eligible paired 
 
 ### Cache-only V5 warning display
 - Use the existing index threshold of 60, actual selected Taiwan date/period and a prospective 0–24 h target with a fresh independent model cache and complete 800 km screened path. Show the index /100 (not a probability), qualitative input support, oldest relevant model acquisition age, target and location. No warning for an expired/historical/shared-only snapshot or partial optical path; no guessed probability or AI promotion. A single inline warning is updated in place; local deduplication suppresses unchanged/minor repeats for the same date and period and retains at most eight recent event keys. Material category/location/index change may announce the updated event; no external notification or weather fetch. Test fixtures are offline only; real alert verification requires a qualifying current event.
+
+
+## Incremental development and durable resume ledger (2026-12-19)
+Use this existing document as the canonical resume index. Start each session here, then inspect the latest branch head and Actions run metadata. Read only failed step excerpts and changed files plus their transitive dependencies. Compare the evidence commit with HEAD; if dependency scope is unknown, invalidate the affected evidence conservatively. Never reuse live freshness evidence beyond its valid window. A historical PASS is not a current release PASS. Record each attempt here with commit, run/job URL, evidence scope, status, failure reason and next action; preserve earlier entries in Git history. Do not repeatedly retry BLOCKED external-data gates until relevant data or code changes. Use existing offline targeted tests first; no upstream requests, new schedules, production D1 writes or model promotion. Run the existing complete release gate once all blockers are resolved; do not bypass any required test. This is an operator/AI workflow policy, not an automated CI skip mechanism.
+
+### Resume checkpoint — run 50459818700
+Evidence commit: a0db5d976874cf980618e76e371d3dda3710f8d1.
+[Acceptance job and logs](https://github.com/tallahassee7788/Taiwan-FireCloud-AI/actions/runs/50459818700/job/155696587721).
+Historical step PASS: satellite decoder syntax, isolated Worker contract, CWA offline regression, scheduled refresh guard, storage policy, dawn replay regression, seasonal offshore regression, score regression, isolated deployment and browser acceptance. Offline priority fusion job PASS. These are scoped step results, not formal live capability passes.
+Final release gate FAIL (exit 1); preserve the following actual blockers and required evidence:
+| Capability | Actual | Required | Next action |
+|---|---|---|---|
+| cwaFusion | blocked-awaiting-real-matched-shadow-evidence | verified-prospective-cwa-pass | inspect newly matched shadow observations |
+| opticalPath | blocked-incomplete-coverage | verified-runtime-pass | inspect missing offshore path cells and global model coverage |
+| modelAgreement | conditional-score-comparison | verified-runtime-pass | inspect fresh independent model grid alignment |
+| satellite | unknown | verified-runtime-pass | inspect latest existing collector logs |
+| dec16 | real-baseline-replay-diagnostic | verified-backtest-pass | inspect independent archived forecast eligibility |
+| aiPairing | blocked-no-real-pairs | verified-real-pairing-pass | inspect new eligible pairs |
+| lightGBM | blocked-insufficient-real-pairs | verified-heldout-pass | wait for eligible independent groups; preserve model |
+| continuousLearning | unverified | verified-promotion-rollback-pass | inspect real promotion evidence without forcing promotion |
+| historicalSatelliteIntegration | blocked-insufficient-verified-history | verified-history-fusion-pass | inspect existing history completeness |
+Next priority: opticalPath and modelAgreement; do not refetch providers from acceptance. All nine formal gates remain unresolved. No new live evidence is asserted by this checkpoint.
