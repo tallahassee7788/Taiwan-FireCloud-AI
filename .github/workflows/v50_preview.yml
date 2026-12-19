@@ -457,8 +457,8 @@ jobs:
             scroll.scrollTop=priorScroll;
           }
           function v50Transmission(p,path){
-            if(Number.isFinite(path?.effective?.independentTransmission))return {value:path.effective.independentTransmission,kind:'effective-path-proxy',distanceM:path.effective.distanceM};
             if(Number.isFinite(path?.transmission))return {value:path.transmission,kind:'800km'};
+            if(Number.isFinite(path?.effective?.independentTransmission))return {value:path.effective.independentTransmission,kind:'effective-path-proxy',distanceM:path.effective.distanceM};
             for(const [key,kind] of [['auxiliary500','500km'],['core300','300km']]){
               const tier=path?.tiers?.[key];
               if(Number.isFinite(tier?.transmission)&&tier.independentCoverage===1)return {value:tier.transmission,kind};
