@@ -1,7 +1,7 @@
 import {cachedSolarScreen} from './preview_path_lookup.mjs';
 import {collectPreview} from './preview_cache.mjs';
 export function planOffshoreGaps(snapshot,shared,events,now=Date.now()){
- const gaps=events.flatMap(event=>cachedSolarScreen(snapshot,event,{now,shared}).missing);
+ const gaps=events.flatMap(event=>cachedSolarScreen(snapshot,event,{now}).missing); // Shared fallback must not conceal independent coverage gaps.
  return [...new Map(gaps.map(p=>[p.lat.toFixed(4)+','+p.lon.toFixed(4),[Number(p.lat.toFixed(4)),Number(p.lon.toFixed(4))]])).values()];
 }
 export async function supplementOffshore(snapshot,shared,events,{now=Date.now(),previous=null,reserve,fetcher=fetch}={}){
