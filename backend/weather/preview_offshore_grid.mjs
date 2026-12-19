@@ -70,13 +70,16 @@ export function seasonalCoverageGrid(points,{date,sharedPoints=[],limit=Math.min
  const combined=flat.map((p,i)=>pending[i]&&!covered(p,shared));
  const candidates=[...new Map(flat.filter((p,i)=>pending[i]&&p.lat>=15&&p.lat<=32&&p.lon>=110&&p.lon<=135).map(p=>{const q={lat:+p.lat.toFixed(3),lon:+p.lon.toFixed(3)};return [q.lat+','+q.lon,q];})).values()];
  const hits=candidates.map(q=>flat.map((p,i)=>pending[i]&&distanceKm(p,q)<=35?i:-1).filter(i=>i>=0));
+ const originalPending=pending.slice(),originalCombined=combined.slice();
+ const plan=core=>{
+ for(let i=0;i<pending.length;i++){pending[i]=originalPending[i];combined[i]=originalCombined[i];}
  const output=[];
  for(let j=0;j<limit;j++){
   let best=-1,bestScore=0;
   for(let i=0;i<candidates.length;i++){
    // Fill gaps in both independent and combined paths; never count shared
    // geometry as independent model data. Weighted toward otherwise uncovered gaps.
-   const gain=hits[i].reduce((s,k)=>{const d=flat[k].distanceM;const priority=d<=300000?8:d<=500000?3:1;return s+(pending[k]?priority:0)+(combined[k]?priority:0);},0);
+   const gain=hits[i].reduce((s,k)=>{const d=flat[k].distanceM;const priority=d<=300000?8:d<=500000?3:1;return s+(pending[k]?(core?priority:1):0)+(combined[k]?(core?priority:8):0);},0);
    if(gain>bestScore){bestScore=gain;best=i;}
   }
   if(best<0)break;
@@ -84,4 +87,8 @@ export function seasonalCoverageGrid(points,{date,sharedPoints=[],limit=Math.min
   for(const k of hits[best]){pending[k]=false;combined[k]=false;}
  }
  return output;
+ };
+ const baseline=plan(false),candidate=plan(true);
+ const b=coveragePlanMetrics(points,baseline,sharedPoints,date),c=coveragePlanMetrics(points,candidate,sharedPoints,date);
+ return c.combinedSamples>=b.combinedSamples&&c.completeCombinedPaths>=b.completeCombinedPaths?candidate:baseline;
 }
