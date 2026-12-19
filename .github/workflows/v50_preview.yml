@@ -2028,6 +2028,21 @@ jobs:
           name: v50-remaining-evidence
           path: ${{ runner.temp }}/v50-remaining-evidence.json
 
+      - name: Independent functional integration acceptance (no observation sample gate)
+        if: always()
+        run: |
+          set +e
+          failed=0
+          for suite in tests/preview_cwa.test.mjs tests/preview_history.test.mjs tests/preview_model_updates.test.mjs tests/preview_warning.test.mjs tests/preview_seasonal_coverage.test.mjs tests/preview_dawn_replay.test.mjs backend/preview-worker/scheduled-refresh.test.mjs backend/preview-worker/learning-audit.test.mjs backend/preview-worker/feature-retention.test.mjs backend/preview-worker/shadow-model-store.test.mjs; do
+            if node --test "$suite"; then
+              echo "- PASS: $suite" >> "$GITHUB_STEP_SUMMARY"
+            else
+              echo "- FAIL: $suite" >> "$GITHUB_STEP_SUMMARY"
+              failed=1
+            fi
+          done
+          exit "$failed"
+
       - name: Final live acceptance status
         if: always()
         run: |
