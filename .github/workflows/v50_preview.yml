@@ -72,6 +72,7 @@ jobs:
       - name: Satellite decoder syntax regression
         run: |
           python -m py_compile backend/weather/satellite_motion.py backend/weather/satellite_collect.py
+          python tests/preview_satellite_retry.py
           python - <<'PY'
           import ast
           import datetime as dt

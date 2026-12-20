@@ -3,6 +3,7 @@ from satellite_motion import decode,motion
 import cv2
 import numpy as np
 import math
+import urllib.error, http.client, socket
 P=pathlib.Path("frontend/satellite/motion");P.mkdir(parents=True,exist_ok=True)
 URL="https://cwaopendata.s3.ap-northeast-1.amazonaws.com/Observation/O-B0033-003.kmz"
 def get(url,limit):
@@ -126,21 +127,24 @@ def run():
             # Recover from the already downloaded, hash-checked frame without another image request.
             return finalize_frame(now,t,old,old,saved,old["sha256"],old["time_quality"],now)
     budget["image_requests"]+=1;save()
-    seen=dt.datetime.now(dt.timezone.utc)
     raw=get(URL,30000000)
+    seen=dt.datetime.now(dt.timezone.utc)
     frame,kml=decode(raw)
     budget['metadata_requests']+=1;save()
     after=metadata()
     print('FRAME_TIMES',t.isoformat(),kml.isoformat() if kml else None,after.isoformat(),flush=True)
     quality=pair_quality(t,after,kml)
     verified=quality=='embedded_confirmed'
+    now=dt.datetime.now(dt.timezone.utc)
     age=(now-t).total_seconds()
-    if not -60<=age<=3600: raise ValueError("stale metadata")
+    if not 0<=age<=3600: raise ValueError("stale metadata")
     digest=hashlib.sha256(raw).hexdigest()
     current=P/"current.json"; previous=P/"previous.json"
     old=json.loads(current.read_text()) if current.exists() else None
     m=dict(observation_at=t.isoformat(),sha256=digest,verified=verified,time_quality=quality,frame_sha256=hashlib.sha256(frame.tobytes()).hexdigest())
     if old and dt.datetime.fromisoformat(old["observation_at"])>=t and old["sha256"]!=digest: raise ValueError("nonmonotonic frame")
+    if old and dt.datetime.fromisoformat(old["observation_at"])<t and old["sha256"]==digest:
+        raise ValueError("unchanged KMZ with newer metadata")
     if old and dt.datetime.fromisoformat(old["observation_at"])<t:
         audit_prior(old,m,frame)
     if old and old["sha256"]!=digest and dt.datetime.fromisoformat(old["observation_at"])<t:
@@ -267,20 +271,46 @@ def followup_delay(now, frame, result, budget, wait_seconds):
     minute=local.hour*60+local.minute
     return delay if minute>=1230 or minute<=450 or 660<=minute<=1080 else 0
 
+def retry_seconds(err,now,budget):
+    # Retry the entire bracket once. Do not retry quota, auth or integrity failures.
+    if budget.get("metadata_requests",40)>=32 or budget.get("image_requests",20)>=16: return 0
+    if isinstance(err,ValueError) and str(err) in {"timestamp mismatch","stale metadata","unchanged KMZ with newer metadata"}:
+        delay=90
+    elif isinstance(err,urllib.error.HTTPError):
+        if err.code not in (408,500,502,503,504) or (err.headers and err.headers.get("Retry-After")): return 0
+        delay=20
+    else:
+        cause=err.reason if isinstance(err,urllib.error.URLError) else err
+        if not isinstance(cause,(TimeoutError,ConnectionError,http.client.IncompleteRead,socket.gaierror)): return 0
+        delay=20
+    zone=dt.timezone(dt.timedelta(hours=8))
+    for instant in (now,now+dt.timedelta(seconds=delay)):
+        local=instant.astimezone(zone)
+        minute=local.hour*60+local.minute
+        if not (minute>=1230 or minute<=450 or 660<=minute<=1080): return 0
+    return delay
+
 def collect_pair():
     import time
     retried=False
     def capture():
         nonlocal retried
         try: return run()
-        except ValueError as err:
-            if retried or str(err) not in {"timestamp mismatch","stale metadata"} or os.getenv("SATELLITE_SCHEDULED")!="true": raise
-            budget=json.loads((P/"request-budget.json").read_text())
-            if budget.get("metadata_requests",40)>=32 or budget.get("image_requests",20)>=16: raise
+        except (ValueError,urllib.error.URLError,TimeoutError,ConnectionError,http.client.IncompleteRead,socket.gaierror) as err:
+            if retried or os.getenv("SATELLITE_SCHEDULED")!="true": raise
+            budget_path=P/"request-budget.json"
+            if not budget_path.exists(): raise
+            budget=json.loads(budget_path.read_text())
+            delay=retry_seconds(err,dt.datetime.now(dt.timezone.utc),budget)
+            if not delay: raise
             retried=True
-            print("TIMESTAMP_ROLLOVER_RETRY",str(err),flush=True)
-            time.sleep(90)
+            if isinstance(err,ValueError):
+                print("TIMESTAMP_ROLLOVER_RETRY",str(err),flush=True)
+            else:
+                print("NETWORK_RETRY",type(err).__name__,getattr(err,"code",None),delay,flush=True)
+            time.sleep(delay)
             return run()
+    print("SATELLITE_RUN_STARTED",dt.datetime.now(dt.timezone.utc).isoformat(),flush=True)
     capture()
     if os.getenv("SATELLITE_SCHEDULED")!="true": return
     paths=[P/name for name in ("current.json","vectors.json","request-budget.json")]
@@ -302,7 +332,9 @@ if __name__=="__main__":
         # A transient collection failure must not erase the last successful snapshot.
         # The frontend independently rejects stale or untrusted vectors.
         failure=P/"collection-error.json"
-        failure.write_text(json.dumps(dict(checked_at=dt.datetime.now(dt.timezone.utc).isoformat(),reason=type(e).__name__)))
+        code=e.code if isinstance(e,urllib.error.HTTPError) else None
+        print("SATELLITE_RUN_FAILED",type(e).__name__,code,flush=True)
+        failure.write_text(json.dumps(dict(checked_at=dt.datetime.now(dt.timezone.utc).isoformat(),reason=type(e).__name__,http_status=code)))
         if not (P/"vectors.json").exists():
             (P/"vectors.json").write_text(json.dumps(dict(verified=False,vectors=[],reason=type(e).__name__)))
         # Preserve the traceback for diagnosis; do not log exception messages that may contain credentials.
