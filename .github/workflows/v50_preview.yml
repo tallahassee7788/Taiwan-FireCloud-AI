@@ -593,9 +593,14 @@ jobs:
               const p=[b/rad,lon/rad];positions.push(p);
               L.circleMarker(p,{radius:3,color:'#ffb347',interactive:false}).addTo(v50RayLayer).bindTooltip(km+' km',{permanent:true,direction:'right',className:'v50-ray-distance'});
             }
-            L.polyline(positions,{color:'#ffb347',weight:3,dashArray:'7 5',interactive:false}).addTo(v50RayLayer);
+            L.polyline(positions,{className:'v50-ray-line',color:'#ffb347',weight:3,dashArray:'7 5',interactive:false}).addTo(v50RayLayer);
           }
-          function showV50Popup(ll){drawV50SolarRay(ll);
+          mapV5.on('popupclose',event=>{
+            if(event.popup!==v50Popup)return;
+            v50RayLayer?.clearLayers();
+            v50Popup=null;
+          });
+          function showV50Popup(ll){
             if(!ll)return;
             v50Selected=ll;
             const p=v50Latest.slice().sort((a,b)=>Math.hypot(a.lat-ll.lat,(a.lon-ll.lng)*.91)-Math.hypot(b.lat-ll.lat,(b.lon-ll.lng)*.91))[0];
@@ -633,6 +638,8 @@ jobs:
               }
             }
             v50Popup=L.popup(comparisonPopupOptions('V5.0')).setLatLng(ll).setContent(comparisonPopup('V5.0',ll,x)).openOn(mapV5);
+            // Opening a replacement popup closes the previous one synchronously.
+            drawV50SolarRay(ll);
             mirrorComparisonCloud();
           }
           function showV50Curve(samples){
@@ -1274,7 +1281,10 @@ jobs:
           if(heading&&candidate.length)heading.textContent+='｜紅 ≥60、黃 30–59、綠 0–29';
           renderCountyRanking(candidate);
           showV50Curve(v50Latest);
-          if(v50Selected&&v50Popup?.isOpen())queueMicrotask(()=>showV50Popup(v50Selected));
+          if(v50Selected&&v50Popup?.isOpen()){
+            const pendingPopup=v50Popup;
+            queueMicrotask(()=>{if(v50Popup===pendingPopup&&pendingPopup.isOpen())showV50Popup(v50Selected)});
+          }
           const summary=document.getElementById('v5-difference');if(summary)summary.textContent='';
           // The off-screen compatibility map retains GPS/sounding bindings only; no V4 heat overlay.
           return;
@@ -2157,11 +2167,22 @@ jobs:
               await page.locator('#map-v5').click({position:{x:100,y:100}});
               await page.locator('#map-v5 .v50-point-popup').waitFor({state:'visible',timeout:10000});
               assert.match(await page.locator('#map-v5 .v50-point-popup').innerText(),/V5.0 火燒雲預測指數/);
+              const rayLabels=page.locator('#map-v5 .v50-ray-distance');
+              const rayLine=page.locator('#map-v5 .v50-ray-line');
+              await page.waitForFunction(()=>document.querySelectorAll('#map-v5 .v50-ray-distance').length===8,undefined,{timeout:4000});
+              assert.equal(await rayLine.count(),1);
+              await page.locator('#map-v5 .v50-point-popup .leaflet-popup-close-button').click();
+              await page.locator('#map-v5 .v50-point-popup').waitFor({state:'detached'});
+              await rayLabels.first().waitFor({state:'detached',timeout:4000});
+              assert.equal(await rayLine.count(),0);
+              console.log('Solar ray cleanup PASS',viewport.width);
               await page.locator('.gps-search input').fill('23.499492, 119.674072');
               await page.locator('.gps-search button').click();
               await page.waitForFunction(()=>document.querySelector('#map-v5 .v50-point-popup')?.textContent.includes('23.4995'));
               const right=page.locator('#map-v5 .v50-point-popup .comparison-popup-body');
               await right.waitFor({state:'visible'});
+              await page.waitForFunction(()=>document.querySelectorAll('#map-v5 .v50-ray-distance').length===8,undefined,{timeout:4000});
+              assert.equal(await rayLine.count(),1);
               for(const field of ['score','location','model','path','sounding','sea']) await right.locator('[data-field="'+field+'"]').waitFor({state:'attached'});
               assert.ok((await right.boundingBox())?.width>100,'V5 popup must have usable dimensions');
               assert.equal(await page.locator('#map .leaflet-overlay-pane img.leaflet-image-layer').count(),0,'No V4 heatmap overlay');
