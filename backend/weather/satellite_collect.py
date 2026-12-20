@@ -104,6 +104,9 @@ def run():
     budget["last_attempt_at"]=now.isoformat()
     budget["metadata_requests"]+=1;save()
     t=metadata()
+    # Reject late metadata before spending the image allowance on a stale KMZ.
+    if not -60 <= (now-t).total_seconds() <= 3600:
+        raise ValueError("stale metadata")
     current=P/"current.json"
     old=json.loads(current.read_text()) if current.exists() else None
     if old and dt.datetime.fromisoformat(old["observation_at"])==t and old.get("frame_sha256"):
@@ -271,11 +274,11 @@ def collect_pair():
         nonlocal retried
         try: return run()
         except ValueError as err:
-            if retried or str(err)!="timestamp mismatch" or os.getenv("SATELLITE_SCHEDULED")!="true": raise
+            if retried or str(err) not in {"timestamp mismatch","stale metadata"} or os.getenv("SATELLITE_SCHEDULED")!="true": raise
             budget=json.loads((P/"request-budget.json").read_text())
             if budget.get("metadata_requests",40)>=32 or budget.get("image_requests",20)>=16: raise
             retried=True
-            print("TIMESTAMP_ROLLOVER_RETRY",flush=True)
+            print("TIMESTAMP_ROLLOVER_RETRY",str(err),flush=True)
             time.sleep(90)
             return run()
     capture()
