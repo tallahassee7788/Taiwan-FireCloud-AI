@@ -480,7 +480,11 @@ jobs:
           from pathlib import Path
           p=Path('preview-dist/preview/index.html')
           s=p.read_text().replace('<head>', '<head><meta http-equiv="Content-Security-Policy" content="connect-src \'self\' https://api.open-meteo.com https://taiwan-firecloud-v50-weather.asusm6nb.workers.dev; form-action \'none\'">').replace('</head>','<style>.map-wrap{display:grid;grid-template-columns:1fr;gap:8px}.map-wrap>div{min-width:0}#map,#map-v5{height:56vh;min-height:360px}.map-wrap>div:first-child{position:absolute;left:-20000px;width:100%;pointer-events:none}.map-wrap>div:nth-child(2){width:100%}#v5-difference,#v5-delta-toggle,#v5-delta-toggle+span{display:none}#v5-delta-toggle{width:18px;height:18px;min-height:0;margin:0 6px 0 0;vertical-align:middle}@media(max-width:640px){.map-wrap{grid-template-columns:1fr}#map,#map-v5{height:55vh}#map.preview-popup-open .leaflet-control-container,#map-v5:has(.leaflet-popup) .leaflet-control-container{visibility:hidden}#map-v5 .leaflet-popup-content{max-height:220px;overflow:auto}}</style></head>').replace('<div id="map" aria-label="台灣預測地圖"></div>','<div><b>V4.9.5 正式演算法</b><div id="map" aria-label="台灣預測地圖"></div></div><div><b id="v5-source">V5.0 火燒雲預測（等待氣象資料）</b><div id="map-v5"></div><label hidden><input type="checkbox" id="v5-delta-toggle"> 顯示差值熱力圖（紅：提高／藍：降低；20點達最大色深）</label><div id="v5-satellite-health" role="status" style="padding:8px;font-size:13px">衛星資料檢查中</div><div id="v5-weather-health" role="status" style="padding:8px;font-size:13px"></div><div id="v5-shooting" role="status" style="padding:8px;font-size:13px">點選地圖查看攝影時段</div><div id="v5-difference" role="status" style="padding:8px;font-size:13px"></div></div>')
-          s=s.replace("short.textContent=(t.includes(", "short.textContent=(document.getElementById('v5-source')?.dataset.weatherSource||'氣象來源：讀取中');return;short.textContent=(t.includes(")
+          start=s.index('const statusRefresh=()=>')
+          end=s.index('if(status)new MutationObserver(statusRefresh)',start)
+          s=s[:start]+"""const statusRefresh=()=>{short.textContent=document.getElementById('v5-source')?.dataset.weatherSource||'氣象來源：讀取中';};
+              status?.addEventListener('v5-source-update',statusRefresh);
+              """+s[end:]
           assert 'id="map-v5"' in s, 'Dual map insertion failed'
           p.write_text(s)
           p=Path('preview-dist/preview/app.js')
@@ -510,8 +514,13 @@ jobs:
             const rows=cities.map(([name,lat,lon])=>{let best=null,d=Infinity;for(const p of candidate){const km=111*Math.hypot(p.lat-lat,(p.lon-lon)*Math.cos(lat*Math.PI/180));if(km<d&&km<=50&&Number.isFinite(p.s)){best=p;d=km;}}return {name,best,d};}).sort((a,b)=>(b.best?.s??-1)-(a.best?.s??-1));
             for(const [i,r] of rows.entries()){const p=r.best,card=document.createElement('article');card.style.cssText='padding:14px 4px;border-bottom:1px solid #555';const title=document.createElement('div');title.style.cssText='display:flex;justify-content:space-between;gap:12px;font-weight:bold;font-size:18px';const name=document.createElement('span');name.textContent=(i+1)+'　'+r.name;const score=document.createElement('span');score.textContent=p?Math.round(p.s)+' 分':'無資料';score.style.color=!p?'#9ca3af':p.s>=60?'#ff6666':p.s>=30?'#f5c451':'#55d68b';title.append(name,score);card.append(title);
               const bar=document.createElement('progress');bar.max=100;bar.value=p?Math.max(0,Math.min(100,p.s)):0;bar.style.cssText='width:100%;accent-color:'+score.style.color;card.append(bar);
-              const detail=document.createElement('div');const path=p?.screenKind||'unknown';const label=({'800km':'800 km','500km':'500 km','300km':'300 km','shared-300km-proxy':'300 km 共用代理','fixed-layer-proxy':'固定雲層代理','local-weather-only':'尚未確認'})[path]||'無資料';detail.textContent='預測可信度：'+(!p?'無資料':v50Replay()?'歷史／備援，未校準':path==='300km'&&p.independentPathCoverage===1?'光路資料較完整（尚未校準）':'待確認（遠方雲況資料不足）')+'｜遠方雲層遮蔽：'+label;card.append(detail);
-              const reason=document.createElement('p');reason.textContent=p?'預測原因：附近 '+r.d.toFixed(0)+' km 快取的氣象指數'+(p.s>=60?'較高':p.s>=30?'中等':'較低')+'；'+(path==='local-weather-only'?'尚未完成遠方雲層遮蔽修正。':'依現有雲層與光路資料估計。'):'預測原因：50 km 內沒有有效快取，不推測分數。';if(p?.weatherValues){const v=p.weatherValues;const cloud=[v.cloud_cover_low,v.cloud_cover_mid,v.cloud_cover_high];if(cloud.every(Number.isFinite))reason.textContent+=' 低／中／高雲 '+cloud.map(n=>Math.round(n)).join('／')+'%；'+(cloud[0]>=60?'低雲較多，可能遮住視線。':cloud[1]+cloud[2]>=30?'中高雲可能提供受光雲層。':'中高雲較少，可能缺少受光雲層。');}card.append(reason);scroll.append(card);}
+              const detail=document.createElement('div'),path=p?.screenKind;
+              const full=path==='300km'&&p.independentPathCoverage===1;
+              const coverage=Number.isFinite(p?.coreCoverage)?'300 km 光路覆蓋 '+Math.round(p.coreCoverage*100)+'%':'300 km 光路資料不足';
+              const support=!p?'無資料':v50Replay()?'歷史／備援，未校準':full?'光路資料較完整（尚未校準）':'有限（僅供參考）';
+              const correction=full?'已計入遠方遮蔽':path==='shared-300km-proxy'?'共用光路估算':path==='fixed-layer-proxy'?'固定雲層估算':'未計入遠方遮蔽';
+              detail.textContent='預測可信度：'+support+(p?'｜'+coverage+'｜'+correction:'');card.append(detail);
+              const reason=document.createElement('p');reason.textContent=p?'預測原因：附近 '+r.d.toFixed(0)+' km 快取的氣象指數'+(p.s>=60?'較高':p.s>=30?'中等':'較低')+'；'+(path==='local-weather-only'?'分數只反映附近雲況。':'依現有雲層與光路資料估計。'):'預測原因：50 km 內沒有有效快取，不推測分數。';if(p?.weatherValues){const v=p.weatherValues;const cloud=[v.cloud_cover_low,v.cloud_cover_mid,v.cloud_cover_high];if(cloud.every(Number.isFinite))reason.textContent+=' 低／中／高雲 '+cloud.map(n=>Math.round(n)).join('／')+'%；'+(cloud[0]>=60?'低雲較多，可能遮住視線。':cloud[1]+cloud[2]>=30?'中高雲可能提供受光雲層。':'中高雲較少，可能缺少受光雲層。');}card.append(reason);scroll.append(card);}
             scroll.scrollTop=priorScroll;
           }
           function v50Transmission(p,path){
@@ -1226,7 +1235,7 @@ jobs:
                 tx[i]={value:null,kind:'local-weather-only'};
               }
             }
-            candidate=results.flatMap((r,i)=>Number.isFinite(r.score)?[{...v50Latest[i],s:r.score,model:r.model,fusion:r.fusion,cwa:r.cwa,screenKind:tx[i].kind,effectiveDistanceM:tx[i].distanceM??null,weatherValues:r.values,independentPathCoverage:(tx[i].kind==='effective-path-proxy'?paths[i]?.effective?.independentCoverage:tx[i].kind==='300km'?paths[i]?.tiers?.core300?.independentCoverage:tx[i].kind==='500km'?paths[i]?.tiers?.auxiliary500?.independentCoverage:paths[i]?.independentCoverage)??0}]:[]);
+            candidate=results.flatMap((r,i)=>Number.isFinite(r.score)?[{...v50Latest[i],s:r.score,model:r.model,fusion:r.fusion,cwa:r.cwa,screenKind:tx[i].kind,effectiveDistanceM:tx[i].distanceM??null,weatherValues:r.values,coreCoverage:paths[i]?.tiers?.core300?.independentCoverage,independentPathCoverage:(tx[i].kind==='effective-path-proxy'?paths[i]?.effective?.independentCoverage:tx[i].kind==='300km'?paths[i]?.tiers?.core300?.independentCoverage:tx[i].kind==='500km'?paths[i]?.tiers?.auxiliary500?.independentCoverage:paths[i]?.independentCoverage)??0}]:[]);
             independent=candidate.some(r=>['ecmwf_ifs','gfs_seamless'].includes(r.model));
             displayProxyCount=candidate.filter(p=>p.screenKind!=='300km'||p.independentPathCoverage!==1).length;
             validScores=v50Replay()?0:candidate.filter(p=>p.screenKind==='300km'&&p.independentPathCoverage===1&&['ecmwf_ifs','gfs_seamless'].includes(p.model)).length;
@@ -1272,7 +1281,7 @@ jobs:
           color.closest('label')?.style.setProperty('display','none','important');
           if(gps.parentElement===panel||panel.contains(gps)||gps.parentElement===toolsRow)toolsRow.before(gps);
           const settingsGrid=panel.querySelector('.heat-settings-grid');if(settingsGrid){settingsGrid.style.gridTemplateColumns='minmax(0,1fr)';for(const label of settingsGrid.querySelectorAll('label'))label.style.gridColumn='1 / -1';for(const input of settingsGrid.querySelectorAll('input[type=range]'))input.style.width='100%';}
-          if(heading){heading.dataset.weatherSource='氣象來源：'+sourceText;statusEl.dispatchEvent(new Event('v5-source-update'));const shortStatus=Array.from(document.querySelectorAll('div,p,span')).find(el=>el.childElementCount===0&&el.textContent.trim()==='使用備援氣象資料');if(shortStatus)shortStatus.textContent=heading.dataset.weatherSource;}
+          if(heading){heading.dataset.weatherSource='氣象來源：'+sourceText;statusEl.dispatchEvent(new Event('v5-source-update'));}
 
           if(heading&&candidate.length){const full=candidate.filter(p=>p.screenKind==='300km'&&p.independentPathCoverage===1).length;heading.textContent='氣象來源：'+sourceText+(past?'｜歷史回顧（非即時預報）':replay?'｜上次快取（非即時預報）':full===candidate.length?'｜完整300 km光路（尚未校準）':'｜降級預報：完整300 km '+full+'/'+candidate.length+' 點，非完整預測');}
           renderV50Warning(candidate);
