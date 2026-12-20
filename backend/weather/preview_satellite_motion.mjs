@@ -54,3 +54,25 @@ export function historicalMotionFeatures(snapshots,{issuedAt,lat,lon,radiusKm=50
  return {minutes,frameCount:f.length,eastMps:f.length?f.reduce((s,v)=>s+v.e,0)/f.length:null,northMps:f.length?f.reduce((s,v)=>s+v.n,0)/f.length:null,status:f.length>=2?'historical-motion-feature':'insufficient-history'};
  });
 }
+
+// Live preview only. Historical records use their original availability contract.
+export function liveMotion(snapshot,{now=Date.now()}={}){
+ const fail=reason=>({status:'unknown',reason,vectors:[]});
+ const observed=Date.parse(snapshot?.observation_at);
+ if(!Number.isFinite(observed))return fail('missing-observation-time');
+ if(!Number.isFinite(now)||observed>now)return fail('future-observation');
+ if(now-observed>3600000)return fail('expired-observation');
+ if(snapshot.verified!==true||snapshot.time_quality!=='embedded_confirmed')return fail('unverified-frame-time');
+ const a=snapshot.previous_frame_sha256,b=snapshot.current_frame_sha256;
+ if(![a,b].every(x=>typeof x==='string'&&/^[a-f0-9]{64}$/.test(x))||a===b)return fail('invalid-frame-hashes');
+ if(!Number.isFinite(Date.parse(snapshot.available_at)))return fail('invalid-frame-availability');
+ if(snapshot.forecast_eligible!==true)return fail('collector-ineligible');
+ return ingestMotionSnapshot(snapshot,{now});
+}
+
+export function motionWindow(now=Date.now()){
+ const t=new Date(now+28800000),m=t.getUTCHours()*60+t.getUTCMinutes();
+ if(m>450&&m<660)return '暫停擷取，11:00 開始下一時段';
+ if(m>1080&&m<1230)return '暫停擷取，20:30 開始下一時段';
+ return '擷取時段內，等待更新';
+}

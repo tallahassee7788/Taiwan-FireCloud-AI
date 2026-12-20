@@ -807,12 +807,12 @@ jobs:
             try{
               const [r,mod]=await Promise.all([fetch('./satellite/motion/vectors.json',{cache:'no-store',signal:AbortSignal.timeout(15000)}),import('../backend/weather/preview_satellite_motion.mjs')]);
               if(!r.ok)throw Error('HTTP '+r.status);
-              const raw=await r.json(),result=mod.ingestMotionSnapshot(raw);
-              const reasons={'stale-or-invalid-observation':'影像過期或時間無效','unverified-frame-time':'影像時間未驗證','invalid-frame-interval':'雙影像間隔不合格','invalid-frame-availability':'光流產出時間無效','collector-ineligible':'來源判定不可用於預報','no-eligible-vectors':'無合格向量','missing-vectors':'缺少向量'};
+              const raw=await r.json(),result=mod.liveMotion(raw);
+              const reasons={'expired-observation':'影像已超過 60 分鐘，'+mod.motionWindow(),'missing-observation-time':'缺少有效觀測時間','future-observation':'觀測時間晚於目前時間','invalid-frame-hashes':'無法確認兩張影格不同','unverified-frame-time':'影像時間未驗證','invalid-frame-interval':'雙影像間隔不合格','invalid-frame-availability':'光流產出時間無效','collector-ineligible':'來源判定不可用於預報','no-eligible-vectors':'無合格向量','missing-vectors':'缺少向量'};
               el.textContent='衛星光流：'+(result.vectors.length?'合格 '+result.vectors.length+' 個向量（尚未修正指數）':(reasons[result.reason]||result.reason)+'｜不修正指數');
               v50MotionRaw=result.vectors.length?raw:null;
               updateMotionComparison();
-            }catch(e){v50MotionRaw=null;el.textContent='衛星光流：資料不可用｜不修正指數';}finally{v50SatelliteBusy=false;}
+            }catch(e){v50MotionRaw=null;el.textContent='衛星光流：資料讀取失敗｜不修正指數';}finally{v50SatelliteBusy=false;}
           }
           refreshV5Satellite();
           setInterval(refreshV5Satellite,210000);
@@ -1197,14 +1197,14 @@ jobs:
           s=s.replace('motionLayer.addTo(map);','motionLayer.addTo(map);motionLayerV5.addTo(mapV5);')
           s=s.replace("line.bindTooltip(v.speed_kmh.toFixed(1)", "L.polyline(line.getLatLngs(),line.options).addTo(motionLayerV5).bindTooltip(v.speed_kmh.toFixed(1)+' km/h｜'+v.direction_deg.toFixed(0)+'°｜IR 紋理移動');line.bindTooltip(v.speed_kmh.toFixed(1)")
           s=s.replace("const h=a+Math.PI+sign*.5;L.polyline", "const h=a+Math.PI+sign*.5;L.polyline([end,[end[0]+k*.3*Math.cos(h),end[1]+k*.3*Math.sin(h)/Math.cos(v.lat*Math.PI/180)]],{color,opacity,weight:2,interactive:false}).addTo(motionLayerV5);L.polyline")
-          s=s.replace("const raw=await r.json(),result=mod.ingestMotionSnapshot(raw);","const raw=await r.json(),result=mod.ingestMotionSnapshot(raw);const age=(Date.now()-Date.parse(raw.observation_at))/60000;const stamp=t=>Number.isFinite(Date.parse(t))?new Date(t).toLocaleString('zh-TW',{timeZone:'Asia/Taipei'}):'未知';let checked='未知';try{const q=await fetch('./satellite/motion/acquisition.json',{cache:'no-store'});if(q.ok)checked=stamp((await q.json()).last_checked_at);}catch{}")
+          s=s.replace("const raw=await r.json(),result=mod.liveMotion(raw);","const raw=await r.json(),result=mod.liveMotion(raw);const age=(Date.now()-Date.parse(raw.observation_at))/60000;const stamp=t=>Number.isFinite(Date.parse(t))?new Date(t).toLocaleString('zh-TW',{timeZone:'Asia/Taipei'}):'未知';let checked='未知';try{const q=await fetch('./satellite/motion/acquisition.json',{cache:'no-store',signal:AbortSignal.timeout(5000)});if(q.ok)checked=stamp((await q.json()).last_checked_at);}catch{}")
           s=s.replace("+'｜不修正指數');","+'｜不修正指數');") if False else s
           old="(reasons[result.reason]||result.reason)+'｜不修正指數');"
           # Existing status expression has no closing parenthesis after the suffix.
           old="(reasons[result.reason]||result.reason)+'｜不修正指數');" if old in s else "(reasons[result.reason]||result.reason)+'｜不修正指數';"
           assert old in s
-          s=s.replace(old,"(reasons[result.reason]||result.reason)+'｜不修正指數');el.textContent+='｜影像 '+stamp(raw.observation_at)+'｜新鮮度 '+(Number.isFinite(age)?Math.floor(age)+' 分鐘':'未知')+'｜原始向量 '+(raw.vectors?.length??0)+'｜上次成功擷取 '+checked+'｜目標每30分鐘（20:30–07:30、11:00–18:00；實際執行以擷取紀錄為準）';")
-          assert 'motionLayerV5.addTo(mapV5)' in s and '上次成功擷取' in s
+          s=s.replace(old,"(reasons[result.reason]||result.reason)+'｜不修正指數');el.textContent+='｜影像 '+stamp(raw.observation_at)+'｜新鮮度 '+(Number.isFinite(age)&&age>=0?Math.floor(age)+' 分鐘':'未知')+'｜原始向量 '+(raw.vectors?.length??0)+'｜上次檢查 '+checked+'｜目標每30分鐘（20:30–07:30、11:00–18:00；實際執行以擷取紀錄為準）';")
+          assert 'motionLayerV5.addTo(mapV5)' in s and '上次檢查' in s
           s=s.replace('<option value="O-B0033-004">可見光黑白（KMZ）</option>','')
           assert 'O-B0033-004' not in s
           s=s.replace("const satGroup=L.layerGroup().addTo(map);","const satGroup=L.layerGroup().addTo(map);const satMirror=L.layerGroup().addTo(mapV5);const addSatellite=l=>{satGroup.addLayer(l);satMirror.addLayer(L.imageOverlay(l._url,l.getBounds(),{...l.options}));};")
@@ -1590,19 +1590,17 @@ jobs:
             const keys={'vectors.json':'observation_at','acquisition.json':'last_checked_at','history.json':'updated_at'};
             if(!Object.hasOwn(keys,name))return new Response('Not found',{status:404});
             const base='https://raw.githubusercontent.com/tallahassee7788/Taiwan-FireCloud-AI/';
-            const now=Date.now();
-            const rows=await Promise.all(['main','test/v5.0-preview'].map(async branch=>{
-              try{
-                const r=await fetch(base+branch+'/frontend/satellite/motion/'+name,{signal:AbortSignal.timeout(10000),cache:'no-store'});
-                if(!r.ok)return null;
-                const data=await r.json(),t=Date.parse(data?.[keys[name]]);
-                if(!Number.isFinite(t)||t>now)return null;
-                return {branch,data,t};
-              }catch{return null;}
-            }));
-            const best=rows.filter(Boolean).sort((a,b)=>b.t-a.t)[0];
-            if(!best)return new Response('Satellite data unavailable',{status:503});
-            return Response.json(best.data,{headers:{'Cache-Control':'no-store','X-Satellite-Source':best.branch}});
+            const branch='test/v5.0-preview';
+            const headers={'Cache-Control':'no-store','X-Satellite-Source':branch};
+            try{
+              const r=await fetch(base+branch+'/frontend/satellite/motion/'+name,{signal:AbortSignal.timeout(10000),cache:'no-store'});
+              if(r.ok){
+                const data=await r.json();
+                // Preserve invalid timestamps for explicit rejection by liveMotion.
+                if(data&&typeof data==='object'&&!Array.isArray(data))return Response.json(data,{headers});
+              }
+            }catch{}
+            return new Response('Satellite data unavailable',{status:503,headers});
           }
           JS
           python - <<'PY'
@@ -2303,7 +2301,7 @@ jobs:
           import {solarPath} from './backend/weather/preview_solar_path.mjs';
           import {coreRequestLowerBound} from './backend/weather/preview_offshore_grid.mjs';
           import {shootingCurve} from './backend/weather/preview_shooting_curve.mjs';
-          import {ingestMotionSnapshot,extrapolateCloudMotion} from './backend/weather/preview_satellite_motion.mjs';
+          import {liveMotion,extrapolateCloudMotion} from './backend/weather/preview_satellite_motion.mjs';
           const report={};
           const {matchVerifiedObservation}=await import('./backend/weather/preview_archive.mjs');
           const assert=(await import('node:assert/strict')).default;
@@ -2421,12 +2419,11 @@ jobs:
           report.realModelFeatureFusion={status:blendChecks.length>0&&blendChecks.every(r=>r.pass)?'verified-real-feature-fusion-pass':'blocked-or-failed',checked:blendChecks.length,passed:blendChecks.filter(r=>r.pass).length,rows:blendChecks,note:'Independent feature arithmetic only; optical score and predictive accuracy remain separately gated.'};
           console.log('Real model feature fusion:',JSON.stringify({status:report.realModelFeatureFusion.status,checked:report.realModelFeatureFusion.checked,passed:report.realModelFeatureFusion.passed}));
           report.modelAgreement={featureEvidence:report.realModelFeatureFusion,scoreEvidence:{checked:fusion.length,finite:fusion.filter(p=>Number.isFinite(p.candidate)).length},status:report.realModelFeatureFusion.status==='verified-real-feature-fusion-pass'&&fusion.length>0&&fusion.every(p=>[p.ecmwf,p.gfs,p.candidate].every(Number.isFinite))?'verified-runtime-pass':fusion.some(p=>Number.isFinite(p.candidate))?'proxy-fusion-sample-available':pairs.some(p=>p.comparable>0)?'conditional-score-comparison':'blocked',pairs,fusion,note:'Runtime 80/20 feature blend; same selector used by preview samples and cloud path; fixed azimuth/elevation proxy, not calibrated. Unknown transmission remains null.'};
-          async function readMainSatellite(name){try{const r=await fetch('https://raw.githubusercontent.com/tallahassee7788/Taiwan-FireCloud-AI/main/frontend/satellite/motion/'+name,{signal:AbortSignal.timeout(20000)});return r.ok?await r.json():null;}catch{return null;}}
           const newest=(items,key)=>items.filter(x=>Number.isFinite(Date.parse(x?.[key]))&&Date.parse(x[key])<=now).sort((a,b)=>Date.parse(b[key])-Date.parse(a[key]))[0]??null;
-          const satelliteCandidates=[await readMainSatellite('vectors.json'),read('preview-dist/preview/satellite/motion/vectors.json'),read('frontend/satellite/motion/vectors.json')];
+          const satelliteCandidates=[read('preview-dist/preview/satellite/motion/vectors.json'),read('frontend/satellite/motion/vectors.json')];
           // A newer provisional or malformed frame must not mask a still-fresh verified frame.
-          const sat=newest(satelliteCandidates.filter(v=>ingestMotionSnapshot(v,{now}).status==='verified-motion-input'),'observation_at')??newest(satelliteCandidates,'observation_at');
-          const motion=ingestMotionSnapshot(sat,{now});
+          const sat=newest(satelliteCandidates.filter(v=>liveMotion(v,{now}).status==='verified-motion-input'),'observation_at')??newest(satelliteCandidates,'observation_at');
+          const motion=liveMotion(sat,{now});
           const {historicalMotionFeatures}=await import('./backend/weather/preview_satellite_motion.mjs');
           const frame=(minutes,availableOffset=0)=>({observation_at:new Date(now-minutes*60000).toISOString(),available_at:new Date(now-minutes*60000+availableOffset).toISOString(),previous_observation_at:new Date(now-minutes*60000-600000).toISOString(),interval_seconds:600,verified:true,vectors:[{lat:24,lon:120,speed_kmh:36,direction_deg:90,quality:.9}]});
           const f=frame(5), g=frame(20);
@@ -2442,7 +2439,7 @@ jobs:
 
           const extrapolated=motion.vectors.filter(v=>extrapolateCloudMotion(v,now+1800000,{now}).status==='motion-proxy').length;
           report.satellite={status:motion.status==='verified-motion-input'&&motion.vectors.length>0&&extrapolated===motion.vectors.length?'verified-runtime-pass':motion.status,reason:motion.reason,observation:sat?.observation_at??null,eligible:motion.vectors.length,extrapolated};
-          const historySources=[await readMainSatellite('history.json'),read('preview-dist/preview/satellite/motion/history.json'),read('frontend/satellite/motion/history.json')].filter(Boolean);
+          const historySources=[read('preview-dist/preview/satellite/motion/history.json'),read('frontend/satellite/motion/history.json')].filter(Boolean);
           // Preserve distinct verified frames across sources; historicalMotionFeatures enforces as-of time, quality and deduplication.
           const history={...newest(historySources,'updated_at'),frames:historySources.flatMap(h=>Array.isArray(h.frames)?h.frames:[])};
           report.historySourceEvidence={sources:historySources.length,rawFrames:history.frames.length};

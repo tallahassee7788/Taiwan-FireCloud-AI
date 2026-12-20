@@ -69,3 +69,23 @@ assert.equal(compare(raw)[0].baseline,41);
 for(const change of [{previous_frame_sha256:raw.current_frame_sha256},{available_at:iso(1000)},{available_at:null},{verified:false},{forecast_eligible:false},{interval_seconds:2000},{vectors:[]},{time_quality:'metadata_bracketed'}])assert.deepEqual(compare({...raw,...change}),[]);
 for(const change of [{screenKind:'local-weather-only'},{independentPathCoverage:.83},{event:'2026-12-20T17:00'},{event:'2026-12-20T12:45'}])assert.deepEqual(compare(raw,{...point,...change}),[]);
 console.log('Offline only: daily coverage '+full.length+'/74, rotation, quota, shadow eligibility PASS');
+import {liveMotion,motionWindow} from '../backend/weather/preview_satellite_motion.mjs';
+assert.equal(liveMotion(raw,{now}).vectors.length,1);
+for(const [change,reason] of [
+ [{observation_at:null},'missing-observation-time'],
+ [{observation_at:iso(1)},'future-observation'],
+ [{observation_at:iso(-H-1)},'expired-observation'],
+ [{previous_frame_sha256:raw.current_frame_sha256},'invalid-frame-hashes'],
+ [{available_at:undefined},'invalid-frame-availability'],
+ [{available_at:iso(1)},'invalid-frame-availability'],
+ [{time_quality:'metadata_bracketed'},'unverified-frame-time'],
+ [{forecast_eligible:undefined},'collector-ineligible'],
+ [{interval_seconds:2000},'invalid-frame-interval']
+]){
+ const result=liveMotion({...raw,...change},{now});
+ assert.equal(result.reason,reason);
+ assert.equal(result.vectors.length,0);
+}
+for(const [time,open] of [['07:30',true],['07:31',false],['11:00',true],['18:00',true],['18:01',false],['20:30',true],['00:15',true]]){
+ assert.equal(motionWindow(Date.parse('2026-12-20T'+time+':00+08:00')).startsWith('擷取時段內'),open);
+}
