@@ -603,8 +603,22 @@ clearFailed.textContent='移除無法讀取的照片';
 exifStatus.after(clearFailed);
 const gradeField=aiForm.elements.grade;
 const skyBox=document.createElement('details');
-skyBox.innerHTML='<summary>雲霧與天空可見度（選填）</summary><label>雲霧<select name="fog"><option value="">未記錄</option><option>無霧</option><option>薄霧</option><option>濃霧</option><option>雲海</option></select></label><label>天空可見度<select name="sky_visibility"><option value="">未記錄</option><option>清楚</option><option>部分遮蔽</option><option>完全遮蔽</option></select></label><small>完全遮蔽時只記錄雲霧，不評分、不納入強度訓練。</small>';
+skyBox.innerHTML='<summary>雲霧與天空可見度（選填）</summary><fieldset style="min-width:0;margin:8px 0;padding:8px;border:1px solid #526780;border-radius:12px"><legend>雲霧（可複選）</legend><div style="display:grid;grid-template-columns:1fr 1fr;gap:6px"><label style="display:flex;align-items:center;min-height:46px;gap:8px;padding:6px;border-radius:8px;background:#20334a;color:white"><input type="checkbox" value="無霧" style="width:21px;height:21px;min-height:0;margin:0;accent-color:#ffae70">無霧</label><label style="display:flex;align-items:center;min-height:46px;gap:8px;padding:6px;border-radius:8px;background:#20334a;color:white"><input type="checkbox" value="薄霧" style="width:21px;height:21px;min-height:0;margin:0;accent-color:#ffae70">薄霧</label><label style="display:flex;align-items:center;min-height:46px;gap:8px;padding:6px;border-radius:8px;background:#20334a;color:white"><input type="checkbox" value="濃霧" style="width:21px;height:21px;min-height:0;margin:0;accent-color:#ffae70">濃霧</label><label style="display:flex;align-items:center;min-height:46px;gap:8px;padding:6px;border-radius:8px;background:#20334a;color:white"><input type="checkbox" value="雲海" style="width:21px;height:21px;min-height:0;margin:0;accent-color:#ffae70">雲海</label></div><small>選「無霧」會取消其他選項。</small></fieldset><input type="hidden" name="fog"><label>天空可見度<select name="sky_visibility"><option value="">未記錄</option><option>清楚</option><option>部分遮蔽</option><option>完全遮蔽</option></select></label><small>完全遮蔽時只記錄雲霧，不評分、不納入強度訓練。</small>';
 gradeField.closest('label').before(skyBox);
+function bindFog(field,output){
+ const checks=Array.from(field.querySelectorAll('input[type=checkbox]'));
+ for(const box of checks){
+  box.checked=output.value.split('、').includes(box.value);
+  box.addEventListener('change',()=>{
+   if(box.checked){
+    if(box===checks[0])checks.slice(1).forEach(item=>item.checked=false);
+    else checks[0].checked=false;
+   }
+   output.value=checks.filter(item=>item.checked).map(item=>item.value).join('、');
+  });
+ }
+}
+bindFog(skyBox.querySelector('fieldset'),aiForm.elements.fog);
 const skyField=aiForm.elements.sky_visibility;
 function updateSky(){
  gradeField.disabled=skyField.value==='完全遮蔽';
@@ -639,7 +653,7 @@ function clearAnalysis(){
  photoInput.setCustomValidity('');
 }
 function clearSavedReport(){
- ++photoSeq;photoBusy=false;gradeEdited=false;aiForm.reset();gradeField.disabled=false;skyBox.open=false;
+ ++photoSeq;photoBusy=false;gradeEdited=false;aiForm.reset();aiForm.elements.fog.value='';gradeField.disabled=false;skyBox.open=false;
  for(const name of ['photo','obsDate','obsHour','obsMinute','observed','period','lat','lon','grade','note'])aiForm.elements[name].value='';
  crop.value='60';clearAnalysis();reportEdited=false;startReportClock();
 }
@@ -959,7 +973,7 @@ aiPanel.querySelector('[data-action=export]').onclick=()=>{const url=URL.createO
 const dataset=document.createElement('details');dataset.dataset.dataset='1';dataset.style.cssText='margin-top:12px;border-top:1px solid #64748b;padding-top:12px';dataset.innerHTML='<summary>AI 訓練資料集管理 V4.3.1</summary><p data-stats></p><label>時段<select data-period><option value="">全部</option><option value="sunrise">晨間</option><option value="sunset">黃昏</option></select></label><label>樣本狀態<select data-filter><option value="">全部</option><option value="pending">待配對</option><option value="review">待驗證</option><option value="ready">可供訓練候選</option></select></label><label>匯入 JSON 備份<input type="file" accept=".json,application/json" data-import></label><button type="button" data-training>匯出已驗證訓練候選 JSON（不含照片）</button><div data-list></div><p data-message role="status"></p>';aiPanel.append(dataset);
 const dsMsg=dataset.querySelector('[data-message]'),dsList=dataset.querySelector('[data-list]');const dsOpen=new Set(),dsLimits=new Map();
 function validObservation(x){return x&&typeof x.id==='string'&&x.id.length>0&&x.id.length<=100&&[1,2,3].includes(x.schema_version)&&typeof x.observed_at==='string'&&/^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}\+08:00$/.test(x.observed_at)&&Number.isFinite(Date.parse(x.observed_at))&&Date.parse(x.observed_at)<=Date.now()&&Number.isFinite(x.latitude)&&x.latitude>=21.1&&x.latitude<=27.1&&Number.isFinite(x.longitude)&&x.longitude>=117.4&&x.longitude<=123&&['sunrise','sunset'].includes(x.period)&&
- [undefined,'','無霧','薄霧','濃霧','雲海'].includes(x.fog)&&
+ [undefined,'','無霧','薄霧','濃霧','雲海','薄霧、濃霧','薄霧、雲海','濃霧、雲海','薄霧、濃霧、雲海'].includes(x.fog)&&
  [undefined,'','清楚','部分遮蔽','完全遮蔽'].includes(x.sky_visibility)&&
  (x.sky_visibility==='完全遮蔽'?x.grade===null:Number.isInteger(x.grade)&&x.grade>=0&&x.grade<=5);}
 function readyObservation(x){return validObservation(x)&&x.grade!==null&&x.verified===true&&x.weather_features?.source==='Open-Meteo historical reanalysis'&&historyFields.every(f=>Number.isFinite(x.weather_features?.values?.[f]))&&Number.isFinite(Date.parse(x.weather_features.matched_at))&&Math.abs(Date.parse(x.weather_features.matched_at)-Date.parse(x.observed_at))<=3600000;}

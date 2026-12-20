@@ -25,7 +25,7 @@ async function input(req){
 }
 function clean(row,now){
  if(!row||!key(row.id)||
- ![undefined,'','無霧','薄霧','濃霧','雲海'].includes(row.fog)||
+ ![undefined,'','無霧','薄霧','濃霧','雲海','薄霧、濃霧','薄霧、雲海','濃霧、雲海','薄霧、濃霧、雲海'].includes(row.fog)||
  ![undefined,'','清楚','部分遮蔽','完全遮蔽'].includes(row.sky_visibility)||
  (row.sky_visibility==='完全遮蔽'?row.grade!==null:!grade(row.grade))||typeof row.observed_at!=='string'||
  !/^\d{4}-\d\d-\d\dT\d\d:\d\d\+08:00$/.test(row.observed_at)||
