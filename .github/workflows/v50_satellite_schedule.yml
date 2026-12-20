@@ -1,7 +1,8 @@
 name: V5 Preview satellite scheduled acquisition
 on:
   schedule:
-    - cron: '0,30 * * * *'
+    # Offset from the top of the hour; keep the same 30-minute cadence.
+    - cron: '7,37 * * * *'
   workflow_dispatch:
 permissions:
   contents: write
@@ -11,7 +12,7 @@ concurrency:
 jobs:
   collect:
     runs-on: ubuntu-24.04
-    timeout-minutes: 12
+    timeout-minutes: 20
     steps:
       - name: Check Taiwan acquisition window
         id: window
@@ -22,27 +23,46 @@ jobs:
           from zoneinfo import ZoneInfo
           t=datetime.now(ZoneInfo('Asia/Taipei'))
           m=t.hour*60+t.minute
+          active=m>=1230 or m<=450 or 660<=m<=1080
+          print('TAIPEI_WINDOW', t.isoformat(), 'active' if active else 'paused')
+          with open(os.environ['GITHUB_STEP_SUMMARY'],'a') as log:
+              print(t.isoformat(), '擷取時段' if active else '非擷取時段，未擷取或驗證新影格',file=log)
           with open(os.environ['GITHUB_OUTPUT'],'a') as f:
-              print('active='+str(m>=1230 or m<=450 or 660<=m<=1080).lower(),file=f)
+              print('active='+str(active).lower(),file=f)
           PY
       - uses: actions/checkout@v5
         if: steps.window.outputs.active == 'true'
         with:
           ref: test/v5.0-preview
-      - uses: actions/setup-python@v5
+      - name: Avoid duplicate downloads after a delayed run
+        id: recent
         if: steps.window.outputs.active == 'true'
+        run: |
+          node --input-type=module <<'JS'
+          import fs from 'node:fs';
+          import {liveMotion} from './backend/weather/preview_satellite_motion.mjs';
+          const path='frontend/satellite/motion/vectors.json',now=Date.now();
+          const v=fs.existsSync(path)?JSON.parse(fs.readFileSync(path,'utf8')):{};
+          const m=liveMotion(v,{now});
+          const reuse=m.vectors.length>0&&now-Date.parse(v.available_at)<900000&&now-Date.parse(v.observation_at)<1800000;
+          console.log('SATELLITE_CHECK',JSON.stringify({reuse,reason:m.reason,observed:v.observation_at,valid:m.vectors.length}));
+          fs.appendFileSync(process.env.GITHUB_OUTPUT,'reuse='+reuse+'\n');
+          JS
+      - uses: actions/setup-python@v5
+        if: steps.window.outputs.active == 'true' && steps.recent.outputs.reuse == 'false'
         with:
           python-version: '3.11'
-      - if: steps.window.outputs.active == 'true'
+      - if: steps.window.outputs.active == 'true' && steps.recent.outputs.reuse == 'false'
         run: pip install numpy opencv-python-headless pillow
       - name: Acquire satellite with existing budget guards
-        if: steps.window.outputs.active == 'true'
+        if: steps.window.outputs.active == 'true' && steps.recent.outputs.reuse == 'false'
         env:
           CWA_API_KEY: ${{ secrets.CWA_API_KEY }}
           SATELLITE_SCHEDULED: 'true'
+          V50_PAIR_WINDOW: extended
         run: python backend/weather/satellite_collect.py
       - name: Persist preview state only
-        if: always() && steps.window.outputs.active == 'true'
+        if: always() && steps.recent.outputs.reuse == 'false'
         run: |
           set -euo pipefail
           git config user.name "github-actions[bot]"
@@ -58,15 +78,23 @@ jobs:
             done
             exit 1
           fi
-      - name: Check strict forecast eligibility and history
+      - name: Verify actual live pair and 30 minute projection
         if: steps.window.outputs.active == 'true'
         run: |
-          python - <<'PY'
-          import json
-          from pathlib import Path
-          p=Path('frontend/satellite/motion')
-          v=json.loads((p/'vectors.json').read_text())
-          h=json.loads((p/'history.json').read_text())
-          assert not v.get('forecast_eligible') or (v.get('verified') is True and 60<=v.get('interval_seconds',0)<=1800 and bool(v.get('vectors')))
-          print(json.dumps(dict(observation=v.get('observation_at'),eligible=v.get('forecast_eligible'),verified_frames=len(h.get('frames',[])),research_frames=len(h.get('research_frames',[])))))
-          PY
+          node --input-type=module <<'JS'
+          import fs from 'node:fs';
+          import assert from 'node:assert/strict';
+          import {liveMotion,extrapolateCloudMotion} from './backend/weather/preview_satellite_motion.mjs';
+          const read=n=>JSON.parse(fs.readFileSync('frontend/satellite/motion/'+n+'.json'));
+          const now=Date.now(),v=read('vectors'),h=read('history');
+          const m=liveMotion(v,{now});
+          const valid=m.vectors.filter(x=>extrapolateCloudMotion(x,now+1800000,{now}).status==='motion-proxy').length;
+          console.log('RECOVERY_RESULT',JSON.stringify({observed:v.observation_at,previous:v.previous_observation_at,available:v.available_at,status:m.status,reason:m.reason,valid}));
+          fs.appendFileSync(process.env.GITHUB_STEP_SUMMARY,'Observation '+String(v.observation_at)+' | available '+String(v.available_at)+' | projected vectors '+valid+' | '+String(m.reason??m.status)+'\n');
+          assert(valid>0&&valid===m.vectors.length,'No verified live motion after recovery');
+          const c=read('current'),p=fs.existsSync('frontend/satellite/motion/previous.json')?read('previous'):null;
+          const trusted=(x,t,d)=>x?.verified===true&&x.time_quality==='embedded_confirmed'&&x.frame_sha256===d&&x.observation_at===t;
+          assert(trusted(c,v.observation_at,v.current_frame_sha256));
+          assert([p,...(h.image_index||[])].some(x=>trusted(x,v.previous_observation_at,v.previous_frame_sha256)&&/^[a-f0-9]{64}$/.test(x.sha256)&&/^[a-f0-9]{64}$/.test(c.sha256)&&x.sha256!==c.sha256));
+          assert(h.frames.some(x=>x.observation_at===v.observation_at&&x.current_frame_sha256===v.current_frame_sha256&&x.previous_frame_sha256===v.previous_frame_sha256));
+          JS
