@@ -76,3 +76,5 @@ export function dailyTargets(snapshot,now,limit,planned=[]){
  const gaps=events.flatMap(event=>coreIndependentGaps(snapshot,event,{now}));
  return compactTargets(gaps.filter(g=>!planned.some(p=>distanceKm(p,g)<=25)),limit);
 }
+
+export {solarPositionNow};

@@ -119,6 +119,7 @@ jobs:
           node --check backend/preview-worker/index.mjs
           node tests/preview_offshore_refresh.test.mjs
           node tests/preview_daily_paths.test.mjs
+          node tests/preview_terrain_shadow.test.mjs
           node --input-type=module <<'JS'
           import assert from 'node:assert/strict';
           import worker,{refreshCandidate,refreshLocked} from './backend/preview-worker/index.mjs';
@@ -2372,6 +2373,13 @@ jobs:
           const completeActual=actualCore.filter(c=>c.independentCoverage===1&&Number.isFinite(c.transmission)).length;
           report.daily300={firstEvent:actual[0]?.time,total:actual.length,complete:completeActual,providerCalls:0};
           console.log('Dynamic 300 km coverage',JSON.stringify(report.daily300));
+          // Separate research comparison. Never count these rows toward the release gate.
+          const {terrainAudit}=await import('./backend/weather/preview_terrain_shadow.mjs');
+          const terrainResult=terrainAudit(actual,opticalSnapshot,read('frontend/terrain/dem.json'),now);
+          const {rows:terrainRows,...terrainSummary}=terrainResult;
+          report.v51Terrain=terrainSummary;
+          fs.writeFileSync(process.env.RUNNER_TEMP+'/v51-terrain.json',JSON.stringify({...terrainResult,checkedAt:new Date(now).toISOString()}));
+          console.log('V5.1 terrain research',JSON.stringify(terrainSummary));
           const pairs=(x?.records||[]).filter(r=>r.models?.ecmwf_ifs&&r.models?.gfs_seamless).map(r=>{
             const c=shootingCurve(r.models,time,0.8);
             return {lat:r.lat,lon:r.lon,comparable:c.rows.filter(v=>Number.isFinite(v.modelDifference)).length,differences:c.rows.map(v=>v.modelDifference)};
@@ -2478,6 +2486,14 @@ jobs:
           fs.writeFileSync(process.env.RUNNER_TEMP+'/v50-remaining-evidence.json',JSON.stringify(report,null,2));
           fs.appendFileSync(process.env.GITHUB_STEP_SUMMARY,'## Remaining capability evidence (not full acceptance)\n\n'+Object.entries(report).map(([k,v])=>'- '+k+': '+v.status).join('\n')+'\n');
           JS
+      - name: Upload V5.1 terrain comparison
+        if: always()
+        uses: actions/upload-artifact@v6
+        with:
+          name: v51-terrain
+          path: ${{ runner.temp }}/v51-terrain.json
+          if-no-files-found: warn
+          retention-days: 7
       - name: Upload remaining capability evidence
         if: always()
         uses: actions/upload-artifact@v6
