@@ -24,12 +24,15 @@ async function input(req){
  return JSON.parse(s+decoder.decode());
 }
 function clean(row,now){
- if(!row||!key(row.id)||!grade(row.grade)||typeof row.observed_at!=='string'||
+ if(!row||!key(row.id)||
+ ![undefined,'','無霧','薄霧','濃霧','雲海'].includes(row.fog)||
+ ![undefined,'','清楚','部分遮蔽','完全遮蔽'].includes(row.sky_visibility)||
+ (row.sky_visibility==='完全遮蔽'?row.grade!==null:!grade(row.grade))||typeof row.observed_at!=='string'||
  !/^\d{4}-\d\d-\d\dT\d\d:\d\d\+08:00$/.test(row.observed_at)||
  !eligibleWeatherLocation({lat:row.latitude,lon:row.longitude,period:row.period,observedAt:Date.parse(row.observed_at)},now))return;
  const {id,observed_at,latitude,longitude,period,grade:g,note='',photo_color_features,photo,weather_features,v50_forecast_match}=row;
  if(typeof note!=='string'||note.length>500)return;
- const payload=JSON.stringify({id,observed_at,latitude,longitude,period,grade:g,note,photo_color_features,photo,weather_features,v50_forecast_match});
+ const payload=JSON.stringify({id,observed_at,latitude,longitude,period,grade:g,note,fog:row.fog,sky_visibility:row.sky_visibility,photo_color_features,photo,weather_features,v50_forecast_match});
  if(enc.encode(payload).length>16000||/data:image|photo_thumbnail|base64,/i.test(payload))return;
  return payload;
 }
@@ -79,7 +82,7 @@ export async function photoReview(req,env){
   if(action==='list'){
    const page=Number.isSafeInteger(data.page)&&data.page>=0&&data.page<100000?data.page:0;
    const reviewed=data.reviewed===true;
-   const {results}=await db.prepare('SELECT id,payload,reviewed_at,final_grade,thumbnail FROM v50_photo_reviews WHERE reviewed_at IS '+(reviewed?'NOT ':'')+'NULL ORDER BY '+(reviewed?'reviewed_at DESC':'submitted_at')+',id LIMIT 6 OFFSET ?').bind(page*5).all();
+   const {results}=await db.prepare('SELECT id,payload,COALESCE(reviewed_at,json_extract(payload, \'$.visibility_reviewed_at\')) AS reviewed_at,final_grade,thumbnail FROM v50_photo_reviews WHERE COALESCE(reviewed_at,json_extract(payload, \'$.visibility_reviewed_at\')) IS '+(reviewed?'NOT ':'')+'NULL ORDER BY '+(reviewed?'reviewed_at DESC':'submitted_at')+',id LIMIT 6 OFFSET ?').bind(page*5).all();
    return reply({rows:results.slice(0,5),more:results.length>5});
   }
   if(action==='sync'){
@@ -88,11 +91,26 @@ export async function photoReview(req,env){
    const id=data.row.id,thumbHash=await digest(data.thumbnail||'');
    await db.prepare('INSERT INTO v50_photo_reviews(id,payload,thumbnail,submitted_at,thumb_hash) VALUES(?,?,?,?,?) ON CONFLICT(id) DO NOTHING').bind(id,payload,data.thumbnail,now,thumbHash).run();
    const saved=await db.prepare('SELECT payload,reviewed_at,final_grade,thumb_hash FROM v50_photo_reviews WHERE id=?').bind(id).first();
+   if(saved&&data.row.sky_visibility==='完全遮蔽'){
+    const archived=JSON.parse(saved.payload);
+    if(archived.visibility_reviewed_at){
+     saved.reviewed_at=archived.visibility_reviewed_at;
+     delete archived.visibility_reviewed_at;
+     saved.payload=JSON.stringify(archived);
+    }
+   }
    if(!saved||saved.payload!==payload||saved.thumb_hash!==thumbHash)return reply({},409);
    return reply({reviewed_at:saved.reviewed_at,final_grade:saved.final_grade});
   }
+  // Visibility-only records use a separate review timestamp. No grade enters reviewedInputs.
+  if(action==='verify'&&key(data.id)&&data.grade===null&&data.removePhoto===true){
+   const done=await db.prepare(`UPDATE v50_photo_reviews SET payload=json_set(payload,'$.visibility_reviewed_at',?),thumbnail=NULL
+    WHERE id=? AND reviewed_at IS NULL AND json_extract(payload,'$.sky_visibility')='完全遮蔽'
+    AND json_extract(payload,'$.visibility_reviewed_at') IS NULL RETURNING id`).bind(now,data.id).first();
+   return done?reply({id:done.id,reviewed_at:now,final_grade:null}):reply({},409);
+  }
   if(action==='verify'&&key(data.id)&&grade(data.grade)&&data.removePhoto===true){
-   const done=await db.prepare('UPDATE v50_photo_reviews SET reviewed_at=?,final_grade=?,thumbnail=NULL WHERE id=? AND reviewed_at IS NULL RETURNING id,reviewed_at,final_grade').bind(now,data.grade,data.id).first();
+   const done=await db.prepare('UPDATE v50_photo_reviews SET reviewed_at=?,final_grade=?,thumbnail=NULL WHERE id=? AND reviewed_at IS NULL AND json_extract(payload, \'$.sky_visibility\') IS NOT \'完全遮蔽\' RETURNING id,reviewed_at,final_grade').bind(now,data.grade,data.id).first();
    return done?reply(done):reply({},409);
   }
   return reply({},400);

@@ -1401,12 +1401,12 @@ jobs:
             e.preventDefault();
             if(aiSaving||photoBusy)return;
             syncObserved();
-            const f=new FormData(aiForm),observed=String(f.get('observed'))+'+08:00',ms=Date.parse(observed),lat=Number(f.get('lat')),lon=Number(f.get('lon')),grade=Number(f.get('grade'));
-            if(!Number.isFinite(ms)||ms>Date.now()||!Number.isInteger(grade)||grade<0||grade>5||!Number.isFinite(lat)||!Number.isFinite(lon)){
+            const f=new FormData(aiForm),observed=String(f.get('observed'))+'+08:00',ms=Date.parse(observed),lat=Number(f.get('lat')),lon=Number(f.get('lon')),grade=skyField.value==='完全遮蔽'?null:Number(f.get('grade')||NaN);
+            if(!Number.isFinite(ms)||ms>Date.now()||(grade!==null&&(!Number.isInteger(grade)||grade<0||grade>5))||!Number.isFinite(lat)||!Number.isFinite(lon)){
               aiMsg.textContent='請確認實際觀測時間及位置、強度';
               return;
             }
-            const row={schema_version:3,id:crypto.randomUUID(),observed_at:observed,latitude:lat,longitude:lon,period:String(f.get('period')),grade,note:String(f.get('note')),verified:false,weather_features:null,created_at:new Date().toISOString(),photo_color_features:photoColor,photo:photoMeta,photo_thumbnail:photoThumb};
+            const row={schema_version:3,id:crypto.randomUUID(),observed_at:observed,latitude:lat,longitude:lon,period:String(f.get('period')),grade,fog:f.get('fog')||undefined,sky_visibility:skyField.value||undefined,note:String(f.get('note')),verified:false,weather_features:null,created_at:new Date().toISOString(),photo_color_features:photoColor,photo:photoMeta,photo_thumbnail:photoThumb};
             if(aiRows.some(x=>x.observed_at===row.observed_at&&x.latitude===lat&&x.longitude===lon&&x.period===row.period)){aiMsg.textContent='已有相同觀測紀錄';return;}
             aiSaving=true;
             const submit=aiForm.querySelector('[type=submit]');
