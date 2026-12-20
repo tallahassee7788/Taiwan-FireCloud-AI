@@ -1193,6 +1193,22 @@ jobs:
           # Mirror validated display geometry, never promote experimental vectors to forecast input.
           assert 'const motionLayer=L.layerGroup();' in s
           s=s.replace('const motionLayer=L.layerGroup();','const motionLayer=L.layerGroup(),motionLayerV5=L.layerGroup();')
+          marker='const localCount=points.length;'
+          assert s.count(marker)==1
+          s=s.replace(marker,marker+"""
+          function v50InitialEvent(now){
+            const day=new Date(now+28800000).toISOString().slice(0,10);
+            for(const mode of ['sunrise','sunset']){
+              if(points.slice(0,localCount).some(([lat,lon])=>Date.parse(v50LocalSunEvent(lat,lon,day,mode)+'+08:00')>=now))return [day,mode];
+            }
+            return [new Date(now+32*3600000).toISOString().slice(0,10),'sunrise'];
+          }
+          // Apply once on startup. Preserve any later manual selection.
+          const [initialDay,initialPeriod]=v50InitialEvent(Date.now());
+          daySelect.value=initialDay;
+          date.value=initialDay+'T00:00';
+          period.value=initialPeriod;
+          """)
           s=s.replace('motionLayer.clearLayers();','motionLayer.clearLayers();motionLayerV5.clearLayers();')
           s=s.replace('map.removeLayer(motionLayer);return;','map.removeLayer(motionLayer);mapV5.removeLayer(motionLayerV5);return;')
           s=s.replace('motionLayer.addTo(map);','motionLayer.addTo(map);motionLayerV5.addTo(mapV5);')
@@ -1538,6 +1554,19 @@ jobs:
             for(const mode of ['sunrise','sunset']){
               const now=Date.parse(day+(mode==='sunrise'?'T02:00':'T13:00')+'+08:00');
               assert.deepEqual(dailyPaths(now),browserPaths(day,mode));
+            }
+          }
+          const initial=new Function('now',
+            section('const points=[];','// Apply once on startup.')+
+            section('function v50LocalSunEvent','function v50IndependentEvents')+
+            section('function solarPositionNow','// V4.9.3.14 independent')+
+            'return v50InitialEvent(now)');
+          for(const day of ['2026-06-21','2026-12-20','2026-12-31','2028-02-29']){
+            for(const mode of ['sunrise','sunset']){
+              const end=Math.max(...browserPaths(day,mode).map(p=>Date.parse(p.time+'+08:00')));
+              for(const t of [end-1,end,end+1,Date.parse(day+'T18:30:00+08:00')]){
+                assert.deepEqual(dailyPaths(t),browserPaths(...initial(t)));
+              }
             }
           }
           console.log('Browser and Worker 74-site solar geometry parity PASS');
