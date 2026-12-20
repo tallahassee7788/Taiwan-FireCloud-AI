@@ -526,22 +526,39 @@ jobs:
             const priorScroll=panel.querySelector('[data-county-scroll]')?.scrollTop||0;
             panel.replaceChildren();
             const heading=document.createElement('h3');heading.textContent='全台22縣市火燒雲排行榜';panel.append(heading);
-            const sub=document.createElement('p');sub.textContent=daySelect.value+' '+(period.value==='sunrise'?'晨間':'黃昏')+'｜強度由高至低｜紅 ≥60、黃 30–59、綠 0–29；分數為估計強度，請搭配可信度；非全縣平均';panel.append(sub);
+            const sub=document.createElement('p');sub.textContent=daySelect.value+' '+(period.value==='sunrise'?'晨間':'黃昏')+'｜紅色強、黃色中等、綠色弱。各縣市只選一處作參考。分數代表預估強度，不代表出現機率，準確度還需要更多實拍來驗證。';panel.append(sub);
             const scroll=document.createElement('div');scroll.style.cssText='max-height:65vh;overflow-y:auto;overscroll-behavior:contain;touch-action:pan-y;-webkit-overflow-scrolling:touch';scroll.tabIndex=0;scroll.dataset.countyScroll='true';panel.append(scroll);
             const rows=cities.map(([name,lat,lon])=>{let best=null,d=Infinity;for(const p of candidate){const km=111*Math.hypot(p.lat-lat,(p.lon-lon)*Math.cos(lat*Math.PI/180));if(km<d&&km<=50&&Number.isFinite(p.s)){best=p;d=km;}}return {name,best,d};}).sort((a,b)=>(b.best?.s??-1)-(a.best?.s??-1));
             const complete=rows.filter(r=>r.best?.screenKind==='300km'&&r.best.independentPathCoverage===1).length;
             panel.dataset.completeCounties=String(complete);
             panel.dataset.completePaths=String(candidate.filter(p=>p.screenKind==='300km'&&p.independentPathCoverage===1).length);
-            if(candidate.length)sub.textContent+='｜300 km 光路完整 '+complete+'/22 個代表點';
+            if(candidate.length&&v50Replay())sub.textContent+=' 目前顯示舊資料，請留意日期。';
             for(const [i,r] of rows.entries()){const p=r.best,card=document.createElement('article');card.style.cssText='padding:14px 4px;border-bottom:1px solid #555';const title=document.createElement('div');title.style.cssText='display:flex;justify-content:space-between;gap:12px;font-weight:bold;font-size:18px';const name=document.createElement('span');name.textContent=(i+1)+'　'+r.name;const score=document.createElement('span');score.textContent=p?Math.round(p.s)+' 分':'無資料';score.style.color=!p?'#9ca3af':p.s>=60?'#ff6666':p.s>=30?'#f5c451':'#55d68b';title.append(name,score);card.append(title);
               const bar=document.createElement('progress');bar.max=100;bar.value=p?Math.max(0,Math.min(100,p.s)):0;bar.style.cssText='width:100%;accent-color:'+score.style.color;card.append(bar);
-              const detail=document.createElement('div'),path=p?.screenKind;
-              const full=path==='300km'&&p.independentPathCoverage===1;
-              const coverage=Number.isFinite(p?.coreCoverage)?'300 km 光路覆蓋 '+Math.round(p.coreCoverage*100)+'%':'300 km 光路資料不足';
-              const support=!p?'無資料':v50Replay()?'歷史／備援，未校準':full?'光路資料較完整（尚未校準）':'有限（僅供參考）';
-              const correction=full?'已計入遠方遮蔽':path==='shared-300km-proxy'?'共用光路估算':path==='fixed-layer-proxy'?'固定雲層估算':'未計入遠方遮蔽';
-              detail.textContent='預測可信度：'+support+(p?'｜'+coverage+'｜'+correction:'');card.append(detail);
-              const reason=document.createElement('p');reason.textContent=p?'預測原因：附近 '+r.d.toFixed(0)+' km 快取的氣象指數'+(p.s>=60?'較高':p.s>=30?'中等':'較低')+'；'+(path==='local-weather-only'?'分數只反映附近雲況。':'依現有雲層與光路資料估計。'):'預測原因：50 km 內沒有有效快取，不推測分數。';if(p?.weatherValues){const v=p.weatherValues;const cloud=[v.cloud_cover_low,v.cloud_cover_mid,v.cloud_cover_high];if(cloud.every(Number.isFinite))reason.textContent+=' 低／中／高雲 '+cloud.map(n=>Math.round(n)).join('／')+'%；'+(cloud[0]>=60?'低雲較多，可能遮住視線。':cloud[1]+cloud[2]>=30?'中高雲可能提供受光雲層。':'中高雲較少，可能缺少受光雲層。');}card.append(reason);scroll.append(card);}
+              const path=p?.screenKind,full=path==='300km'&&p.independentPathCoverage===1;
+              const v=p?.weatherValues,t=p?.coreTransmission;
+              const clouds=[v?.cloud_cover_low,v?.cloud_cover_mid,v?.cloud_cover_high];
+              const known=clouds.every(Number.isFinite);
+              const reason=document.createElement('p');
+              reason.style.margin='6px 0';
+              reason.textContent=!p?'附近沒有可用的預報，暫時無法判斷。':
+                !full?'遠方雲況資料不齊，分數僅供參考。':
+                Number.isFinite(v?.precipitation)&&v.precipitation>0?'預計會下雨，可能看不清霞光。':
+                Number.isFinite(v?.visibility)&&v.visibility>=0&&v.visibility<1000?'能見度低，遠處的霞光可能看不清楚。':
+                Number.isFinite(clouds[0])&&clouds[0]>=60?'低雲較多，可能擋住霞光。':
+                Number.isFinite(t)&&t<=0.2?'遠方的雲可能擋住陽光，雲彩不容易變紅。':
+                known&&clouds[1]+clouds[2]<30?'中高雲較少，天空可能只有淡淡的霞光。':
+                p.s>=60?'有機會看到鮮明的火燒雲。':p.s>=30?'可能看到局部彩霞。':'預計霞光偏弱，火燒雲可能不明顯。';
+              card.append(reason);
+              if(p){
+                const more=document.createElement('details'),label=document.createElement('summary'),info=document.createElement('div');
+                label.textContent='查看詳細資訊';label.style.cssText='cursor:pointer;padding:6px 0';
+                const coverage=Number.isFinite(p.coreCoverage)?'300 km 光路覆蓋 '+Math.round(p.coreCoverage*100)+'%':'300 km 光路資料不足';
+                const correction=full?'已計入遠方遮蔽':path==='local-weather-only'?'只看附近雲況':'遠方遮蔽僅為粗估';
+                info.textContent='取樣距離約 '+Math.round(r.d)+' km｜'+coverage+'｜'+correction+(known?'｜低雲 '+Math.round(clouds[0])+'%、中雲 '+Math.round(clouds[1])+'%、高雲 '+Math.round(clouds[2])+'%':'');
+                more.append(label,info);card.append(more);
+              }
+              scroll.append(card);}
             scroll.scrollTop=priorScroll;
           }
           function v50Transmission(p,path){
