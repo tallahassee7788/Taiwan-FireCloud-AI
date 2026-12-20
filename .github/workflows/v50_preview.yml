@@ -542,7 +542,7 @@ jobs:
               const reason=document.createElement('p');
               reason.style.margin='6px 0';
               reason.textContent=!p?'附近沒有可用的預報，暫時無法判斷。':
-                !full?'遠方的雲會不會擋住陽光，還看不準。':
+                !full?'遠方的雲可能擋住陽光，建議出發前再觀察。':
                 Number.isFinite(v?.precipitation)&&v.precipitation>0?'預計會下雨，可能看不清霞光。':
                 Number.isFinite(v?.visibility)&&v.visibility>=0&&v.visibility<1000?'能見度低，遠處的霞光可能看不清楚。':
                 Number.isFinite(clouds[0])&&clouds[0]>=60?'低雲較多，可能擋住霞光。':
