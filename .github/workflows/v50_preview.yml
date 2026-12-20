@@ -118,6 +118,7 @@ jobs:
         run: |
           node --check backend/preview-worker/index.mjs
           node tests/preview_offshore_refresh.test.mjs
+          node tests/preview_daily_paths.test.mjs
           node --input-type=module <<'JS'
           import assert from 'node:assert/strict';
           import worker,{refreshCandidate,refreshLocked} from './backend/preview-worker/index.mjs';
@@ -500,9 +501,23 @@ jobs:
           const v50SharedReady=()=>Number.isFinite(fetched)&&fetched<=Date.now()&&Date.now()-fetched<24*v50Hour&&Array.isArray(points)&&Array.isArray(data)&&points.length===data.length;
           function v50SampleOptions(){return {maxAgeMs:v50Replay()?23*24*v50Hour:12*v50Hour,cwaStations:v50Replay()?[]:fusionStations};}
           function v50PathOptions(){return {maxAgeMs:v50Replay()?23*24*v50Hour:12*v50Hour,shared:v50SharedReady()?{points,data,fetched}:null};}
-          let v50DisplayedCandidates=[];
+          let v50DisplayedCandidates=[],v50Compare=null,v50MotionRaw=null;
+          function updateMotionComparison(){
+            const el=document.getElementById('v5-satellite-health');
+            if(!el)return;
+            el.querySelector('[data-motion-shadow]')?.remove();
+            if(!v50MotionRaw||!v50Compare||v50Snapshot?.source!=='independent')return;
+            try{
+              const rows=v50Compare(v50MotionRaw,v50OpticalSnapshot(),v50DisplayedCandidates);
+              const note=document.createElement('div');
+              note.dataset.motionShadow=String(rows.length);
+              note.textContent=rows.length?'光流試算 '+rows.length+' 點，與原分數平均相差 '+(rows.reduce((s,r)=>s+Math.abs(r.delta),0)/rows.length).toFixed(1)+' 分（未套用）':'光流試算需在影像後兩小時內，並有完整光路及鄰近向量。';
+              el.append(note);
+            }catch{console.warn('Motion comparison unavailable');}
+          }
+          import('../backend/weather/preview_motion_comparison.mjs').then(m=>{v50Compare=m.compareMotion;updateMotionComparison();}).catch(()=>console.warn('Motion comparison unavailable'));
           function renderCountyRanking(candidate){
-            v50DisplayedCandidates=candidate;
+            v50DisplayedCandidates=candidate;updateMotionComparison();
             const cities=[['臺北市',25.04,121.56],['新北市',25.01,121.46],['基隆市',25.13,121.74],['桃園市',24.99,121.30],['新竹市',24.81,120.97],['新竹縣',24.84,121.01],['苗栗縣',24.56,120.82],['臺中市',24.15,120.67],['彰化縣',24.08,120.54],['南投縣',23.91,120.68],['雲林縣',23.71,120.54],['嘉義市',23.48,120.45],['嘉義縣',23.46,120.29],['臺南市',23.00,120.20],['高雄市',22.63,120.30],['屏東縣',22.67,120.49],['宜蘭縣',24.75,121.75],['花蓮縣',23.98,121.60],['臺東縣',22.76,121.15],['澎湖縣',23.57,119.58],['金門縣',24.43,118.32],['連江縣',26.16,119.95]];
             let panel=document.getElementById('v50-county-ranking');
             if(!panel){panel=document.createElement('section');panel.id='v50-county-ranking';panel.style.cssText='margin:16px 0;padding:14px;border:1px solid #555;border-radius:14px;min-width:0';mapV5.getContainer().after(panel);}
@@ -512,6 +527,10 @@ jobs:
             const sub=document.createElement('p');sub.textContent=daySelect.value+' '+(period.value==='sunrise'?'晨間':'黃昏')+'｜強度由高至低｜紅 ≥60、黃 30–59、綠 0–29；分數為估計強度，請搭配可信度；非全縣平均';panel.append(sub);
             const scroll=document.createElement('div');scroll.style.cssText='max-height:65vh;overflow-y:auto;overscroll-behavior:contain;touch-action:pan-y;-webkit-overflow-scrolling:touch';scroll.tabIndex=0;scroll.dataset.countyScroll='true';panel.append(scroll);
             const rows=cities.map(([name,lat,lon])=>{let best=null,d=Infinity;for(const p of candidate){const km=111*Math.hypot(p.lat-lat,(p.lon-lon)*Math.cos(lat*Math.PI/180));if(km<d&&km<=50&&Number.isFinite(p.s)){best=p;d=km;}}return {name,best,d};}).sort((a,b)=>(b.best?.s??-1)-(a.best?.s??-1));
+            const complete=rows.filter(r=>r.best?.screenKind==='300km'&&r.best.independentPathCoverage===1).length;
+            panel.dataset.completeCounties=String(complete);
+            panel.dataset.completePaths=String(candidate.filter(p=>p.screenKind==='300km'&&p.independentPathCoverage===1).length);
+            if(candidate.length)sub.textContent+='｜300 km 光路完整 '+complete+'/22 個代表點';
             for(const [i,r] of rows.entries()){const p=r.best,card=document.createElement('article');card.style.cssText='padding:14px 4px;border-bottom:1px solid #555';const title=document.createElement('div');title.style.cssText='display:flex;justify-content:space-between;gap:12px;font-weight:bold;font-size:18px';const name=document.createElement('span');name.textContent=(i+1)+'　'+r.name;const score=document.createElement('span');score.textContent=p?Math.round(p.s)+' 分':'無資料';score.style.color=!p?'#9ca3af':p.s>=60?'#ff6666':p.s>=30?'#f5c451':'#55d68b';title.append(name,score);card.append(title);
               const bar=document.createElement('progress');bar.max=100;bar.value=p?Math.max(0,Math.min(100,p.s)):0;bar.style.cssText='width:100%;accent-color:'+score.style.color;card.append(bar);
               const detail=document.createElement('div'),path=p?.screenKind;
@@ -770,7 +789,9 @@ jobs:
               const r=await fetch('https://taiwan-firecloud-v50-weather.asusm6nb.workers.dev/weather/offshore.json',{cache:'no-store',signal:AbortSignal.timeout(15000)});
               if(!r.ok)return;
               const o=await r.json();
-              if(!Number.isFinite(o.fetchedAt)||o.fetchedAt>Date.now()||Date.now()-o.fetchedAt>43200000||!Array.isArray(o.records)||!o.records.length||o.records.length>1000||!o.records.every(p=>Number.isFinite(p.lat)&&Number.isFinite(p.lon)&&p.lat>=15&&p.lat<=32&&p.lon>=110&&p.lon<=135&&p.models?.ecmwf_ifs&&p.models?.gfs_seamless))return;
+              if(!Number.isFinite(o.fetchedAt)||o.fetchedAt>Date.now()||Date.now()-o.fetchedAt>43200000||!Array.isArray(o.records)||!o.records.length||o.records.length>1000)return;
+              o.records=o.records.filter(p=>Number.isFinite(p?.lat)&&Number.isFinite(p.lon)&&p.lat>=15&&p.lat<=32&&p.lon>=110&&p.lon<=135&&(p.models?.ecmwf_ifs||p.models?.gfs_seamless));
+              if(!o.records.length)return;
               v50Offshore=o;
               if(Array.isArray(latest))heat(latest);
             }catch(e){console.warn('V5 offshore cache unavailable',e);}finally{v50OffshoreBusy=false;}
@@ -788,7 +809,9 @@ jobs:
               const raw=await r.json(),result=mod.ingestMotionSnapshot(raw);
               const reasons={'stale-or-invalid-observation':'影像過期或時間無效','unverified-frame-time':'影像時間未驗證','invalid-frame-interval':'雙影像間隔不合格','invalid-frame-availability':'光流產出時間無效','collector-ineligible':'來源判定不可用於預報','no-eligible-vectors':'無合格向量','missing-vectors':'缺少向量'};
               el.textContent='衛星光流：'+(result.vectors.length?'合格 '+result.vectors.length+' 個向量（尚未修正指數）':(reasons[result.reason]||result.reason)+'｜不修正指數');
-            }catch(e){el.textContent='衛星光流：資料不可用｜不修正指數';}finally{v50SatelliteBusy=false;}
+              v50MotionRaw=result.vectors.length?raw:null;
+              updateMotionComparison();
+            }catch(e){v50MotionRaw=null;el.textContent='衛星光流：資料不可用｜不修正指數';}finally{v50SatelliteBusy=false;}
           }
           refreshV5Satellite();
           setInterval(refreshV5Satellite,210000);
@@ -1179,7 +1202,7 @@ jobs:
           # Existing status expression has no closing parenthesis after the suffix.
           old="(reasons[result.reason]||result.reason)+'｜不修正指數');" if old in s else "(reasons[result.reason]||result.reason)+'｜不修正指數';"
           assert old in s
-          s=s.replace(old,"(reasons[result.reason]||result.reason)+'｜不修正指數');el.textContent+='｜影像 '+stamp(raw.observation_at)+'｜新鮮度 '+(Number.isFinite(age)?Math.floor(age)+' 分鐘':'未知')+'｜原始向量 '+(raw.vectors?.length??0)+'｜上次成功擷取 '+checked+'｜排程：每30分鐘（20:30–07:30、11:00–18:00；實際執行以擷取紀錄為準）';")
+          s=s.replace(old,"(reasons[result.reason]||result.reason)+'｜不修正指數');el.textContent+='｜影像 '+stamp(raw.observation_at)+'｜新鮮度 '+(Number.isFinite(age)?Math.floor(age)+' 分鐘':'未知')+'｜原始向量 '+(raw.vectors?.length??0)+'｜上次成功擷取 '+checked+'｜目標每30分鐘（20:30–07:30、11:00–18:00；實際執行以擷取紀錄為準）';")
           assert 'motionLayerV5.addTo(mapV5)' in s and '上次成功擷取' in s
           s=s.replace('<option value="O-B0033-004">可見光黑白（KMZ）</option>','')
           assert 'O-B0033-004' not in s
@@ -1235,7 +1258,7 @@ jobs:
                 tx[i]={value:null,kind:'local-weather-only'};
               }
             }
-            candidate=results.flatMap((r,i)=>Number.isFinite(r.score)?[{...v50Latest[i],s:r.score,model:r.model,fusion:r.fusion,cwa:r.cwa,screenKind:tx[i].kind,effectiveDistanceM:tx[i].distanceM??null,weatherValues:r.values,coreCoverage:paths[i]?.tiers?.core300?.independentCoverage,independentPathCoverage:(tx[i].kind==='effective-path-proxy'?paths[i]?.effective?.independentCoverage:tx[i].kind==='300km'?paths[i]?.tiers?.core300?.independentCoverage:tx[i].kind==='500km'?paths[i]?.tiers?.auxiliary500?.independentCoverage:paths[i]?.independentCoverage)??0}]:[]);
+            candidate=results.flatMap((r,i)=>Number.isFinite(r.score)?[{...v50Latest[i],s:r.score,model:r.model,fusion:r.fusion,cwa:r.cwa,screenKind:tx[i].kind,effectiveDistanceM:tx[i].distanceM??null,weatherValues:r.values,coreTransmission:tx[i].value,coreCoverage:paths[i]?.tiers?.core300?.independentCoverage,independentPathCoverage:(tx[i].kind==='effective-path-proxy'?paths[i]?.effective?.independentCoverage:tx[i].kind==='300km'?paths[i]?.tiers?.core300?.independentCoverage:tx[i].kind==='500km'?paths[i]?.tiers?.auxiliary500?.independentCoverage:paths[i]?.independentCoverage)??0}]:[]);
             independent=candidate.some(r=>['ecmwf_ifs','gfs_seamless'].includes(r.model));
             displayProxyCount=candidate.filter(p=>p.screenKind!=='300km'||p.independentPathCoverage!==1).length;
             validScores=v50Replay()?0:candidate.filter(p=>p.screenKind==='300km'&&p.independentPathCoverage===1&&['ecmwf_ifs','gfs_seamless'].includes(p.model)).length;
@@ -1498,6 +1521,25 @@ jobs:
               except Exception as e:
                   print('KMZ_UPSTREAM_ERROR',id,type(e).__name__,str(e))
           PY
+          node --input-type=module <<'JS'
+          import {readFileSync} from 'node:fs';
+          import assert from 'node:assert/strict';
+          import {dailyPaths} from './backend/weather/preview_daily_paths.mjs';
+          const app=readFileSync('preview-dist/preview/app.js','utf8');
+          const section=(a,b)=>{const i=app.indexOf(a),j=app.indexOf(b,i);assert(i>=0&&j>i);return app.slice(i,j)};
+          const browserPaths=new Function('day','mode',
+            section('const points=[];','const localCount=')+
+            section('function v50LocalSunEvent','function v50IndependentEvents')+
+            section('function solarPositionNow','// V4.9.3.14 independent')+
+            'return points.map(([lat,lon])=>{const time=v50LocalSunEvent(lat,lon,day,mode);return {lat,lon,time,azimuth:solarPositionNow(lat,lon,new Date(time+"+08:00")).az,elevation:0}})');
+          for(const day of ['2026-06-21','2026-12-20','2028-02-29']){
+            for(const mode of ['sunrise','sunset']){
+              const now=Date.parse(day+(mode==='sunrise'?'T02:00':'T13:00')+'+08:00');
+              assert.deepEqual(dailyPaths(now),browserPaths(day,mode));
+            }
+          }
+          console.log('Browser and Worker 74-site solar geometry parity PASS');
+          JS
           mkdir -p preview-dist/functions/preview/satellite-kmz
           cat > 'preview-dist/functions/preview/satellite-kmz/[name].js' <<'JS'
           export async function onRequestGet({params}){
@@ -1626,6 +1668,7 @@ jobs:
             if [ -d "frontend/$dir" ]; then cp -r "frontend/$dir" preview-dist/preview/; fi
           done
           echo 'Live model sample deferred: provider HTTP 429; no new API requests during UI deployment'
+          cp backend/weather/preview_motion_comparison.mjs preview-dist/backend/weather/
           cp backend/weather/preview_model.mjs backend/weather/preview_cache.mjs backend/weather/preview_cloud_ray.mjs backend/weather/preview_samples.mjs backend/weather/preview_archive.mjs backend/weather/preview_solar_path.mjs backend/weather/preview_path_lookup.mjs backend/weather/preview_offshore_grid.mjs backend/weather/preview_satellite_motion.mjs backend/weather/preview_shooting_curve.mjs backend/weather/preview_cwa.mjs backend/weather/preview_warning.mjs preview-dist/backend/weather/
           printf '<meta http-equiv="refresh" content="0;url=preview/">' > preview-dist/index.html
       - name: Preserve isolated weather snapshot
@@ -2064,6 +2107,14 @@ jobs:
               const independentResponse=page.waitForResponse(r=>{const u=new URL(r.url());return r.ok()&&u.hostname==='taiwan-firecloud-v50-weather.asusm6nb.workers.dev'&&u.pathname==='/weather/v50.json';},{timeout:30000});
               await page.goto('https://taiwan-firecloud-v50-preview.pages.dev/preview/',{waitUntil:'domcontentloaded',timeout:60000});
               const independent=await (await independentResponse).json();
+              await page.waitForFunction(()=>document.querySelectorAll('#v50-county-ranking article').length===22);
+              const counts=await page.locator('#v50-county-ranking').evaluate(el=>({
+                counties:Number(el.dataset.completeCounties),paths:Number(el.dataset.completePaths),
+                cards:[...el.querySelectorAll('article')].filter(a=>a.textContent.includes('已計入遠方遮蔽')).length
+              }));
+              assert.equal(counts.counties,counts.cards);
+              assert(counts.paths>=0&&counts.paths<=74);
+              console.log('Displayed 300 km audit',viewport.width,counts);
               assert.ok(Array.isArray(independent.records)&&independent.records.length>0&&Number.isFinite(independent.fetchedAt),'Independent cached snapshot must load in browser');
               const fresh=independent.fetchedAt<=Date.now()&&Date.now()-independent.fetchedAt<=21600000;
               await page.waitForFunction(()=>Boolean(document.querySelector('#v5-weather-health')?.dataset.cacheState));
@@ -2315,6 +2366,12 @@ jobs:
           const bound=x?.records?.length===80&&local.every(p=>p.every(Number.isFinite))?coreRequestLowerBound(local,paths.map(p=>solarPath(p.lat,p.lon,p.azimuth))):null;
           report.offshoreCoreCapacity={status:!bound?'blocked-missing-grid':bound.minimumAdditionalCoordinates>budget?'insufficient-coordinate-budget':'bound-inconclusive',availableOffshoreCoordinates:budget,currentGateGeometry:bound,archivedSeasonalGeometry:offshoreCoreFeasibility,providerCalls:0};
           report.opticalPath={rangeKm:300,extendedRangeStatus:'research-only',status:paths.length>0&&paths.every(p=>p.independentCoverage===1&&Number.isFinite(p.transmission))?'verified-runtime-pass':paths.every(p=>p.sharedAssistedCoverage===1&&Number.isFinite(p.sharedAssistedTransmission))?'sample-coverage-pass':'blocked-incomplete-coverage',paths, note:'Model C shared-assisted geometry proxy; requires complete fresh path coverage; not observed optical transmission'};
+          const {dailyPaths}=await import('./backend/weather/preview_daily_paths.mjs');
+          const actual=dailyPaths(now);
+          const actualCore=actual.map(event=>cachedSolarScreen(opticalSnapshot,event,{now}).tiers.core300);
+          const completeActual=actualCore.filter(c=>c.independentCoverage===1&&Number.isFinite(c.transmission)).length;
+          report.daily300={firstEvent:actual[0]?.time,total:actual.length,complete:completeActual,providerCalls:0};
+          console.log('Dynamic 300 km coverage',JSON.stringify(report.daily300));
           const pairs=(x?.records||[]).filter(r=>r.models?.ecmwf_ifs&&r.models?.gfs_seamless).map(r=>{
             const c=shootingCurve(r.models,time,0.8);
             return {lat:r.lat,lon:r.lon,comparable:c.rows.filter(v=>Number.isFinite(v.modelDifference)).length,differences:c.rows.map(v=>v.modelDifference)};
@@ -2710,6 +2767,8 @@ jobs:
           git add frontend/satellite/motion/
           if ! git diff --cached --quiet; then
             git commit -m "Persist preview satellite acquisition state"
+            git fetch origin test/v5.0-preview
+            git rebase FETCH_HEAD || { git rebase --abort; exit 1; }
             git push origin HEAD:refs/heads/test/v5.0-preview
           fi
       - name: Preserve acquisition evidence

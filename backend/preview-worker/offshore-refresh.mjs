@@ -21,7 +21,7 @@ export async function refreshOffshore(env,guard,{now=Date.now(),fetcher=fetch}={
   if(!Number.isFinite(snapshot.fetchedAt)||snapshot.fetchedAt>now||now-snapshot.fetchedAt>12*H||snapshot.records?.length!==80)return {status:'no-fresh-core'};
   const prior=await db.prepare("SELECT * FROM v50_offshore_supplement WHERE id='current'").first();
   const previous=prior?JSON.parse(await decodeSnapshot(prior)):null;
-  const result=await supplementOffshore(snapshot,null,offshoreEvents(now),{now,previous,fetcher,renewBeforeMs:3*H,reserve:async n=>{
+  const result=await supplementOffshore(snapshot,null,offshoreEvents(now),{now,previous,fetcher,renewBeforeMs:3*H,includeDaily:true,reserve:async n=>{
    if((await guard(env,db,now,n)).status!=='shared-budget-pass')return false;
    const day=new Date(now).toISOString().slice(0,10);
    const q=await db.prepare("INSERT INTO v50_quota(day,reserved) VALUES(?,?) ON CONFLICT(day) DO UPDATE SET reserved=reserved+excluded.reserved WHERE reserved+excluded.reserved<=?").bind(day,n,PREVIEW_RESERVED_LIMIT).run();
@@ -36,6 +36,6 @@ export async function refreshOffshore(env,guard,{now=Date.now(),fetcher=fetch}={
    const write=await db.prepare("INSERT INTO v50_offshore_supplement(id,data,original_bytes,compressed_bytes,sha256) SELECT 'current',?,?,?,? WHERE EXISTS(SELECT 1 FROM v50_lock WHERE id='refresh' AND owner=?) ON CONFLICT(id) DO UPDATE SET data=excluded.data,original_bytes=excluded.original_bytes,compressed_bytes=excluded.compressed_bytes,sha256=excluded.sha256").bind(c.data,c.originalBytes,c.compressedBytes,c.sha256,owner).run();
    if(write.meta.changes!==1)throw Error('Offshore lease lost');
   }
-  return {status:result.status,points:result.points.length,requests:result.providerCalls,fetchedAt:next?.fetchedAt??previous?.fetchedAt??null};
+  return {status:result.status,points:result.points.length,daily:result.daily,requests:result.providerCalls,fetchedAt:next?.fetchedAt??previous?.fetchedAt??null};
  }finally{await db.prepare("DELETE FROM v50_lock WHERE id='refresh' AND owner=?").bind(owner).run()}
 }
