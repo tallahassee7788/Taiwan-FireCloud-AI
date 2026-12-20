@@ -71,3 +71,5 @@ CREATE TABLE IF NOT EXISTS v50_photo_reviews (
 );
 CREATE INDEX IF NOT EXISTS v50_review_queue ON v50_photo_reviews(reviewed_at, submitted_at);
 CREATE TABLE IF NOT EXISTS v50_review_sessions (digest TEXT PRIMARY KEY, expires INTEGER NOT NULL);
+
+CREATE TABLE IF NOT EXISTS v50_offshore_supplement (id TEXT PRIMARY KEY,data TEXT NOT NULL,original_bytes INTEGER NOT NULL,compressed_bytes INTEGER NOT NULL,sha256 TEXT NOT NULL);

@@ -82,6 +82,8 @@ jobs:
           helper=next(node for node in source.body if isinstance(node,ast.FunctionDef) and node.name=='motion_pair_candidates')
           scope={'dt':dt,'hashlib':hashlib}
           exec(compile(ast.Module(body=[helper],type_ignores=[]),'satellite_collect.py','exec'),scope)
+          delay=next(n for n in source.body if isinstance(n,ast.FunctionDef) and n.name=='followup_delay')
+          exec(compile(ast.Module(body=[delay],type_ignores=[]),'satellite_collect.py','exec'),scope)
           choose=scope['motion_pair_candidates']
           now=dt.datetime(2026,12,19,10,0,tzinfo=dt.timezone.utc)
           folder=Path('/fixture')
@@ -90,6 +92,16 @@ jobs:
               name=hashlib.sha256(observed.encode()).hexdigest()[:24]+'.png'
               return dict(observation_at=observed,available_at=(available or now).isoformat(),sha256='raw-'+str(minutes),frame_sha256='pixels-'+str(minutes),verified=verified,time_quality='embedded_confirmed' if verified else 'metadata_bracketed',path='history-frames/'+name)
           current=row(0)
+          wait=scope['followup_delay']
+          budget=dict(metadata_requests=4,image_requests=2)
+          result=dict(current_frame_sha256=current['frame_sha256'])
+          noon=now.replace(hour=4)
+          fresh={**current,'observation_at':noon.isoformat()}
+          assert wait(noon,fresh,result,budget,660)==660
+          assert not wait(noon,fresh,result,{**budget,'image_requests':16},660)
+          assert not wait(noon,{**fresh,'verified':False},result,budget,660)
+          assert not wait(now,current,result,budget,660)
+          assert not wait(noon,fresh,{**result,'forecast_eligible':True,'vectors':[{}]},budget,660)
           previous=row(10,False)
           verified=row(20)
           outside=row(35)
@@ -105,6 +117,7 @@ jobs:
       - name: Isolated Worker contract regression (offline)
         run: |
           node --check backend/preview-worker/index.mjs
+          node tests/preview_offshore_refresh.test.mjs
           node --input-type=module <<'JS'
           import assert from 'node:assert/strict';
           import worker,{refreshCandidate,refreshLocked} from './backend/preview-worker/index.mjs';
@@ -2634,7 +2647,7 @@ jobs:
       group: v50-satellite-acquisition
       cancel-in-progress: false
     runs-on: ubuntu-24.04
-    timeout-minutes: 10
+    timeout-minutes: 16
     steps:
       - uses: actions/checkout@v5
       - uses: actions/setup-python@v5
@@ -2645,6 +2658,7 @@ jobs:
         env:
           CWA_API_KEY: ${{ secrets.CWA_API_KEY }}
           SATELLITE_SCHEDULED: 'true'
+          V50_PAIR_WINDOW: extended
         run: python backend/weather/satellite_collect.py
       - name: Validate collected satellite state without relaxing eligibility
         run: |

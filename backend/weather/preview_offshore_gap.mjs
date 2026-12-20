@@ -29,8 +29,10 @@ export function planOffshoreGaps(snapshot,shared,events,now=Date.now()){
  const gaps=events.flatMap(event=>coreIndependentGaps(snapshot,event,{now})); // Shared fallback and research tiers cannot enlarge the core request.
  return [...new Map(gaps.map(p=>[p.lat.toFixed(4)+','+p.lon.toFixed(4),[Number(p.lat.toFixed(4)),Number(p.lon.toFixed(4))]])).values()];
 }
-export async function supplementOffshore(snapshot,shared,events,{now=Date.now(),previous=null,reserve,fetcher=fetch}={}){
- const existing=mergeFresh([snapshot,previous],now);
+export async function supplementOffshore(snapshot,shared,events,{now=Date.now(),previous=null,reserve,fetcher=fetch,renewBeforeMs=0}={}){
+ // Plan for rows expiring soon, but keep originals for fallback and never advance their timestamps.
+ const planningPrior=renewBeforeMs>0&&previous?.records?{...previous,records:previous.records.map(p=>({...p,models:Object.fromEntries(Object.entries(p.models??{}).filter(([model,row])=>now-(row?.v50FetchedAt??previous.modelFetchedAt?.[model]??previous.fetchedAt)<maxAge-renewBeforeMs))}))}:previous;
+ const existing=mergeFresh([snapshot,planningPrior],now);
  const points=planOffshoreGaps(existing,shared,events,now);
  if(!points.length)return {status:'no-gaps',points,providerCalls:0};
  const retained=mergeFresh([previous],now);

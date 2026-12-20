@@ -247,8 +247,40 @@ def finalize_frame(now,t,old,m,frame,digest,quality,seen):
     history=history[-120:]
     status.write_text(json.dumps(dict(samples=history,latest_delay_seconds=max(0,(seen-t).total_seconds()),median_first_seen_seconds=float(np.median([x["delay_seconds"] for x in history])),last_checked_at=seen.isoformat())))
     print("Official Datetime:",t.isoformat(),"time quality:",quality,"vectors:",len(result["vectors"]))
+def followup_delay(now, frame, result, budget, wait_seconds):
+    # One additional capture per invocation, only for an unpaired trusted frame.
+    if frame.get("verified") is not True or frame.get("time_quality")!="embedded_confirmed": return 0
+    if not frame.get("frame_sha256") or result.get("current_frame_sha256")!=frame["frame_sha256"]: return 0
+    if result.get("forecast_eligible") is True and result.get("vectors"): return 0
+    if budget.get("metadata_requests",40)>=32 or budget.get("image_requests",20)>=16: return 0
+    observed=dt.datetime.fromisoformat(frame["observation_at"])
+    if observed.tzinfo is None: return 0
+    age=(now-observed).total_seconds()
+    if not 0<=age<3600: return 0
+    delay=min(wait_seconds, max(60, 3500-int(age)))
+    local=(now+dt.timedelta(seconds=delay)).astimezone(dt.timezone(dt.timedelta(hours=8)))
+    minute=local.hour*60+local.minute
+    return delay if minute>=1230 or minute<=450 or 660<=minute<=1080 else 0
+
+def collect_pair():
+    import time
+    run()
+    if os.getenv("SATELLITE_SCHEDULED")!="true": return
+    paths=[P/name for name in ("current.json","vectors.json","request-budget.json")]
+    if not all(path.exists() for path in paths): return
+    frame,result,budget=[json.loads(path.read_text()) for path in paths]
+    now=dt.datetime.now(dt.timezone.utc)
+    last=budget.get("last_attempt_at")
+    if not last or not 0<=(now-dt.datetime.fromisoformat(last)).total_seconds()<180: return
+    delay=followup_delay(now,frame,result,budget,660 if os.getenv("V50_PAIR_WINDOW")=="extended" else 360)
+    if not delay: return
+    print("PAIR_FOLLOWUP",frame["observation_at"],delay,flush=True)
+    time.sleep(delay)
+    # Recheck window, budget, timestamps, hashes and the original tensor gates.
+    run()
+
 if __name__=="__main__":
-    try: run()
+    try: collect_pair()
     except Exception as e:
         # A transient collection failure must not erase the last successful snapshot.
         # The frontend independently rejects stale or untrusted vectors.

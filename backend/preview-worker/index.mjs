@@ -1,3 +1,4 @@
+import {refreshOffshore} from './offshore-refresh.mjs';
 import {photoReview,reviewedInputs} from "./photo-review.mjs";
 // Isolated preview worker. Scheduled and authenticated refresh only; public requests are cache reads.
 import {collectPreview} from '../weather/preview_cache.mjs';
@@ -15,7 +16,13 @@ export default {
    jobs.push(dailyLearningAudit(env.V50_CACHE,controller.scheduledTime).then(r=>console.log('Learning audit '+JSON.stringify({status:r.status,day:r.day,changed:r.changed,matchedResearch:r.matchedResearch}))).catch(()=>console.error('Learning audit unavailable; no promotion')));
    jobs.push((async()=>{
     if(env.V50_SHARED_SCHEDULE_ENABLED==='true'){try{await runSharedScheduledArchive(env,controller.scheduledTime);}catch(e){console.error('Shared archive failed; independent refresh still evaluated',String(e.message||e).slice(0,200));}}
-    if(env.V50_SCHEDULE_ENABLED==='true'&&env.V50_REFRESH_ENABLED==='true')await runScheduledRefresh(env,controller.scheduledTime);
+    if(env.V50_SCHEDULE_ENABLED==='true'&&env.V50_REFRESH_ENABLED==='true'){
+     const result=await runScheduledRefresh(env,controller.scheduledTime);
+     if(!['duplicate','invalid-or-delayed-event','disabled','scheduled-locked'].includes(result.status)){
+      try{console.log('Offshore maintenance',JSON.stringify(await refreshOffshore(env,checkSharedProvider)))}
+      catch(e){console.error('Offshore maintenance failed',e.name)}
+     }
+    }
    })());
   }
   await Promise.allSettled(jobs);
