@@ -127,7 +127,9 @@ def run():
     raw=get(URL,30000000)
     frame,kml=decode(raw)
     budget['metadata_requests']+=1;save()
-    quality=pair_quality(t,metadata(),kml)
+    after=metadata()
+    print('FRAME_TIMES',t.isoformat(),kml.isoformat() if kml else None,after.isoformat(),flush=True)
+    quality=pair_quality(t,after,kml)
     verified=quality=='embedded_confirmed'
     age=(now-t).total_seconds()
     if not -60<=age<=3600: raise ValueError("stale metadata")
@@ -264,7 +266,19 @@ def followup_delay(now, frame, result, budget, wait_seconds):
 
 def collect_pair():
     import time
-    run()
+    retried=False
+    def capture():
+        nonlocal retried
+        try: return run()
+        except ValueError as err:
+            if retried or str(err)!="timestamp mismatch" or os.getenv("SATELLITE_SCHEDULED")!="true": raise
+            budget=json.loads((P/"request-budget.json").read_text())
+            if budget.get("metadata_requests",40)>=32 or budget.get("image_requests",20)>=16: raise
+            retried=True
+            print("TIMESTAMP_ROLLOVER_RETRY",flush=True)
+            time.sleep(90)
+            return run()
+    capture()
     if os.getenv("SATELLITE_SCHEDULED")!="true": return
     paths=[P/name for name in ("current.json","vectors.json","request-budget.json")]
     if not all(path.exists() for path in paths): return
@@ -277,7 +291,7 @@ def collect_pair():
     print("PAIR_FOLLOWUP",frame["observation_at"],delay,flush=True)
     time.sleep(delay)
     # Recheck window, budget, timestamps, hashes and the original tensor gates.
-    run()
+    capture()
 
 if __name__=="__main__":
     try: collect_pair()
