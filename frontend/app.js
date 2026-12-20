@@ -784,7 +784,48 @@ function installPhotoReview(){
    if(session&&aiRows.length>count){if(busy)again=true;else sync.click()}
   }finally{importButton.disabled=false}
  };
- aiForm.before(importButton,importStatus,box);
+ const backup=document.createElement('button');
+ backup.type='button';backup.textContent='下載本機備份（ZIP）';
+ backup.style.marginTop='8px';
+ backup.onclick=async()=>{
+  if(!aiRows.length){importStatus.textContent='這個瀏覽器目前沒有實況紀錄。';return}
+  if(aiSaving){importStatus.textContent='請等儲存完成再備份。';return}
+  if(typeof window.JSZip!=='function'){importStatus.textContent='壓縮工具尚未載入，請先從樣本管理匯出 JSON。';return}
+  backup.disabled=true;
+  try{
+   const rows=JSON.parse(JSON.stringify(aiRows)),zip=new window.JSZip();
+   const stamp=new Date(Date.now()+28800000).toISOString().slice(0,19).replace(/[-:T]/g,'');
+   const folder=zip.folder('FireCloud-'+stamp);
+   folder.file('observations.json',JSON.stringify(rows,null,2));
+   const csv=[['編號','觀測時間','緯度','經度','時段','可見強度 0–5','雲霧','天空可見度','完全遮蔽 1是 0否 空白未知','人工核實','照片檔','備註','紀錄ID']];
+   let photos=0;
+   for(const [i,r] of rows.entries()){
+    const n=String(i+1).padStart(4,'0');
+    const match=typeof r.photo_thumbnail==='string'&&r.photo_thumbnail.match(/^data:image\/(jpeg|png|webp);base64,([a-z0-9+/]+=*)$/i);
+    let file='';
+    if(match){
+     file='photos/'+n+'.'+(match[1].toLowerCase()==='jpeg'?'jpg':match[1].toLowerCase());
+     folder.file(file,match[2],{base64:true});photos++;
+    }
+    const blocked=r.sky_visibility==='完全遮蔽';
+    const status=blocked?1:['清楚','部分遮蔽'].includes(r.sky_visibility)?0:null;
+    const visibleGrade=blocked?null:r.grade;
+    csv.push([n,r.observed_at,r.latitude,r.longitude,r.period==='sunrise'?'晨間':'黃昏',visibleGrade,r.fog,r.sky_visibility,status,r.verified===true?'是':'否',file,r.note,r.id]);
+    const {photo_thumbnail,...rest}=r;
+    folder.file('records/'+n+'.json',JSON.stringify({...rest,photo_file:file||null,fully_obscured:status,visible_grade:visibleGrade},null,2));
+   }
+   const quote=x=>'"'+String(x??'').replace(/^[\s]*[=+@-]/,m=>"'"+m).replaceAll('"','""')+'"';
+   folder.file('index.csv','\uFEFF'+csv.map(row=>row.map(quote).join(',')).join('\r\n'));
+   folder.file('README.txt','台灣時間 '+stamp+'，共 '+rows.length+' 筆、'+photos+' 張現存縮圖。含位置及拍攝資訊，請妥善保管。解壓後匯入 observations.json，重複紀錄會略過，新匯入的需重新核實。已移除的照片無法復原。完全遮蔽不等於零級，雲霧為觀測標籤。');
+   const blob=await zip.generateAsync({type:'blob',compression:'STORE'});
+   const a=document.createElement('a');a.href=URL.createObjectURL(blob);a.download='FireCloud-'+stamp+'.zip';
+   document.body.append(a);a.click();a.remove();setTimeout(()=>URL.revokeObjectURL(a.href),60000);
+   importStatus.textContent='已產生 '+rows.length+' 筆紀錄、'+photos+' 張縮圖。請確認下載完成，再核實移除照片。';
+  }catch{importStatus.textContent='備份未完成，請從樣本管理匯出 JSON。'}
+  finally{backup.disabled=false}
+ };
+ aiForm.before(importButton,backup,importStatus,box);
+
  central.hidden=true;adminPanel.hidden=true;
  const intro=aiPanel.querySelector(':scope > p');
  if(intro)intro.textContent='未登入時只存本機。登入人工核對後，可在手機和電腦查看同一批回報。';
