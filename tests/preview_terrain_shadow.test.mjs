@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import {readFileSync} from 'node:fs';
 import {dailyPaths} from '../backend/weather/preview_daily_paths.mjs';
-import {beam,terrainGate,screen,cloudAt,decodeTerrain,terrainAudit} from '../backend/weather/preview_terrain_shadow.mjs';
+import {nearHorizon,beam,terrainGate,screen,cloudAt,decodeTerrain,terrainAudit} from '../backend/weather/preview_terrain_shadow.mjs';
 
 const ridge=[{distanceM:16000,ground:1637}];
 assert.equal(terrainGate(ridge,38,1).state,'blocked');
@@ -37,3 +37,27 @@ assert(report.summary.every(r=>r.comparable300===0&&r.comparableExtended===0));
 assert(report.summary[1].ridgeAboveOneCloudClear>0);
 assert(events.every(p=>p.elevation===0));
 console.log('V5.1 offline geometry, cloud layers, missing data and interpolation PASS');
+const table=JSON.parse(readFileSync(new URL('../backend/weather/near_horizon.json',import.meta.url)));
+assert.equal(report.near10km.available,74);
+assert.equal(report.plan250,null);
+assert.equal(nearHorizon(table,events[0],180,0),null);
+assert.equal(nearHorizon({rows:{}},events[0],110,0),null);
+for(const e of events)for(let d=60;d<=120;d++)for(const az of [d,d+180]){
+ const q=nearHorizon(table,e,az,0);
+ assert.equal(q.az,az);
+ assert(Number.isFinite(q.gates[0].angle));
+ assert(Number.isFinite(q.gates[2].angle));
+ assert(q.gates[2].angle<q.gates[0].angle);
+ assert.equal(nearHorizon(table,e,az,q.gates[0].angle).gates[0].state,'unknown');
+}
+const morning=terrainAudit(dailyPaths(now+6*3600000),null,dem,now+6*3600000);
+assert.equal(morning.near10km.available,74);
+console.log('Near terrain 74 sites x 122 bearings PASS');
+const emptyCache=n=>({records:Array.from({length:n},()=>({models:{}})),fetchedAt:now});
+for(const size of [103,160]){
+ const {plan250}=terrainAudit(events,emptyCache(size),dem,now);
+ assert.equal(plan250.slots,160-size);
+ assert.equal(plan250.missing,74);
+ assert(plan250.primary+plan250.extra<=plan250.slots);
+ assert.equal(plan250.providerCalls,0);
+}

@@ -1,7 +1,8 @@
 // Offline V5.1 comparison only. No fetch, persistence or operational score writes.
+import {readFileSync} from 'node:fs';
 import {gunzipSync} from 'node:zlib';
 import {createHash} from 'node:crypto';
-import {solarPositionNow} from './preview_daily_paths.mjs';
+import {solarPositionNow,compactTargets,dailyTargets} from './preview_daily_paths.mjs';
 import {solarPath} from './preview_solar_path.mjs';
 import {distanceKm} from './preview_path_lookup.mjs';
 import {preferredModels,selectForecastAt} from './preview_model.mjs';
@@ -98,8 +99,29 @@ export function screen(samples,height,alt,limit,radius=R){
  return {value:missing||!used?null:weighted/total,used,missing,lastKm};
 }
 
+// Near-field directional sample only. Never substitute a coarse sample for a missing tile.
+export function nearHorizon(table,event,az,alt){
+ const entry=table?.rows?.[event.lat+','+event.lon];
+ const deg=Math.round(az);
+ if(!entry||!Number.isFinite(alt)||!(deg>=60&&deg<=120||deg>=240&&deg<=300))return null;
+ const [base,data]=entry;
+ const bytes=gunzipSync(Buffer.from(data,'base64'),{maxOutputLength:732});
+ if(bytes.length!==732||!Number.isFinite(base)||base<0||base>9000)throw Error('near DEM metadata');
+ const index=deg<=120?deg-60:deg-240+61;
+ const gates=[base+2,3000,8000].map((height,k)=>{
+  const raw=bytes.readInt16LE(6*index+2*k);
+  if(raw===-32768||height<=base)return {height,state:'unknown'};
+  if(Math.abs(raw)>9000)throw Error('near DEM angle');
+  const angle=raw/100;
+  return {height,angle,state:Math.abs(alt-angle)<=.005?'unknown':alt<angle?'blocked':'clear-at-samples'};
+ });
+ return {base,az:deg,gates};
+}
+
 export function terrainAudit(events,cache,dem,now){
  const ground=decodeTerrain(dem),grids=new Map();
+ const table=JSON.parse(readFileSync(new URL('./near_horizon.json',import.meta.url)));
+ const gaps250=[];
  const rows=events.map(event=>{
   const sun=solarPositionNow(event.lat,event.lon,new Date(event.time+'+08:00'));
   const base=ground(event);
@@ -108,6 +130,8 @@ export function terrainAudit(events,cache,dem,now){
   if(!grids.has(event.time))grids.set(event.time,grid(cache,event.time,now));
   const cells=grids.get(event.time);
   const samples=line.filter(p=>p.distanceM%50000===0).map(p=>({...p,cell:cloudAt(p,cells)}));
+  const quarter=samples.find(p=>p.distanceM===250000);
+  if(!quarter.cell)gaps250.push(quarter);
   const layers=[3000,8000].map(height=>{
    if(base===null||height<=base)return {height,state:'unknown'};
    const coreGate=terrainGate(line.slice(0,300),height,sun.alt);
@@ -118,7 +142,12 @@ export function terrainAudit(events,cache,dem,now){
     effectiveEarthCore:screen(samples,height,sun.alt,300,R*7/6),
     candidate:coreGate.state==='clear-at-samples'?core.value:null};
   });
-  return {lat:event.lat,lon:event.lon,time:event.time,alt:sun.alt,az:sun.az,base,eye,layers};
+  const near=nearHorizon(table,event,sun.az,sun.alt);
+  if(near){
+   const coarse=base===null?null:terrainGate(solarPath(event.lat,event.lon,near.az,distances.slice(0,10)).map(p=>({...p,ground:ground(p)})),base+2,sun.alt);
+   near.coarseAngle=coarse&&!coarse.missing?coarse.angle:null;
+  }
+  return {near,lat:event.lat,lon:event.lon,time:event.time,alt:sun.alt,az:sun.az,base,eye,layers};
  });
  const summary=rows[0]?.layers.map((_,i)=>({
   heightM:rows[0].layers[i].height,
@@ -127,5 +156,22 @@ export function terrainAudit(events,cache,dem,now){
   comparable300:rows.filter(r=>Number.isFinite(r.layers[i].candidate)).length,
   comparableExtended:rows.filter(r=>r.layers[i].extendedState==='clear-at-samples'&&Number.isFinite(r.layers[i].extension?.value)).length
  }))??[];
- return {status:'research-only',source:dem.source,total:rows.length,summary,rows};
+ const valid=rows.filter(r=>Number.isFinite(r.near?.gates[0].angle));
+ const near10km={source:table.source,available:valid.length,
+  missing:rows.length-valid.length,
+  paired:valid.filter(r=>Number.isFinite(r.near.coarseAngle)).length,
+  eyeDifferenceOver1deg:valid.filter(r=>Number.isFinite(r.near.coarseAngle)&&Math.abs(r.near.gates[0].angle-r.near.coarseAngle)>1).length,
+  eyeBlockedHighClear:valid.filter(r=>r.near.gates[0].state==='blocked'&&r.near.gates[2].state==='clear-at-samples').length};
+ // Simulate the unused slots only. Planned points never count as real coverage.
+ let plan250=null;
+ if(events.length===74&&cache?.records?.length>=80&&cache.records.length<=160&&Number.isFinite(now)&&usable(cache.fetchedAt,now)){
+  const fixed=cache.records.slice(80);
+  const slots=Math.max(0,80-fixed.length);
+  const primary=dailyTargets(cache,now,slots).map(([lat,lon])=>({lat,lon}));
+  const extra=gaps250.filter(p=>!primary.some(q=>distanceKm(p,q)<=25));
+  const targets=compactTargets(extra,slots-primary.length);
+  plan250={scenario:'retain-all-supplemental',slots,primary:primary.length,
+   missing:gaps250.length,extra:targets.length,providerCalls:0};
+ }
+ return {plan250,near10km,status:'research-only',source:dem.source,total:rows.length,summary,rows};
 }

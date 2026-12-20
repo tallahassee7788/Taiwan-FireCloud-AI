@@ -41,3 +41,11 @@
 ## 參考資料
 
 [ECMWF 欄位定義](https://open-meteo.com/en/docs/ecmwf-api) · [GFS 欄位定義](https://open-meteo.com/en/docs/gfs-api) · [NOAA ETOPO](https://doi.org/10.25921/fd45-gt74) · [臺灣 20 m 地形資料](https://data.gov.tw/news/33129)
+
+## 近距山脊對照與補點試算（2026-12-20）
+
+- Mapzen Terrain Tiles / Skadi，2026-12-20 取得。[來源與授權](https://registry.opendata.aws/terrain-tiles/) · [各地區資料署名](https://github.com/tilezen/joerd/blob/master/docs/attribution.md)。臺灣周邊使用 Mapzen 合成地形，含 SRTM、海底地形等來源。1 角秒為網格間隔，並不保證每處都有 30 m 實測精度。內政部 20 m DTM 及垂直基準比對待辦。
+- 以 near_horizon.json 的 hashes 對應 15 張圖幅，原檔路徑為 https://s3.amazonaws.com/elevation-tiles-prod/skadi/N23/N23E120.hgt.gz （依圖幅換緯度與檔名）。核對 SHA-256 後執行 node backend/weather/build_near_horizon.mjs 本機圖幅目錄。只保存衍生角度表。建置不連網，手機不下載圖幅。
+- 每站 60–120°、240–300° 各 61 個方位，25 m 間距至 10 km，雙線性內插，海面以下截至 0 m。眼高為當地地面加 2 m，3、8 km 是海拔假設。角度以百分之一度儲存，缺值 -32768。方位取整，接近臨界值、圖幅不全或高度低於地表時保留未知。近距無阻仍可能有遠山及雲層遮蔽。
+- near10km 以相同整度方位比較舊地形及新地形，各用自己的地面高程與取樣間距。差異不能直接解讀為精度提升。舊版 300 km、500 km 結果仍單列，待實拍核對再融合。
+- plan250 假設先保留現有補點，再按 V5.0 規則安排 74 條光路缺格，剩餘空間才模擬 250 km 補點。只列估計需求，不扣額度、不計正式覆蓋。實際網格位置、舊點續期與切換晨昏均會改變結果。
