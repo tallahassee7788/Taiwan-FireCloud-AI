@@ -1470,7 +1470,8 @@ jobs:
               'invalid-observation':'請核對拍攝時間、座標與晨昏時段',
               'archive-unavailable':'暫時無法讀取預報封存，可稍後重試'
             };
-            aiMsg.textContent='實況已儲存，正在查找拍攝前的 V5 預報…';
+            const savedSummary='實況已儲存｜本機累計 '+aiRows.length+' 筆｜';
+            aiMsg.textContent=savedSummary+'正在查找拍攝前的 V5 預報…';
             let result;
             try{
               const r=await fetch('https://taiwan-firecloud-v50-weather.asusm6nb.workers.dev/weather/observation-match',{
@@ -1484,8 +1485,8 @@ jobs:
             const status=result?.status==='matched'?'已配對拍攝前的 V5 預報，待人工審核':(labels[result?.status]??labels['archive-unavailable']);
             try{
               saveV5LocalObservation(aiRows.map(x=>x.id===row.id?{...x,v50_forecast_match:{status:result.status,match:result.match??null,checked_at:new Date().toISOString()}}:x));
-              aiMsg.textContent='實況已儲存｜'+status;
-            }catch{aiMsg.textContent='實況已儲存｜配對結果未能儲存，可稍後重試';}
+              aiMsg.textContent=savedSummary+status;
+            }catch{aiMsg.textContent=savedSummary+'配對結果未能儲存，可稍後重試';}
           }
           aiForm.onsubmit=async e=>{
             e.preventDefault();
@@ -1497,7 +1498,7 @@ jobs:
               return;
             }
             const row={schema_version:3,id:crypto.randomUUID(),observed_at:observed,latitude:lat,longitude:lon,period:String(f.get('period')),grade,fog:f.get('fog')||undefined,sky_visibility:skyField.value||undefined,note:String(f.get('note')),verified:false,weather_features:null,created_at:new Date().toISOString(),photo_color_features:photoColor,photo:photoMeta,photo_thumbnail:photoThumb};
-            if(aiRows.some(x=>x.observed_at===row.observed_at&&x.latitude===lat&&x.longitude===lon&&x.period===row.period)){aiMsg.textContent='已有相同觀測紀錄';return;}
+            if(aiRows.some(x=>x.observed_at===row.observed_at&&x.latitude===lat&&x.longitude===lon&&x.period===row.period)){aiMsg.textContent='已有相同觀測紀錄，未重複新增｜本機累計 '+aiRows.length+' 筆';return;}
             aiSaving=true;
             const submit=aiForm.querySelector('[type=submit]');
             submit.disabled=true;
