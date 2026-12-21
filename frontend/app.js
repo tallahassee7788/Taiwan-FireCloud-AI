@@ -786,6 +786,10 @@ function installPairingPanel({signedIn,call}){
  progress.setAttribute('role','status');
  count.after(summary,formal,details,progress);
  button.textContent='一鍵批次配對';
+ const research=new Set();
+ const hint=document.createElement('small');
+ hint.textContent='登入後會自動補查歷史預報，只送出附近格點與日期。無法確認發布時間的資料只供研究。';
+ button.after(hint);
  const reasons={'no-pre-event-archive':'找不到拍攝前保存的預報','no-compatible-grid-or-hour':'附近沒有符合拍攝時間的完整預報','invalid-observation':'請核對時間、位置和時段','archive-unavailable':'暫時讀不到預報，請稍後重試','rate-limited':'查詢次數已達上限，請稍後再試'};
  const hidden=r=>r.sky_visibility==='完全遮蔽';
  const graded=r=>Number.isInteger(r.grade)&&r.grade>=0&&r.grade<=5;
@@ -800,7 +804,7 @@ function installPairingPanel({signedIn,call}){
   details.replaceChildren(title);
   const groups=new Map();
   for(const r of aiRows){
-   const why=hidden(r)?'霧或雲擋住天空，只保留能見度紀錄':!graded(r)?'尚未評分':matched(r)?'':reasons[r.v50_forecast_match?.status]||'等待查詢';
+   const why=hidden(r)?'霧或雲擋住天空，只保留能見度紀錄':!graded(r)?'尚未評分':matched(r)?'':research.has(r.id)?'已補到歷史天氣，僅供研究':reasons[r.v50_forecast_match?.status]||'等待查詢';
    if(!why)continue;
    if(!groups.has(why))groups.set(why,[]);
    groups.get(why).push(r);
@@ -816,7 +820,7 @@ function installPairingPanel({signedIn,call}){
    details.append(d);
   }
  }
- const reset=()=>{formal.textContent='正式 AI 可用筆數｜登入跨裝置人工核對後查看';};
+ const reset=()=>{research.clear();render();formal.textContent='正式 AI 可用筆數｜登入跨裝置人工核對後查看';};
  let revision=0;
  async function refresh(save=false){
   const key=++revision,session=signedIn();
@@ -826,7 +830,9 @@ function installPairingPanel({signedIn,call}){
    const n=await call(save?'pair-reviewed':'pair-count');
    if(key!==revision||session!==signedIn())return;
    if(!Number.isInteger(n.count)||n.count<0)throw Error();
-   formal.textContent='正式 AI 可用 '+n.count+' 筆｜訓練門檻 150 筆（預覽站已核實並保存配對，最多查最近 500 筆）'+(n.blocked?'｜部分配對因空間不足未保存':'')+(n.conflicts?'｜部分評分不一致，未計入':'');
+   research.clear();for(const id of n.replay?.ids||[])research.add(id);render();
+   const note=({'busy':'預報更新中，請稍後再試','cooldown':'氣象服務冷卻中','daily-limit':'今天已補查過，改天再試','quota':'已達查詢上限','capacity':'儲存空間不足','unavailable':'歷史服務暫時無法使用'})[n.replay?.status];
+   formal.textContent='正式 AI 可用 '+n.count+' 筆｜訓練門檻 150 筆（預覽站已核實並保存配對，最多查最近 500 筆）'+(n.blocked?'｜部分配對因空間不足未保存':'')+(n.conflicts?'｜部分評分不一致，未計入':'')+(n.replay?'｜歷史補配 '+research.size+' 筆（僅供研究）':'')+(note?'｜'+note:'');
   }catch{if(key===revision&&session===signedIn())formal.textContent='正式 AI 筆數暫時無法確認，請稍後再試';}
  }
  button.onclick=async()=>{
@@ -834,7 +840,7 @@ function installPairingPanel({signedIn,call}){
   const rows=aiRows.filter(pending).sort((a,b)=>(Date.parse(a.v50_forecast_match?.checked_at)||0)-(Date.parse(b.v50_forecast_match?.checked_at)||0));
   let done=0,ok=0,stop='';
   aiSaving=true;button.disabled=true;
-  const show=()=>{progress.textContent='已處理 '+done+' / '+rows.length+' 筆，新增配對 '+ok+' 筆，未配對 '+(done-ok)+' 筆'+stop;};
+  const show=()=>{progress.textContent='已處理 '+done+' / '+rows.length+' 筆，新增配對 '+ok+' 筆，未取得拍攝前預報 '+(done-ok)+' 筆'+stop;};
   try{
    show();
    while(done<rows.length){
@@ -863,7 +869,7 @@ function installPairingPanel({signedIn,call}){
     ok+=[...updates.values()].filter(x=>x.status==='matched').length;done+=part.length;show();
     if(!session&&done<rows.length)await new Promise(resolve=>setTimeout(resolve,350));
    }
-   if(!stop)await refresh(true);
+   if(!stop){progress.textContent='正在核對正式配對並補查歷史預報…';await refresh(true);}
   }catch{stop='｜無法保存，請先匯出備份並檢查空間'}
   finally{aiSaving=false;button.disabled=false;show();render()}
  };
@@ -945,7 +951,7 @@ function installPhotoReview(){
  }
  async function call(action,data={},token=session){
   const res=await fetch('https://taiwan-firecloud-v50-weather.asusm6nb.workers.dev/weather/photo-review?action='+action,{
-   method:'POST',redirect:'error',cache:'no-store',headers:{Authorization:'Bearer '+token,'Content-Type':'application/json'},body:JSON.stringify(data),signal:AbortSignal.timeout(15000)});
+   method:'POST',redirect:'error',cache:'no-store',headers:{Authorization:'Bearer '+token,'Content-Type':'application/json'},body:JSON.stringify(data),signal:AbortSignal.timeout(action==='pair-reviewed'?50000:15000)});
   if(res.status===429)throw Error('429');
   if(res.status===401){clear();throw Error('請確認管理授權碼或重新登入')}
   if(res.status===503){const body=await res.json().catch(()=>({}));throw Error(body.error==='auth-unavailable'?'管理授權暫時無法使用（'+(body.reason||'連線失敗')+'），本機樣本仍保留。':'核對資料庫暫時無法使用，請稍後再試。')}

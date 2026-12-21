@@ -1,3 +1,4 @@
+import {decodeSnapshot} from './compression.mjs';
 // The three evidence tracks are not interchangeable; never count a photo twice.
 import {fields} from '../weather/preview_model.mjs';
 import {candidateObservation,decodeCandidateFeature,syncCandidateFeatures} from './candidate-features.mjs';
@@ -6,7 +7,7 @@ const parse=s=>{try{return JSON.parse(s)}catch{return null}};
 const validFields=v=>v&&fields.every(k=>Number.isFinite(v[k])&&v[k]>=0)&&['cloud_cover_low','cloud_cover_mid','cloud_cover_high','relative_humidity_2m'].every(k=>v[k]<=100);
 const labels=new Set(['positive','point-negative']);
 const identity=(r,o)=>JSON.stringify([r.observed_at,r.latitude,r.longitude,o.period]);
-function validHistorical(p,o){
+export function validHistorical(p,o){
  if(!p||p.id!==o.id||p.status!=='historical-research-paired'||p.source!=='historical-forecast-api'||p.formalTrainingEligible!==false||p.label!==o.label||p.period!==o.period||p.observedAt!==o.observedAt||!validFields(p.fields))return false;
  const d=p.maxDistanceKm,n=p.gridCount;
  return Number.isFinite(d)&&d>=0&&d<50&&Number.isInteger(n)&&n>=1&&n<=4&&!(d>15&&n<2)&&p.spatialWeight===(d<=5?1:d<=15?.9:d<=25?.7:d<=35?.4:.2);
@@ -51,7 +52,7 @@ export function auditSamples(observations,historical,contexts,prospectiveWeather
  return {status:'audited-research-evidence',uploadedRows:observations.length,uniqueObservations:ids.size,matchedResearch:count,positive,pointNegative:negative,fogWithArchivedWeather,independentDates:dates.size,independentDatePeriods:events.size,tracks,rejected,groupedValidationFeasible:groupedFeasible,groupedTrain:train.length,groupedTest:test.length,researchBiasEligibility:count>=10&&groupedFeasible?'blocked-no-prospective-A-B-score-evidence':'blocked-insufficient-independent-groups-or-labels',researchLightGBMEligibility:count>=30&&groupedFeasible?'blocked-research-only-not-prospective-A-B-C':'blocked-insufficient-independent-groups-or-labels',weatherOnlyShadowEligibility:count>=30&&groupedFeasible?'eligible-for-independent-weather-only-shadow-test':'blocked-insufficient-independent-groups-or-labels',formalTrainingEligible:0,operationalPromotion:false,providerCalls:0,matchedIds:matched.map(m=>m.id).sort(),...(includeSamples?{shadowRows}: {})};
 }
 export async function auditDatabase(db,{includeSamples=false}={}){
- const tables=await db.prepare("SELECT name FROM sqlite_master WHERE type='table' AND name IN ('v50_observation_candidates','v50_historical_research_pairs','v50_observation_research_pairs','v50_candidate_weather_features')").all();
+ const tables=await db.prepare("SELECT name FROM sqlite_master WHERE type='table' AND name IN ('v50_observation_candidates','v50_historical_research_pairs','v50_observation_research_pairs','v50_candidate_weather_features','v50_review_replay')").all();
  const names=new Set(tables.results.map(r=>r.name));
  const read=async(table,cols)=>names.has(table)?(await db.prepare('SELECT '+cols+' FROM '+table+' ORDER BY 1 LIMIT 2001').all()).results:[];
  const [o,h,c,f]=await Promise.all([read('v50_observation_candidates','id,event_id,observed_at,latitude,longitude,payload,training_eligible'),read('v50_historical_research_pairs','id,payload'),read('v50_observation_research_pairs','observation_id,policy,payload,formal_training_eligible'),read('v50_candidate_weather_features','*')]);
@@ -59,6 +60,24 @@ export async function auditDatabase(db,{includeSamples=false}={}){
  const observations=new Map(o.map(row=>[row.id,candidateObservation(row,Date.now())]));
  const prospectiveWeather=new Map();let rejectedFeatures=0;
  for(const row of f){try{const weather=await decodeCandidateFeature(row,observations.get(row.id));if(weather)prospectiveWeather.set(row.id,weather);else rejectedFeatures++;}catch{rejectedFeatures++;}}
+ // Only fill missing research features for an existing matching candidate. Never change its label.
+ if(names.has('v50_review_replay')){
+  const fallback=new Map();
+  for(const row of await read('v50_review_replay','*')){
+   try{
+    const p=JSON.parse(await decodeSnapshot(row));
+    if(p.formalTrainingEligible===false&&p.weather?.formalTrainingEligible===false&&p.weather.source==='historical-forecast-api'&&p.reviewId)fallback.set(p.reviewId,p);
+   }catch{rejectedFeatures++}
+  }
+  const prior=new Map(h.map(row=>[row.id,parse(row.payload)]));
+  for(const row of o){
+   const x=observations.get(row.id),p=fallback.get(row.id),meta=parse(row.payload);
+   if(!x||!p||!labels.has(x.label)||validHistorical(prior.get(row.id),meta)||prospectiveWeather.has(row.id))continue;
+   if(p.identity!==JSON.stringify([x.lat,x.lon,Math.floor(x.observedAt/60000)*60000,x.period]))continue;
+   const item={...p.weather,id:x.id,label:x.label,period:x.period,observedAt:meta.observedAt,status:'historical-research-paired'};
+   if(validHistorical(item,meta))h.push({id:x.id,payload:JSON.stringify(item)});
+  }
+ }
  const audit=auditSamples(o,h,c,prospectiveWeather,{includeSamples});delete audit.matchedIds;audit.durableCandidateFeatures=prospectiveWeather.size;audit.rejectedCandidateFeatures=rejectedFeatures;
  const datasetSha256=Array.from(new Uint8Array(await crypto.subtle.digest('SHA-256',new TextEncoder().encode(JSON.stringify([o,h,c,f])))),v=>v.toString(16).padStart(2,'0')).join('');
  return {...audit,datasetSha256,sourceTables:[...names].sort(),missingObservationTable:!names.has('v50_observation_candidates')};

@@ -59,3 +59,16 @@ assert.equal((await send('list',mobile)).status,401);
 sql.exec('UPDATE v50_review_sessions SET expires=0');
 assert.equal((await send('list',pc)).status,401);
 console.log('Cross-device review regression passed');
+
+ // Regression: archived weather without trustworthy publication time stays out of formal pairs.
+{
+ const {historicalWeather}=await import('./review-recovery.mjs');
+ const {fields}=await import('../weather/preview_model.mjs');
+ const o={lat:23,lon:120,observedAt:Date.parse('2026-12-16T06:00+08:00')};
+ const point={latitude:23,longitude:120,utc_offset_seconds:28800,hourly:{time:['2026-12-16T06:00'],...Object.fromEntries(fields.map(k=>[k,[1]]))}};
+ const row={ecmwf_ifs:point,gfs_seamless:point};
+ assert.equal(historicalWeather(o,[row]).formalTrainingEligible,false);
+ assert.equal(historicalWeather(o,[{ecmwf_ifs:point}]),null);
+ assert.equal(historicalWeather({...o,lat:24},[row]),null);
+ assert.equal(historicalWeather({...o,lat:23.2},[row,row]),null);
+}

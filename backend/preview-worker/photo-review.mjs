@@ -1,3 +1,4 @@
+import * as recovery from './review-recovery.mjs';
 import {eligibleWeatherLocation,matchWeatherStates,pairArchived} from './forecast-evidence.mjs';
 const origin='https://taiwan-firecloud-v50-preview.pages.dev';
 const enc=new TextEncoder();
@@ -46,7 +47,7 @@ export async function reviewedInputs(db,source){
  const {results}=await db.prepare('SELECT payload,final_grade FROM v50_photo_reviews WHERE reviewed_at IS NOT NULL ORDER BY reviewed_at DESC LIMIT ?').bind(500-source.length).all();
  return source.concat(results.map(r=>{
   const o=JSON.parse(r.payload);
-  return {lat:o.latitude,lon:o.longitude,observedAt:Date.parse(o.observed_at),period:o.period,verified:true,grade:r.final_grade};
+  return {reviewId:o.id,lat:o.latitude,lon:o.longitude,observedAt:Date.parse(o.observed_at),period:o.period,verified:true,grade:r.final_grade};
  }).filter(o=>o.observedAt>=Date.UTC(2000,0,1)&&o.lat>=21.8&&o.lat<=25.4&&o.lon>=119.3&&o.lon<=122.1));
 }
 export async function photoReview(req,env){
@@ -81,8 +82,8 @@ export async function photoReview(req,env){
   if(!data)return reply({},400);
   if(action==='pair-count'||action==='pair-reviewed'){
    // Use only authenticated, server-reviewed labels. Ignore client grades and matches.
-   const result=await pairArchived(db,await reviewedInputs(db,[]),now,{storedOnly:action==='pair-count'});
-   return reply({count:result.pairs.length,blocked:result.diagnostics.capacityBlocked||0,conflicts:result.diagnostics.conflictingLabels});
+   const result=await pairArchived(db,await reviewedInputs(db,[]),now,{storedOnly:action==='pair-count',recovery});
+   return reply({replay:result.replay,count:result.pairs.length,blocked:result.diagnostics.capacityBlocked||0,conflicts:result.diagnostics.conflictingLabels});
   }
   if(action==='pair-batch'){
    if(!Array.isArray(data.rows)||!data.rows.length||data.rows.length>20)return reply({},400);

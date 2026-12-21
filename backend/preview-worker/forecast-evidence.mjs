@@ -124,7 +124,7 @@ export async function saveFeatureRows(db,table,items,now){
  }
  return readFeatureRows(db,table,items.map(x=>x.id));
 }
-export async function pairArchived(db,observations,now=Date.now(),{storedOnly=false}={}){
+export async function pairArchived(db,observations,now=Date.now(),{storedOnly=false,recovery=null}={}){
  if(!Array.isArray(observations)||observations.length>500)throw Error('Invalid observation bound');
  const unique=new Map(),conflicted=new Set();
  for(const o of observations){
@@ -142,8 +142,15 @@ export async function pairArchived(db,observations,now=Date.now(),{storedOnly=fa
   if(saved?.weather){pairs.push({...saved.weather,grade:o.grade});storedCount++;continue}
   pending.push({...o,key});
  }
- if(storedOnly)return {pairs,diagnostics:{conflictingLabels:conflicted.size+storedConflicts}};
+ if(storedOnly)return {pairs,diagnostics:{conflictingLabels:conflicted.size+storedConflicts},replay:recovery?await recovery.replay(db,pending.map(o=>({o})),now):undefined};
  const {states,archiveCount}=await matchWeatherStates(db,pending,now);
+ let report;
+ if(recovery){
+  try{
+   await recovery.restoreEvidence(db,states,now);
+   report=await recovery.replay(db,states,now,true);
+  }catch{report={status:'unavailable',research:0,ids:[]}}
+ }
  // New feature writes remain separate and immutable; fail closed on capacity and integrity failure.
  let capacityBlocked=0;
  if(states.some(s=>s.best)){
@@ -155,6 +162,6 @@ export async function pairArchived(db,observations,now=Date.now(),{storedOnly=fa
    for(const s of matched){const saved=await storedReviewed(stored.get(s.o.key),s.o);if(!saved||saved.conflict){storedConflicts++;continue}pairs.push({...saved.weather,grade:s.o.grade});storedCount++;}
   }
  }
- const diagnostics={invalidOrUnverified:unique.size-valid.length,noProspectiveArchive:states.filter(s=>!s.prior).length,noCompatibleGridHourOrBlend:states.filter(s=>s.prior&&!s.best).length,matched:pairs.length,durableReviewedFeatures:storedCount,conflictingLabels:conflicted.size+storedConflicts,capacityBlocked,retentionDays:EVIDENCE_RETENTION_DAYS,maxSnapshots:EVIDENCE_MAX_SNAPSHOTS};
- return {status:pairs.length?'real-pairs-available':'blocked-no-real-pairs',archiveCount,observations:unique.size,pairs,diagnostics};
+ const diagnostics={...(report?{replayStatus:report.status,researchOnly:report.research,recoveredWeather:report.restored}:{}),invalidOrUnverified:unique.size-valid.length,noProspectiveArchive:states.filter(s=>!s.prior).length,noCompatibleGridHourOrBlend:states.filter(s=>s.prior&&!s.best).length,matched:pairs.length,durableReviewedFeatures:storedCount,conflictingLabels:conflicted.size+storedConflicts,capacityBlocked,retentionDays:EVIDENCE_RETENTION_DAYS,maxSnapshots:EVIDENCE_MAX_SNAPSHOTS};
+ return {status:pairs.length?'real-pairs-available':'blocked-no-real-pairs',archiveCount,observations:unique.size,pairs,diagnostics,...(report?{replay:report}:{})};
 }
