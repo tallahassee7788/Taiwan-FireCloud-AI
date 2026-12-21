@@ -871,6 +871,13 @@ function installPairingPanel({signedIn,call}){
    try{localStorage.setItem(cacheKey,JSON.stringify([...research]))}catch{warning='｜裝置無法保存分類，重新開啟後請登入同步'};
    const note=({'busy':'預報更新中，請稍後再試','cooldown':'氣象服務冷卻中','daily-limit':'今天已補查過，改天再試','quota':'已達查詢上限','capacity':'儲存空間不足','unavailable':'歷史服務暫時無法使用'})[n.replay?.status];
    formal.textContent='雲端同步（最近 500 筆）｜'+(Array.isArray(n.reviews)?'人工已驗證 '+reviews.length+' 筆｜':'')+'正式 AI 可用 '+n.count+' / 150 筆'+(n.blocked?'｜部分配對因空間不足未保存':'')+(n.conflicts?'｜部分評分不一致，未計入':'')+(n.replay?'｜歷史補配 '+ids.size+' 筆（僅供研究）':'')+(note?'｜'+note:'')+warning;
+   const sat=n.satelliteReplay;
+   if(sat?.formalTrainingEligible===false&&sat.operationalPromotion===false){
+    const labels={late:'影像發布太晚',header:'影像時間待核對',time:'掃描時間不符',coverage:'雲圖範圍不足',motion:'附近雲移動資料不足',budget:'留待下一批',network:'暫時連不上',http404:'找不到影像',http403:'來源拒絕讀取',identical:'兩張影像相同'};
+    const errors=Object.entries(sat.failed||{}).map(([k,v])=>(labels[k]||'影像讀取失敗')+' '+v+' 筆');
+    const stage=sat.trained?'已完成實驗訓練':sat.reason==='insufficient-independent-labels'?'還需要不同日期有燒和沒燒的樣本':'需要至少 30 筆、3 個不同日期';
+    formal.textContent+='｜衛星回溯實驗（'+new Date(sat.at).toLocaleDateString('zh-TW',{timeZone:'Asia/Taipei'})+'）可用 '+sat.usable+' / '+sat.total+' 筆｜'+stage+(errors.length?'｜'+errors.join('、'):'')+'。不影響正式預報。';
+   }
    }catch{if(key===revision&&session===signedIn()){confirmed=false;render();formal.textContent='已登入，暫時無法取得核對結果。請按更新核對結果。';retryCount.hidden=false;}}
   finally{if(key===revision){checking=false;button.disabled=aiSaving;}}
  }

@@ -90,7 +90,14 @@ export async function photoReview(req,env){
     COALESCE(reviewed_at,json_extract(payload,'$.visibility_reviewed_at')) AS stamp
     FROM v50_photo_reviews WHERE COALESCE(reviewed_at,json_extract(payload,'$.visibility_reviewed_at')) IS NOT NULL
     ORDER BY stamp DESC,id LIMIT 500`).all()).results;
-   return reply({reviews,replay:result.replay,count:result.pairs.length,blocked:result.diagnostics.capacityBlocked||0,conflicts:result.diagnostics.conflictingLabels});
+   let satelliteReplay=null;
+   try{
+    if(await db.prepare("SELECT name FROM sqlite_master WHERE type='table' AND name='v50_satellite_replay_experiments'").first()){
+     const row=await db.prepare('SELECT summary,created_at FROM v50_satellite_replay_experiments ORDER BY created_at DESC LIMIT 1').first();
+     if(row)satelliteReplay={...JSON.parse(row.summary),at:row.created_at};
+    }
+   }catch{/* A research outage must not block reviews. */}
+   return reply({satelliteReplay,reviews,replay:result.replay,count:result.pairs.length,blocked:result.diagnostics.capacityBlocked||0,conflicts:result.diagnostics.conflictingLabels});
   }
   if(action==='pair-batch'){
    if(!Array.isArray(data.rows)||!data.rows.length||data.rows.length>20)return reply({},400);

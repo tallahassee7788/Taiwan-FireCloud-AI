@@ -20,7 +20,7 @@ export function planShadow(rows){
  const data={policy:POLICY,featureKeys:fields,rows:sorted};
  return {...data,datasetSha256:hash(JSON.stringify(data)),eligible,cutoff,trainCount:train.length,testCount:test.length,days:days.length,formalTrainingEligible:false,operationalPromotion:false};
 }
-async function openDB(){
+export async function openDB(){
  const {CLOUDFLARE_API_TOKEN,CLOUDFLARE_ACCOUNT_ID}=process.env;
  assert(CLOUDFLARE_API_TOKEN&&CLOUDFLARE_ACCOUNT_ID);
  const root='https://api.cloudflare.com/client/v4/accounts/'+CLOUDFLARE_ACCOUNT_ID+'/d1/database';
