@@ -10,9 +10,37 @@ def get(url,limit):
     with urllib.request.urlopen(url,timeout=40) as r: data=r.read(limit+1)
     if len(data)>limit: raise ValueError("size limit")
     return data
+_relay=False
+def relay_metadata(key):
+    import hmac,time
+    stamp=str(int(time.time()*1000))
+    sig=hmac.digest(key.encode(),('v50:O-B0033-003:'+stamp).encode(),'sha256').hex()
+    req=urllib.request.Request('https://taiwan-firecloud-v50-weather.asusm6nb.workers.dev/weather/satellite-metadata',
+        method='POST',headers={'X-Observed-Request':stamp,'X-Collector-Signature':sig})
+    class NoRedirect(urllib.request.HTTPRedirectHandler):
+        def redirect_request(self,*args):return None
+    print('METADATA_ROUTE preview-worker',flush=True)
+    with urllib.request.build_opener(NoRedirect).open(req,timeout=25) as r:
+        data=r.read(1000001)
+    if len(data)>1000000:raise ValueError('size limit')
+    return data
+
 def metadata():
+    global _relay
     key=os.environ["CWA_API_KEY"]
-    raw=get("https://opendata.cwa.gov.tw/fileapi/v1/opendataapi/O-B0033-003?"+urllib.parse.urlencode({"Authorization":key,"format":"XML"}),1000000)
+    if _relay:
+        raw=relay_metadata(key)
+    else:
+        try:
+            raw=get("https://opendata.cwa.gov.tw/fileapi/v1/opendataapi/O-B0033-003?"+urllib.parse.urlencode({"Authorization":key,"format":"XML"}),1000000)
+        except urllib.error.HTTPError:
+            raise
+        except (urllib.error.URLError,TimeoutError,ConnectionError,http.client.IncompleteRead,socket.gaierror) as exc:
+            # Switch routes only on the existing budgeted retry. No extra calls.
+            if os.getenv('SATELLITE_SCHEDULED')=='true':
+                print('METADATA_CONNECTION_ERROR',type(getattr(exc,'reason',exc)).__name__,flush=True)
+                _relay=True
+            raise
     root=ET.fromstring(raw)
     if root.findtext(".//{*}dataid")!="O-B0033-003" or root.findtext(".//{*}ProductURL")!=URL: raise ValueError("metadata identity")
     t=dt.datetime.fromisoformat(root.findtext(".//{*}ObsTime/{*}Datetime").replace("Z","+00:00"))

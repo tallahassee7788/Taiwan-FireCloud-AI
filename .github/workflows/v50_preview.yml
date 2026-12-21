@@ -73,7 +73,7 @@ jobs:
         run: |
           python -m py_compile backend/weather/satellite_motion.py backend/weather/satellite_collect.py
           python tests/preview_satellite_retry.py
-          node --test tests/preview_motion_recovery.test.mjs
+          node --test tests/preview_motion_recovery.test.mjs tests/preview_satellite_metadata.test.mjs
           python - <<'PY'
           import ast
           import datetime as dt
@@ -827,7 +827,7 @@ jobs:
               const [r,mod]=await Promise.all([fetch('./satellite/motion/vectors.json',{cache:'no-store',signal:AbortSignal.timeout(15000)}),import('../backend/weather/preview_satellite_motion.mjs')]);
               if(!r.ok)throw Error('HTTP '+r.status);
               const raw=await r.json(),result=mod.liveMotion(raw);
-              const reasons={'expired-observation':'影像已超過 60 分鐘，'+mod.motionWindow(),'missing-observation-time':'缺少有效觀測時間','future-observation':'觀測時間晚於目前時間','invalid-frame-hashes':'無法確認兩張影格不同','unverified-frame-time':'影像時間未驗證','invalid-frame-interval':'雙影像間隔不合格','invalid-frame-availability':'光流產出時間無效','collector-ineligible':'來源判定不可用於預報','no-eligible-vectors':'無合格向量','missing-vectors':'缺少向量'};
+              const reasons={'expired-observation':(mod.motionWindow().includes('暫停')?mod.motionWindow()+'。上一張影像已超過 60 分鐘':'影像已超過 60 分鐘，擷取時段內尚未更新'),'missing-observation-time':'缺少有效觀測時間','future-observation':'觀測時間晚於目前時間','invalid-frame-hashes':'無法確認兩張影格不同','unverified-frame-time':'影像時間未驗證','invalid-frame-interval':'雙影像間隔不合格','invalid-frame-availability':'光流產出時間無效','collector-ineligible':'來源判定不可用於預報','no-eligible-vectors':'無合格向量','missing-vectors':'缺少向量'};
               el.textContent='衛星光流：'+(result.vectors.length?'合格 '+result.vectors.length+' 個向量（尚未修正指數）':(reasons[result.reason]||result.reason)+'｜不修正指數');
               v50MotionRaw=result.vectors.length?raw:null;
               updateMotionComparison();
@@ -1238,7 +1238,7 @@ jobs:
           # Existing status expression has no closing parenthesis after the suffix.
           old="(reasons[result.reason]||result.reason)+'｜不修正指數');" if old in s else "(reasons[result.reason]||result.reason)+'｜不修正指數';"
           assert old in s
-          s=s.replace(old,"(reasons[result.reason]||result.reason)+'｜不修正指數');el.textContent+='｜影像 '+stamp(raw.observation_at)+'｜新鮮度 '+(Number.isFinite(age)&&age>=0?Math.floor(age)+' 分鐘':'未知')+'｜原始向量 '+(raw.vectors?.length??0)+'｜上次檢查 '+checked+'｜目標每30分鐘（20:30–07:30、11:00–18:00；實際執行以擷取紀錄為準）';")
+          s=s.replace(old,"(reasons[result.reason]||result.reason)+'｜不修正指數');el.textContent+='｜影像 '+stamp(raw.observation_at)+'｜新鮮度 '+(Number.isFinite(age)&&age>=0?Math.floor(age)+' 分鐘':'未知')+'｜目前可用 '+result.vectors.length+' 個向量（上次影像 '+(raw.vectors?.length??0)+' 個）｜上次檢查 '+checked+'｜目標每30分鐘（20:30–07:30、11:00–18:00；實際執行以擷取紀錄為準）';")
           assert 'motionLayerV5.addTo(mapV5)' in s and '上次檢查' in s
           s=s.replace('<option value="O-B0033-004">可見光黑白（KMZ）</option>','')
           assert 'O-B0033-004' not in s
@@ -1319,7 +1319,7 @@ jobs:
             health.dataset.mode=past?'historical':replay?'retained':'live';
             const age=Number.isFinite(v50Snapshot?.fetchedAt)?(Date.now()-v50Snapshot.fetchedAt)/v50Hour:null;
             const cooldown=v50LastWeather?.cooldownUntil>Date.now();
-            health.textContent=daySelect.value+' '+(period.value==='sunrise'?'晨間':'黃昏')+'｜'+mode+'｜氣象來源：'+sourceText+'｜有效顯示 '+candidate.length+'/'+v50Latest.length+' 點'+(age===null?'':'｜資料取得 '+fmt(v50Snapshot.fetchedAt)+'（'+age.toFixed(1)+' 小時前）')+(displayProxyCount?'｜基礎氣象／部分遮蔽代理 '+displayProxyCount+' 點（不計正式300 km驗收）':'')+(pathCoverage===null?'':'｜300 km 光路覆蓋 '+Math.round(pathCoverage*100)+'%（獨立 '+Math.round((independentPathCoverage||0)*100)+'%）｜完整 '+fullPaths+'/'+v50Latest.length+' 條')+(cooldown?'｜API 冷卻至 '+fmt(v50LastWeather.cooldownUntil):'');
+            health.textContent=daySelect.value+' '+(period.value==='sunrise'?'晨間':'黃昏')+'｜'+mode+'｜氣象來源：'+sourceText+'｜有效顯示 '+candidate.length+'/'+v50Latest.length+' 點'+(age===null?'':'｜資料取得 '+fmt(v50Snapshot.fetchedAt)+'（'+age.toFixed(1)+' 小時前）')+(displayProxyCount?'｜基礎氣象／部分遮蔽代理 '+displayProxyCount+' 點（不計正式300 km驗收）':'')+(pathCoverage===null?'':'｜300 km 光路覆蓋 '+Math.round(pathCoverage*100)+'%（獨立 '+Math.round((independentPathCoverage||0)*100)+'%）｜完整 '+fullPaths+'/'+v50Latest.length+' 條')+(!v50Replay()&&fullPaths<v50Latest.length&&v50Offshore?.lastAttemptAt?'｜'+(period.value==='sunrise'?'晨間看東邊':'黃昏看西邊')+'，還有 '+(v50Latest.length-fullPaths)+' 個地點未算完整。外海資料上次更新 '+fmt(v50Offshore.fetchedAt)+(v50Offshore.lastAttemptAt+21600000>Date.now()?'，最快 '+fmt(v50Offshore.lastAttemptAt+21600000)+' 可再補查':'，等待下次檢查'):'')+(cooldown?'｜API 冷卻至 '+fmt(v50LastWeather.cooldownUntil):'');
             if(!candidate.length)health.textContent+=historyPending?'｜正在讀取已封存資料':'｜本日期時段資料不足（不繪製猜測值）';
             if(!v50Snapshot&&v50WeatherChecked)health.textContent+='｜上次獨立快取 '+fmt(v50LastWeather?.fetchedAt);
             if(v50Snapshot?.modelFetchedAt){const times=[['ECMWF','ecmwf_ifs'],['GFS','gfs_seamless']].map(([name,key])=>name+' '+fmt(v50Snapshot.modelFetchedAt[key]));health.textContent+='｜模型各自取得 '+times.join('／');}
@@ -1663,6 +1663,10 @@ jobs:
           from pathlib import Path
           p=Path('preview-dist/preview/app.js')
           s=p.read_text()
+          # V5 already shows the independent Worker cooldown. Remove the legacy forecast-status timer.
+          start=s.index('async function refreshCooldownLabel(){')
+          end=s.index('setInterval(refreshCooldownLabel,60000);',start)+len('setInterval(refreshCooldownLabel,60000);')
+          s=s[:start]+s[end:].replace('refreshCooldownLabel();','')
           for name in ('vectors.json','acquisition.json'):
               old='./satellite/motion/'+name
               assert old in s

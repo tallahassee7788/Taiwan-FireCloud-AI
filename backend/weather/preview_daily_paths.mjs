@@ -73,8 +73,16 @@ export function compactTargets(gaps,limit,radius=25){
 
 export function dailyTargets(snapshot,now,limit,planned=[]){
  const events=dailyPaths(now);
- const gaps=events.flatMap(event=>coreIndependentGaps(snapshot,event,{now}));
- return compactTargets(gaps.filter(g=>!planned.some(p=>distanceKm(p,g)<=25)),limit);
+ if(!events.length||limit<=0)return [];
+ const plan=(batch,skip,slots)=>compactTargets(batch.flatMap(event=>coreIndependentGaps(snapshot,event,{now})).filter(g=>!skip.some(p=>distanceKm(p,g)<=25)),slots);
+ const first=plan(events,planned,limit);
+ // Keep the next sunrise/sunset first. Spend only spare slots on the
+ // opposite corridor so switching periods need not start from scratch.
+ if(first.length>=limit)return first;
+ const end=Math.max(...events.map(e=>Date.parse(e.time+'+08:00')));
+ const second=dailyPaths(end+60000);
+ const skip=planned.concat(first.map(([lat,lon])=>({lat,lon})));
+ return first.concat(plan(second,skip,limit-first.length));
 }
 
 export {solarPositionNow};

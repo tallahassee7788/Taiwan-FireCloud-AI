@@ -21,6 +21,13 @@ export async function refreshOffshore(env,guard,{now=Date.now(),fetcher=fetch}={
   if(!Number.isFinite(snapshot.fetchedAt)||snapshot.fetchedAt>now||now-snapshot.fetchedAt>12*H||snapshot.records?.length!==80)return {status:'no-fresh-core'};
   const prior=await db.prepare("SELECT * FROM v50_offshore_supplement WHERE id='current'").first();
   const previous=prior?JSON.parse(await decodeSnapshot(prior)):null;
+  // Hourly events can arrive a few seconds earlier than the previous
+  // successful batch. Wait out the remainder, never shorten the 6h guard.
+  const remaining=previous?.lastAttemptAt+6*H-now;
+  if(remaining>0&&remaining<=15000&&Math.abs(Date.now()-now)<15000){
+   await new Promise(resolve=>setTimeout(resolve,remaining+100));
+   now=Date.now();
+  }
   const result=await supplementOffshore(snapshot,null,offshoreEvents(now),{now,previous,fetcher,renewBeforeMs:3*H,includeDaily:true,reserve:async n=>{
    if((await guard(env,db,now,n)).status!=='shared-budget-pass')return false;
    const day=new Date(now).toISOString().slice(0,10);

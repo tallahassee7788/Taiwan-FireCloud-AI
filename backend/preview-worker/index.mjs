@@ -1,3 +1,4 @@
+import {satelliteMetadata} from './satellite-metadata.mjs';
 import * as recovery from './review-recovery.mjs';
 import {refreshOffshore} from './offshore-refresh.mjs';
 import {photoReview,reviewedInputs} from "./photo-review.mjs";
@@ -30,6 +31,7 @@ export default {
  })());},
  async fetch(request,env){
   const url=new URL(request.url);
+  if(url.pathname==='/weather/satellite-metadata')return satelliteMetadata(request,env);
   if(url.pathname==="/weather/photo-review")return photoReview(request,env);
   if(request.method==='POST'&&url.pathname==='/weather/observation-match'){
    const origin='https://taiwan-firecloud-v50-preview.pages.dev';
