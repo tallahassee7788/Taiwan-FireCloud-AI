@@ -60,6 +60,12 @@ def segment(t,seq,folder):
     check(h['file_name'].decode().strip().removesuffix('.bz2')==file and
           h['observation_area']==b'FLDK' and int(h['observation_timeline'])==int(d.strftime('%H%M')),'header')
     check(t-60000<=start<end<=t+11*minute and end<=created+2000 and published>=end,'time')
+    offset=0
+    for block in range(1,7):
+        check(data[offset]==block,'header')
+        offset+=int.from_bytes(data[offset+1:offset+3],'little')
+    check(data[offset]==7 and data[offset+3]==10 and data[offset+4]==seq and
+          int.from_bytes(data[offset+5:offset+7],'little')==1+550*(seq-1),'header')
     p=folder/file
     p.write_bytes(data)
     return str(p),dict(name=file,start=start,end=end,created=created,published=published,sha256=hashlib.sha256(raw).hexdigest())
@@ -70,7 +76,9 @@ def frame(t):
     try:
         with tempfile.TemporaryDirectory() as folder:
             files,heads=zip(*(segment(t,i,Path(folder)) for i in (3,4)))
-            check(len({(h['start'],h['end']) for h in heads})==1,'time')
+            # S03 and S04 scan different lines sequentially within one nominal slot.
+            check(heads[0]['start']<heads[0]['end']<=heads[1]['end'] and
+                  abs(heads[0]['end']-heads[1]['start'])<=2,'scan-gap')
             sc=Scene(reader='ahi_hsd',filenames=list(files))
             sc.load(['B13'],calibration='brightness_temperature')
             band=sc['B13']
