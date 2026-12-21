@@ -27,15 +27,21 @@ const signature=hash(['H09-B13-v1',rows]);
 const table='v50_satellite_replay_experiments';
 if(process.argv[2]==='prepare'){
  fs.mkdirSync(root,{recursive:true,mode:0o700});
- const previous={};
+ const previous={};let latest;
  if((await db.prepare("SELECT name FROM sqlite_master WHERE type='table' AND name=?").bind(table).first())){
   const past=(await db.prepare('SELECT * FROM '+table+' ORDER BY created_at DESC LIMIT 4').all()).results;
   for(const row of past){
    const data=JSON.parse(await decodeSnapshot(row));
    if(data.policy!=='H09-B13-v1')continue;
+   latest??=data.signature;
    for(const x of data.samples)previous[x.key]??=x;
   }
  }
+ if(!rows.length||(latest===signature&&process.env.REPLAY_RETRY!=='true')){
+  console.log('No new reviewed historical samples; no downloads');
+  process.exit(0);
+ }
+ fs.appendFileSync(process.env.GITHUB_OUTPUT,'run=true\n');
  fs.writeFileSync(root+'input.json',JSON.stringify({signature,rows,previous}),{mode:0o600});
  console.log('Reviewed historical research rows:',rows.length);
 }else if(process.argv[2]==='save'){

@@ -2018,15 +2018,16 @@ jobs:
           if-no-files-found: ignore
       - name: Prepare authenticated historical satellite candidates (no photo export)
         id: replay_prepare
-        if: github.ref == 'refs/heads/test/v5.0-preview' && github.event_name == 'push' && contains(github.event.head_commit.message, '[sat-replay]')
+        if: github.ref == 'refs/heads/test/v5.0-preview' && github.event_name == 'push'
         continue-on-error: true
         env:
           CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_V50_API_TOKEN }}
           CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
+          REPLAY_RETRY: ${{ contains(github.event.head_commit.message, '[sat-replay]') }}
         run: node backend/preview-worker/satellite-replay.mjs prepare
       - name: Match archived NOAA B13 and train isolated satellite experiment
         id: replay_fit
-        if: steps.replay_prepare.outcome == 'success'
+        if: steps.replay_prepare.outcome == 'success' && steps.replay_prepare.outputs.run == 'true'
         continue-on-error: true
         timeout-minutes: 8
         run: |

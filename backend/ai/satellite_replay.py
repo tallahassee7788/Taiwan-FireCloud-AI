@@ -104,20 +104,33 @@ def pair(t1,t2):
     if err:return None,err
     if np.array_equal(a,b,equal_nan=True):return None,'identical'
     img=lambda x:np.clip((310-np.nan_to_num(x,nan=310))*2,0,255).astype('uint8')
-    vectors=motion(img(a),img(b),(t2-t1)/1000,method='tensor',enhance=True)
+    vectors=motion(img(a),img(b),(t2-t1)/1000,method='tensor',enhance=True,grid_step=5)
     return (b,ha+hb,vectors),None
 
 def distance(o,v):
     return 111*math.hypot(o['lat']-v['lat'],(o['lon']-v['lon'])*math.cos(math.radians(o['lat'])))
 def features(o):
     t1,t2,cut=slots(o['observedAt'])
-    p,err=pair(t1,t2)
-    if err:raise Skip(err)
-    b,heads,vectors=p
-    available=max(max(h['published'],h['created']) for h in heads)
-    check(available<=cut,'late')
-    nearby=[v for v in vectors if distance(o,v)<50 and .6<=v['quality']<=1 and 1<=v['speed_kmh']<=200]
-    check(nearby,'motion')
+    reason='motion'
+    for shift in (0,10*minute,20*minute):
+        if cut-(t2-shift)>=60*minute:raise Skip(reason)
+        p,err=pair(t1-shift,t2-shift)
+        if err:
+            if shift==0:reason=err
+            continue
+        b,heads,vectors=p
+        available=max(max(h['published'],h['created']) for h in heads)
+        if available>cut:
+            if shift==0:reason='late'
+            continue
+        nearby=[v for v in vectors if distance(o,v)<50 and .6<=v['quality']<=1 and 1<=v['speed_kmh']<=200]
+        original=[v for v in nearby if (round((28.99-v['lat'])/.02)-20)%25==0 and
+                  (round((v['lon']-114.01)/.02)-20)%25==0]
+        if nearby:
+            nearby=original or nearby
+            break
+        reason='motion'
+    else:raise Skip(reason)
     def patch(lat,lon):
         x,y=round((lon-114.01)/.02),round((28.99-lat)/.02)
         check(5<=x<645 and 5<=y<445,'coverage')
@@ -141,7 +154,7 @@ def features(o):
         corridor.append(patch(math.degrees(y),math.degrees(x)))
     speeds=[v['speed_kmh']*math.cos(math.radians(v['direction_deg'])-z) for v in nearby]
     return dict(key=o['key'],grade=o['grade'],date=str(day.date()),period=o['period'],
-        availableAt=available,segments=heads,vectorCount=len(nearby),
+        availableAt=available,segments=heads,earlierMinutes=shift//minute,gridStep=25 if original else 5,vectorCount=len(nearby),
         features=[local,*corridor,float(np.median(speeds)),int(o['period']=='sunset')])
 
 def train(samples,report):

@@ -88,7 +88,7 @@ def tensor_strength(im):
     xy=cv2.GaussianBlur(gx*gy,(15,15),3)
     return np.maximum(0,0.5*(xx+yy-np.sqrt((xx-yy)**2+4*xy**2)))
 
-def motion(a,b,seconds,diagnostics=None,enhance=False,method="laplacian"):
+def motion(a,b,seconds,diagnostics=None,enhance=False,method="laplacian",*,grid_step=25):
     if a.shape!=b.shape or not 300<=seconds<=4500: raise ValueError("frame interval")
     d=diagnostics if diagnostics is not None else {}
     d.update(shape=list(a.shape),interval_seconds=seconds,mean_abs_difference=float(np.mean(cv2.absdiff(a,b))),contrast=[float(a.std()),float(b.std())],percentiles=[np.percentile(im,[1,5,50,95,99]).tolist() for im in (a,b)],enhanced=enhance)
@@ -120,8 +120,9 @@ def motion(a,b,seconds,diagnostics=None,enhance=False,method="laplacian"):
 
     d['rejected_coherence']=0
     vectors=[]
-    for yy in range(20,a.shape[0]-20,25):
-        for xx in range(20,a.shape[1]-20,25):
+    if grid_step not in (5,25): raise ValueError("grid step")
+    for yy in range(20,a.shape[0]-20,grid_step):
+        for xx in range(20,a.shape[1]-20,grid_step):
             sl=np.s_[yy-8:yy+9,xx-8:xx+9]; mask=valid[sl]
             d['windows']+=1
             if mask.mean()<.6:
