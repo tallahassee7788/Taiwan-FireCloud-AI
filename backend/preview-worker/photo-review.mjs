@@ -1,3 +1,14 @@
+import {decodeSnapshot} from './compression.mjs';
+function learningDates(rows){
+ const dates=new Map();
+ for(const row of rows){
+  const day=row.date??(Number.isFinite(row.observedAt)?new Date(row.observedAt+28800000).toISOString().slice(0,10):null);
+  if(!/^\d{4}-\d\d-\d\d$/.test(day)||!['sunrise','sunset'].includes(row.period))continue;
+  if(!dates.has(day))dates.set(day,{day,sunrise:0,sunset:0});
+  dates.get(day)[row.period]++;
+ }
+ return [...dates.values()].sort((a,b)=>b.day.localeCompare(a.day));
+}
 import * as recovery from './review-recovery.mjs';
 import {eligibleWeatherLocation,matchWeatherStates,pairArchived} from './forecast-evidence.mjs';
 const origin='https://taiwan-firecloud-v50-preview.pages.dev';
@@ -93,11 +104,16 @@ export async function photoReview(req,env){
    let satelliteReplay=null;
    try{
     if(await db.prepare("SELECT name FROM sqlite_master WHERE type='table' AND name='v50_satellite_replay_experiments'").first()){
-     const row=await db.prepare('SELECT summary,created_at FROM v50_satellite_replay_experiments ORDER BY created_at DESC LIMIT 1').first();
-     if(row)satelliteReplay={...JSON.parse(row.summary),at:row.created_at};
+     const row=await db.prepare('SELECT * FROM v50_satellite_replay_experiments ORDER BY created_at DESC LIMIT 1').first();
+     if(row){
+      const saved=JSON.parse(await decodeSnapshot(row));
+      const r=saved.report;
+      if(saved.policy==='H09-B13-v1'&&r.usable===saved.samples.length&&r.formalTrainingEligible===false&&r.operationalPromotion===false)
+       satelliteReplay={...r,at:row.created_at,dates:learningDates(saved.samples)};
+     }
     }
    }catch{/* A research outage must not block reviews. */}
-   return reply({satelliteReplay,reviews,replay:result.replay,count:result.pairs.length,blocked:result.diagnostics.capacityBlocked||0,conflicts:result.diagnostics.conflictingLabels});
+   return reply({formalDates:learningDates(result.pairs),satelliteReplay,reviews,replay:result.replay,count:result.pairs.length,blocked:result.diagnostics.capacityBlocked||0,conflicts:result.diagnostics.conflictingLabels});
   }
   if(action==='pair-batch'){
    if(!Array.isArray(data.rows)||!data.rows.length||data.rows.length>20)return reply({},400);

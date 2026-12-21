@@ -40,6 +40,7 @@ for period in ("sunrise","sunset"):
     truth=[r[2] for r in test]
     mae=sum(abs(a-b) for a,b in zip(preds,truth))/len(test)
     base=sum(abs(median([r[2] for r in train])-b) for b in truth)/len(test)
+    m["comparison"]=[dict(actual=g,predicted=round(sum(p for p,y in zip(preds,truth) if y==g)/truth.count(g),2)) for g in sorted(set(truth))]
     file=out/(period+".txt");model.booster_.save_model(str(file))
     m.update(status="heldout-candidate" if base>0 and mae<=.95*base else "heldout-not-improved",train=len(train),test=len(test),testStart=cutoff,mae=mae,baselineMAE=base,sha256=hashlib.sha256(file.read_bytes()).hexdigest())
 if all(m["status"]=="heldout-candidate" for m in report["models"].values()):report["status"]="verified-heldout-pass"

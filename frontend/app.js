@@ -796,6 +796,71 @@ function installPairingPanel({signedIn,call}){
  const retryCount=document.createElement('button');
  retryCount.type='button';retryCount.textContent='更新核對結果';retryCount.hidden=true;
  formal.after(retryCount);retryCount.onclick=()=>{if(!checking&&!aiSaving)return refresh()};
+ const center=document.createElement('details');
+ center.hidden=true;
+ retryCount.after(center);
+ function clearCenter(){center.hidden=true;center.replaceChildren()}
+ function showLearning(n){
+  const holdoutReport=null;
+  const add=(parent,tag,value)=>{
+   const node=document.createElement(tag);node.textContent=value;parent.append(node);return node;
+  };
+  const stamp=at=>new Date(at).toLocaleString('zh-TW',{timeZone:'Asia/Taipei',hour12:false});
+  center.replaceChildren();
+  add(center,'summary','AI 學習中心｜查看進度與成績');
+  const card=(title,count,target)=>{
+   const box=add(center,'section','');
+   box.setAttribute('style','margin:12px 0;padding:12px;border:1px solid #61738b;border-radius:12px;line-height:1.65;overflow-wrap:anywhere');
+   add(box,'strong',title);
+   if(Number.isInteger(count)){
+    add(box,'div',count+' / '+target+' 筆'+(count<target?'，還差 '+(target-count)+' 筆':'，筆數已達標'));
+    const bar=add(box,'progress','');bar.max=target;bar.value=Math.min(count,target);
+    bar.setAttribute('aria-label',title+'筆數進度');bar.setAttribute('style','width:100%;accent-color:#ea894f');
+   }
+   return box;
+  };
+  const line=(box,value)=>add(box,'div',value);
+  function dates(box,days){
+   if(!days?.length)return;
+   const list=add(box,'details','');
+   add(list,'summary','查看拍攝日期（共 '+days.length+' 天）');
+   for(const r of days)line(list,r.day+'｜晨 '+r.sunrise+' 筆、昏 '+r.sunset+' 筆');
+  }
+  function score(box,m){
+   if(!Number.isFinite(m?.mae)||!Number.isFinite(m.baselineMae)||!(m.test>0)){
+    line(box,'尚無可比較的測試成績。');return;
+   }
+   line(box,'用另外 '+m.test+' 筆測試，AI 平均差 '+m.mae.toFixed(2)+' 級，固定猜訓練樣本的中間值平均差 '+m.baselineMae.toFixed(2)+' 級。越小越準。');
+   for(const r of m.comparison||[])if(Number.isFinite(r.predicted))line(box,'實拍 '+r.actual+' 級 → AI 平均預測 '+r.predicted.toFixed(2)+' 級');
+  }
+  const main=card('正式 AI｜拍攝前已有預報',n.count,150);
+  line(main,'晨間和黃昏各需至少 75 筆、10 天，還要有不同強度的樣本可供訓練和測試。');
+  for(const [key,name] of [['sunrise','晨間'],['sunset','黃昏']]){
+   const rows=n.formalDates?.filter(r=>r[key]>0);
+   if(rows)line(main,name+'｜'+rows.reduce((sum,r)=>sum+r[key],0)+' 筆、'+rows.length+' 天');
+   const m=holdoutReport?.metrics[key];
+   if(m){
+    line(main,name+'測試（'+stamp(holdoutReport.at)+'）'+(m.status==='heldout-candidate'?'達到改善標準':'未達改善標準'));
+    score(main,m);
+   }else line(main,name+'尚無測試成績。');
+  }
+  dates(main,n.formalDates);
+  const sat=n.satelliteReplay;
+  if(sat?.formalTrainingEligible===false&&sat.operationalPromotion===false){
+   const box=card('衛星實驗 AI｜歷史補配',sat.usable,30);
+   line(box,'上次分析 '+stamp(sat.at)+'，共檢查 '+sat.total+' 筆。');
+   line(box,'拍攝日期 '+sat.days+' 天，至少需 3 天。'+(sat.days<3?'還差 '+(3-sat.days)+' 個不同日期。':''));
+   dates(box,sat.dates);
+   const labels={'scan-gap':'衛星分段時間未銜接',late:'影像發布太晚',header:'影像時間待核對',time:'掃描時間不符',coverage:'雲圖範圍不足',motion:'附近雲移動資料不足',budget:'留待下一批',network:'暫時連不上',http404:'找不到影像',http403:'來源拒絕讀取',identical:'兩張影像相同'};
+    const errors=Object.entries(sat.failed||{}).map(([k,v])=>(labels[k]||'影像讀取失敗')+' '+v+' 筆');
+
+   if(errors.length)line(box,errors.join('、')+'，保留作研究。');
+   if(sat.trained){line(box,'實驗已完成訓練。');score(box,sat)}
+   else line(box,'尚未訓練。訓練和測試都需要有火燒雲及沒有火燒雲的紀錄。');
+  }else line(card('衛星實驗 AI'),'暫時查不到實驗結果。');
+  line(center,'歷史補配不計入正式 150 筆。要列入正式樣本，仍需找到拍攝前已保存且符合條件的預報。測試結果不會自動更改熱力圖。');
+  center.hidden=false;
+ }
  const hint=document.createElement('small');
  hint.textContent='登入後會自動補查歷史預報，只送出附近格點與日期。無法確認發布時間的資料只供研究。';
  button.after(hint);
@@ -832,13 +897,13 @@ function installPairingPanel({signedIn,call}){
  }
  let revision=0;
  const reset=(message='尚未登入，登入後可查看正式 AI 筆數')=>{
-  revision++;checking=false;confirmed=false;retryCount.hidden=true;
+  clearCenter();revision++;checking=false;confirmed=false;retryCount.hidden=true;
   button.disabled=aiSaving;progress.textContent='';formal.textContent=message;render();
  };
  async function refresh(save=false){
   const key=++revision,session=signedIn();
   if(!session){reset();return}
-  checking=true;button.disabled=true;retryCount.hidden=true;
+  clearCenter();checking=true;button.disabled=true;retryCount.hidden=true;
   formal.textContent='已登入，正在更新樣本分類…';
   try{
    const n=await call(save?'pair-reviewed':'pair-count');
@@ -871,13 +936,7 @@ function installPairingPanel({signedIn,call}){
    try{localStorage.setItem(cacheKey,JSON.stringify([...research]))}catch{warning='｜裝置無法保存分類，重新開啟後請登入同步'};
    const note=({'busy':'預報更新中，請稍後再試','cooldown':'氣象服務冷卻中','daily-limit':'今天已補查過，改天再試','quota':'已達查詢上限','capacity':'儲存空間不足','unavailable':'歷史服務暫時無法使用'})[n.replay?.status];
    formal.textContent='雲端同步（最近 500 筆）｜'+(Array.isArray(n.reviews)?'人工已驗證 '+reviews.length+' 筆｜':'')+'正式 AI 可用 '+n.count+' / 150 筆'+(n.blocked?'｜部分配對因空間不足未保存':'')+(n.conflicts?'｜部分評分不一致，未計入':'')+(n.replay?'｜歷史補配 '+ids.size+' 筆（僅供研究）':'')+(note?'｜'+note:'')+warning;
-   const sat=n.satelliteReplay;
-   if(sat?.formalTrainingEligible===false&&sat.operationalPromotion===false){
-    const labels={'scan-gap':'衛星分段時間未銜接',late:'影像發布太晚',header:'影像時間待核對',time:'掃描時間不符',coverage:'雲圖範圍不足',motion:'附近雲移動資料不足',budget:'留待下一批',network:'暫時連不上',http404:'找不到影像',http403:'來源拒絕讀取',identical:'兩張影像相同'};
-    const errors=Object.entries(sat.failed||{}).map(([k,v])=>(labels[k]||'影像讀取失敗')+' '+v+' 筆');
-    const stage=sat.trained?'已完成實驗訓練':sat.reason==='insufficient-independent-labels'?'還需要不同日期有燒和沒燒的樣本':'需要至少 30 筆、3 個不同日期';
-    formal.textContent+='｜衛星回溯實驗（'+new Date(sat.at).toLocaleDateString('zh-TW',{timeZone:'Asia/Taipei'})+'）可用 '+sat.usable+' / '+sat.total+' 筆｜'+stage+(errors.length?'｜'+errors.join('、'):'')+'。不影響正式預報。';
-   }
+   showLearning(n);
    }catch{if(key===revision&&session===signedIn()){confirmed=false;render();formal.textContent='已登入，暫時無法取得核對結果。請按更新核對結果。';retryCount.hidden=false;}}
   finally{if(key===revision){checking=false;button.disabled=aiSaving;}}
  }

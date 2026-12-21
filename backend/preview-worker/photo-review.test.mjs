@@ -57,6 +57,17 @@ const archived=(await call('list',mobile,{reviewed:true})).rows.find(x=>x.id==='
 assert.equal(archived.final_grade,null);
 assert.equal(archived.thumbnail,null);
 assert.equal((await reviewedInputs(db,[])).length,1);
+{
+ const {encodeSnapshot}=await import('./compression.mjs');
+ const c=await encodeSnapshot(JSON.stringify({policy:'H09-B13-v1',report:{usable:1,formalTrainingEligible:false,operationalPromotion:false},samples:[{date:'2026-12-19',period:'sunrise',features:['PRIVATE']}],model:'PRIVATE'}));
+ sql.exec('CREATE TABLE v50_satellite_replay_experiments(created_at,data,original_bytes,compressed_bytes,sha256)');
+ sql.prepare('INSERT INTO v50_satellite_replay_experiments VALUES(?,?,?,?,?)').run(1,c.data,c.originalBytes,c.compressedBytes,c.sha256);
+ const counts=await call('pair-count',mobile);
+ assert.deepEqual(counts.satelliteReplay.dates,[{day:'2026-12-19',sunrise:1,sunset:0}]);
+ assert(!JSON.stringify(counts).includes('PRIVATE'));
+ sql.exec("UPDATE v50_satellite_replay_experiments SET sha256='corrupt'");
+ assert.equal((await call('pair-count',pc)).satelliteReplay,null);
+}
 await call('logout',mobile);
 assert.equal((await send('list',mobile)).status,401);
 sql.exec('UPDATE v50_review_sessions SET expires=0');

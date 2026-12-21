@@ -181,6 +181,7 @@ def train(samples,report):
     model=LGBMRegressor(n_estimators=30,num_leaves=4,min_child_samples=4,n_jobs=1,random_state=42,verbosity=-1)
     model.fit(X(a),Y(a),sample_weight=weights)
     pred=model.booster_.predict(X(b))
+    report['comparison']=[dict(actual=int(g),predicted=round(float(np.mean(pred[Y(b)==g])),2)) for g in np.unique(Y(b))]
     report.update(trained=True,mae=float(np.mean(abs(pred-Y(b)))),
         baselineMae=float(np.mean(abs(np.median(Y(a))-Y(b)))))
     return model.booster_.model_to_string()

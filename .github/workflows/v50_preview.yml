@@ -2065,6 +2065,20 @@ jobs:
           import fs from 'node:fs';
           import {createHash} from 'node:crypto';
           const snapshot=fs.readFileSync('preview-dist/preview/weather/v50.json');
+          // Publish only aggregate holdout metrics. No sample data or model files.
+          const path='preview-dist/preview/app.js';
+          const reportFile=process.env.RUNNER_TEMP+'/v50-training/report.json';
+          if(fs.existsSync(reportFile)){
+            const metrics={};
+            for(const [period,m] of Object.entries(JSON.parse(fs.readFileSync(reportFile)).models)){
+              if(m.status.startsWith('heldout-'))metrics[period]={test:m.test,mae:m.mae,baselineMae:m.baselineMAE,comparison:m.comparison,status:m.status};
+            }
+            if(Object.keys(metrics).length){
+              const source=fs.readFileSync(path,'utf8'),marker='const holdoutReport=null;';
+              if(!source.includes(marker))throw Error('Missing learning center');
+              fs.writeFileSync(path,source.replace(marker,'const holdoutReport='+JSON.stringify({at:Date.now(),metrics})+';'));
+            }
+          }
           const app=fs.readFileSync('preview-dist/preview/app.js');
           const sha=b=>createHash('sha256').update(b).digest('hex');
           fs.writeFileSync('preview-dist/preview/build.json',JSON.stringify({sha:process.env.GITHUB_SHA,fallbackFetchedAt:JSON.parse(snapshot).fetchedAt??null,fallbackSha256:sha(snapshot),appSha256:sha(app)}));
