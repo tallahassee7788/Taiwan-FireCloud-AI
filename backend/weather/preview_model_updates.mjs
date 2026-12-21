@@ -22,7 +22,8 @@ export function planModelRefresh(previous,domains,now){
   if(known&&keys.some((k,i)=>rows[i].init<attempted[k].init)){decisions[model]='metadata-regressed';continue;}
   // Legacy caches have no model fingerprint. Require independently observed publication
   // since their acquisition time before the first data request; never infer a new run from age alone.
-  const barrier=Math.max(Number.isFinite(previous?.fetchedAt)?previous.fetchedAt:0,Number.isFinite(previous?.lastAttemptAt)?previous.lastAttemptAt:0);
+  const perModel=Math.max(previous?.modelFetchedAt?.[model]??0,previous?.modelAttemptAt?.[model]??0);
+  const barrier=Number.isFinite(perModel)&&perModel>0?perModel:Math.max(Number.isFinite(previous?.fetchedAt)?previous.fetchedAt:0,Number.isFinite(previous?.lastAttemptAt)?previous.lastAttemptAt:0);
   const advanced=known?keys.some((k,i)=>rows[i].init>attempted[k].init):rows.some(r=>r.available>barrier);
   if(!advanced){decisions[model]='unchanged';continue;}
   publications[model]=Object.fromEntries(keys.map((k,i)=>[k,rows[i]]));

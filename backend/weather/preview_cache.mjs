@@ -4,6 +4,16 @@ const validValue=(f,v)=>Number.isFinite(v)&&v>=0&&(!f.startsWith('cloud_cover')&
 const validHours=row=>row?.hourly?.time?.filter((t,i)=>fields.every(f=>validValue(f,row.hourly[f]?.[i]))).length||0;
 const coordinateValid=(row,p)=>[row?.latitude,row?.longitude].every(Number.isFinite)&&Math.abs(row.latitude)<=90&&Math.abs(row.longitude)<=180&&distanceKm(p,{lat:row.latitude,lon:row.longitude})<=35;
 const usable=(row,p)=>validate(row)&&coordinateValid(row,p)&&(row.utc_offset_seconds===undefined||row.utc_offset_seconds===28800)&&validHours(row)>0;
+// Hourly cron starts can drift by milliseconds. Never shorten provider cooldowns.
+export function duePreviewModels(previous,now,interval){
+ return preferredModels.filter(m=>{
+  const fetched=previous?.modelFetchedAt?.[m];
+  const attempted=previous?.modelAttemptAt?.[m];
+  const last=Math.max(Number.isFinite(fetched)?fetched:0,Number.isFinite(attempted)?attempted:
+    Number.isFinite(fetched)?0:(previous?.lastAttemptAt??previous?.fetchedAt??0));
+  return !last||now-last>=interval-30000;
+ });
+}
 // Default remains six hours for existing callers; the guarded Worker may request a shorter interval.
 export async function collectPreview(points,{previous=null,now=Date.now(),fetcher=fetch,refreshIntervalMs=6*3600000,modelPlan=null}={}){
  if(![3600000,21600000].includes(refreshIntervalMs))throw Error('Invalid refresh interval');
@@ -12,7 +22,8 @@ export async function collectPreview(points,{previous=null,now=Date.now(),fetche
  if(!Array.isArray(requested)||!requested.length||new Set(requested).size!==requested.length||requested.some(m=>!preferredModels.includes(m)||modelPlan&&!modelPlan.publications?.[m]))throw Error('Invalid model publication plan');
  const samePoints=previous?.records?.length===points.length&&points.every(([lat,lon],i)=>previous.records[i].lat===lat&&previous.records[i].lon===lon);
  if(previous?.cooldownUntil>now)return previous;
- if(Number.isFinite(previous?.lastAttemptAt)&&previous.lastAttemptAt<=now&&now-previous.lastAttemptAt<refreshIntervalMs)return previous;
+ if(modelPlan&&!requested.every(m=>duePreviewModels(previous,now,refreshIntervalMs).includes(m)))return previous;
+ if(!modelPlan&&Number.isFinite(previous?.lastAttemptAt)&&previous.lastAttemptAt<=now&&now-previous.lastAttemptAt<refreshIntervalMs)return previous;
  if(!modelPlan&&samePoints&&previous?.fetchedAt>now-refreshIntervalMs&&previous?.fetchedAt<=now&&previous.records.every(p=>preferredModels.every(model=>usable(p.models?.[model],p))))return previous;
  const records=points.map(([lat,lon])=>({lat,lon,models:{}}));
  const complete=row=>row&&validHours(row)===row.hourly.time.length;
@@ -21,10 +32,15 @@ export async function collectPreview(points,{previous=null,now=Date.now(),fetche
   if(modelPlan){
    // Commit only complete per-model grids. Do not merge partial rows and label the
    // entire model fresh. A model without a new run is copied only while its own cache is fresh.
+   const modelAttemptAt={...previous?.modelAttemptAt};
+   for(const m of preferredModels){
+    if(modelDiagnostics[m]?.attempted>0)modelAttemptAt[m]=now;
+    else modelAttemptAt[m]??=previous?.modelFetchedAt?.[m]??previous?.lastAttemptAt??previous?.fetchedAt??0;
+   }
    const attempts={...previous?.modelRunAttempts},publications={...previous?.modelRunPublications},modelFetchedAt={};
    for(const model of requested)if(modelDiagnostics[model]?.attempted>0)attempts[model]=modelPlan.publications[model];
    const updated=requested.filter(model=>records.every(p=>usable(p.models[model],p)));
-   if(!updated.length)return {...previous,lastAttemptAt:now,cooldownUntil,lastError:error||'New run did not produce a complete model grid; retained prior snapshot',requests,locations,modelDiagnostics,modelRunAttempts:attempts};
+   if(!updated.length)return {...previous,lastAttemptAt:now,cooldownUntil,lastError:error||'New run did not produce a complete model grid; retained prior snapshot',requests,locations,modelDiagnostics,modelAttemptAt,modelRunAttempts:attempts};
    const oldByKey=new Map((previous?.records||[]).map(p=>[p.lat+','+p.lon,p]));
    for(const model of preferredModels){
     if(updated.includes(model)){
@@ -47,7 +63,7 @@ export async function collectPreview(points,{previous=null,now=Date.now(),fetche
      else delete publications[model];
     }
    }
-   return {records,fetchedAt:now,lastAttemptAt:now,cooldownUntil,lastError:error,requests,locations,modelDiagnostics,modelFetchedAt,modelRunAttempts:attempts,modelRunPublications:publications,updatedModels:updated};
+   return {records,fetchedAt:now,lastAttemptAt:now,cooldownUntil,lastError:error,requests,locations,modelDiagnostics,modelFetchedAt,modelAttemptAt,modelRunAttempts:attempts,modelRunPublications:publications,updatedModels:updated};
   }
  const count=records.filter(p=>Object.keys(p.models).length).length;
  const byKey=new Map(records.map(p=>[p.lat+','+p.lon,p]));

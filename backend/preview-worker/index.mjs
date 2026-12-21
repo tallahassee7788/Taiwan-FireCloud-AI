@@ -2,7 +2,7 @@ import * as recovery from './review-recovery.mjs';
 import {refreshOffshore} from './offshore-refresh.mjs';
 import {photoReview,reviewedInputs} from "./photo-review.mjs";
 // Isolated preview worker. Scheduled and authenticated refresh only; public requests are cache reads.
-import {collectPreview} from '../weather/preview_cache.mjs';
+import {collectPreview,duePreviewModels} from '../weather/preview_cache.mjs';
 import {storeCompressedSnapshot,encodeSnapshot,decodeSnapshot} from './compression.mjs';
 import {archiveCurrent,eligibleWeatherLocation,matchWeatherStates,pairArchived} from './forecast-evidence.mjs';
 import {readHistory} from './history.mjs';
@@ -196,7 +196,8 @@ export async function refreshLocked(env,points,now=Date.now(),{metadata=fetchMod
  if(!Number.isFinite(previous.cooldownUntil)||!Array.isArray(previous.records))throw Error('Invalid prior snapshot');
  if(previous.cooldownUntil>now)return {status:'cooldown',until:previous.cooldownUntil};
  const refreshIntervalMs=previewRefreshInterval(now);
- if(previous.lastAttemptAt>now-refreshIntervalMs)return {status:'not-due'};
+ const due=duePreviewModels(previous,now,refreshIntervalMs);
+ if(!due.length)return {status:'not-due'};
  // Conservative internal reservation: both models, every point, double weight.
  // This is an internal estimate, not provider-reported usage.
  if(!Array.isArray(points)||!points.length||points.length>80)throw Error('Point budget exceeded');
@@ -220,6 +221,8 @@ export async function refreshLocked(env,points,now=Date.now(),{metadata=fetchMod
  const modelPlan=planModelRefresh(previous,meta.domains,now);
  if(modelPlan.status!=='new-model-update'){console.log('Model publication guard',JSON.stringify({decisions:modelPlan.decisions,metadata:meta.status,providerForecastCalls:0}));return {status:modelPlan.status,decisions:modelPlan.decisions};}
  // Each updated model costs two weighted units per coordinate. Unchanged models are not requested.
+ modelPlan.models=modelPlan.models.filter(m=>due.includes(m));
+ if(!modelPlan.models.length)return {status:'not-due'};
  const reserve=points.length*2*modelPlan.models.length;
  const day=new Date(now).toISOString().slice(0,10);
  stage='quota';

@@ -50,6 +50,9 @@ assert.equal((await send('verify',pc,{...confirm,id:'fog',grade:0})).status,409)
 await call('verify',pc,{...confirm,id:'fog',grade:null});
 assert((await call('sync',mobile,{...data,row:fog})).reviewed_at);
 assert.equal((await call('list',pc)).rows.length,0);
+const summary=await call('pair-count',pc);
+assert(summary.reviews.some(r=>r.id==='fog'&&r.grade===null));
+assert(summary.reviews.every(r=>!('thumbnail' in r)&&!('payload' in r)&&!('note' in r)));
 const archived=(await call('list',mobile,{reviewed:true})).rows.find(x=>x.id==='fog');
 assert.equal(archived.final_grade,null);
 assert.equal(archived.thumbnail,null);

@@ -83,7 +83,14 @@ export async function photoReview(req,env){
   if(action==='pair-count'||action==='pair-reviewed'){
    // Use only authenticated, server-reviewed labels. Ignore client grades and matches.
    const result=await pairArchived(db,await reviewedInputs(db,[]),now,{storedOnly:action==='pair-count',recovery});
-   return reply({replay:result.replay,count:result.pairs.length,blocked:result.diagnostics.capacityBlocked||0,conflicts:result.diagnostics.conflictingLabels});
+   // Authenticated summary only. Never send thumbnails, notes or weather payloads.
+   const reviews=(await db.prepare(`SELECT id,json_extract(payload,'$.observed_at') AS observed,
+    json_extract(payload,'$.latitude') AS lat,json_extract(payload,'$.longitude') AS lon,
+    json_extract(payload,'$.period') AS period,final_grade AS grade,
+    COALESCE(reviewed_at,json_extract(payload,'$.visibility_reviewed_at')) AS stamp
+    FROM v50_photo_reviews WHERE COALESCE(reviewed_at,json_extract(payload,'$.visibility_reviewed_at')) IS NOT NULL
+    ORDER BY stamp DESC,id LIMIT 500`).all()).results;
+   return reply({reviews,replay:result.replay,count:result.pairs.length,blocked:result.diagnostics.capacityBlocked||0,conflicts:result.diagnostics.conflictingLabels});
   }
   if(action==='pair-batch'){
    if(!Array.isArray(data.rows)||!data.rows.length||data.rows.length>20)return reply({},400);

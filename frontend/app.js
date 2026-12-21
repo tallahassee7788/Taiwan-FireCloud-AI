@@ -573,7 +573,7 @@ const aiPanel=document.createElement('details');aiPanel.style.cssText='margin:16
 // Move existing controls without recreating them or losing listeners.
 aiPanel.before(fusionControl,cwaHealth,validationPanel,multiPanel);
 const aiForm=aiPanel.querySelector('form'), aiMsg=aiPanel.querySelector('[role=status]'), aiKey='firecloud-observations-v1';let aiRows=[];try{const v=JSON.parse(localStorage.getItem(aiKey)||'[]');if(Array.isArray(v))aiRows=v;}catch{aiMsg.textContent='無法讀取舊樣本';}
-function aiCount(){aiPanel.querySelector('[data-count]').textContent='本機樣本：'+aiRows.length+' 筆｜已配對氣象：'+aiRows.filter(x=>x.weather_features).length+' 筆｜人工已驗證：'+aiRows.filter(x=>x.verified===true).length+' 筆';if(aiPanel.querySelector('[data-dataset]'))datasetRefresh();if(aiPanel.querySelector('[data-training-count]'))updateTrainingCount();}aiCount();const obsDate=aiForm.elements.obsDate,obsHour=aiForm.elements.obsHour,obsMinute=aiForm.elements.obsMinute;for(const [el,n] of [[obsHour,24],[obsMinute,60]]){for(let i=0;i<n;i++){const v=String(i).padStart(2,'0');el.add(new Option(v,v));}}function syncObserved(){aiForm.elements.observed.value=obsDate.value+'T'+obsHour.value+':'+obsMinute.value;}function setObserved(ms){const t=new Date(ms+28800000).toISOString();obsDate.value=t.slice(0,10);obsHour.value=t.slice(11,13);obsMinute.value=t.slice(14,16);syncObserved();}for(const el of [obsHour,obsMinute])el.prepend(new Option('請選擇',''));
+function aiCount(){aiPanel.querySelector('[data-count]').textContent='本機樣本：'+aiRows.length+' 筆｜已配對氣象：'+aiRows.filter(x=>x.weather_features).length+' 筆｜本機已驗證：'+aiRows.filter(x=>x.verified===true).length+' 筆';if(aiPanel.querySelector('[data-dataset]'))datasetRefresh();if(aiPanel.querySelector('[data-training-count]'))updateTrainingCount();}aiCount();const obsDate=aiForm.elements.obsDate,obsHour=aiForm.elements.obsHour,obsMinute=aiForm.elements.obsMinute;for(const [el,n] of [[obsHour,24],[obsMinute,60]]){for(let i=0;i<n;i++){const v=String(i).padStart(2,'0');el.add(new Option(v,v));}}function syncObserved(){aiForm.elements.observed.value=obsDate.value+'T'+obsHour.value+':'+obsMinute.value;}function setObserved(ms){const t=new Date(ms+28800000).toISOString();obsDate.value=t.slice(0,10);obsHour.value=t.slice(11,13);obsMinute.value=t.slice(14,16);syncObserved();}for(const el of [obsHour,obsMinute])el.prepend(new Option('請選擇',''));
 for(const el of [obsDate,obsHour,obsMinute])el.addEventListener('change',syncObserved);
 function inferReportPeriod(){
  if(obsHour.value)aiForm.elements.period.value=Number(obsHour.value)<12?'sunrise':'sunset';
@@ -791,11 +791,11 @@ function installPairingPanel({signedIn,call}){
  let research=new Set(),confirmed=false,checking=false;
  try{
   const saved=new Set(JSON.parse(localStorage.getItem(cacheKey)||'[]'));
-  research=new Set(aiRows.filter(r=>r.verified&&r.reviewed_at&&saved.has(marker(r))).map(marker));
+  research=new Set(aiRows.filter(r=>saved.has(marker(r))).map(marker));
  }catch{}
  const retryCount=document.createElement('button');
  retryCount.type='button';retryCount.textContent='更新核對結果';retryCount.hidden=true;
- formal.after(retryCount);retryCount.onclick=()=>refresh();
+ formal.after(retryCount);retryCount.onclick=()=>{if(!checking&&!aiSaving)return refresh()};
  const hint=document.createElement('small');
  hint.textContent='登入後會自動補查歷史預報，只送出附近格點與日期。無法確認發布時間的資料只供研究。';
  button.after(hint);
@@ -809,7 +809,7 @@ function installPairingPanel({signedIn,call}){
  const pending=r=>!hidden(r)&&graded(r)&&!matched(r)&&!historical(r);
  function render(){
   const fog=aiRows.filter(hidden).length, todo=aiRows.filter(pending).length;
-  summary.textContent='已找到拍攝前預報 '+aiRows.filter(r=>!hidden(r)&&graded(r)&&matched(r)).length+' 筆｜歷史已補配 '+aiRows.filter(historical).length+' 筆（僅供研究'+(confirmed?'':'，本機紀錄')+'）｜完全遮蔽 '+fog+' 筆｜'+(confirmed?'待配對 ':'待確認 ')+todo+' 筆';
+  summary.textContent='本機分類｜已找到拍攝前預報 '+aiRows.filter(r=>!hidden(r)&&graded(r)&&matched(r)).length+' 筆｜歷史已補配 '+aiRows.filter(historical).length+' 筆（僅供研究'+(confirmed?'':'，本機紀錄')+'）｜完全遮蔽 '+fog+' 筆｜'+(confirmed?'待配對 ':'待確認 ')+todo+' 筆';
   const title=document.createElement('summary');title.textContent='查看樣本分類與原因';
   details.replaceChildren(title);
   const groups=new Map();
@@ -849,12 +849,28 @@ function installPairingPanel({signedIn,call}){
     formal.textContent='正式 AI 可用 '+n.count+' 筆｜歷史補配暫時無法確認，已保留本機紀錄';return;
    }
    const ids=new Set(n.replay.ids);
-   research=new Set(aiRows.filter(r=>r.verified&&r.reviewed_at&&ids.has(r.id)).map(marker));
-   confirmed=true;render();
+   const reviews=Array.isArray(n.reviews)?n.reviews:[];
+   const byId=new Map(reviews.map(r=>[r.id,r]));
+   const identity=(at,lat,lon,period)=>JSON.stringify([Date.parse(at),lat,lon,period]);
+   const byPlace=new Map();
+   for(const v of reviews){
+    const k=identity(v.observed,v.lat,v.lon,v.period);
+    byPlace.set(k,byPlace.has(k)?null:v);
+   }
+   // Display cloud evidence without changing local grades, photos or training flags.
+   const localKeys=aiRows.map(r=>identity(r.observed_at,r.latitude,r.longitude,r.period));
+   const unique=new Set(),duplicates=new Set();
+   for(const k of localKeys){if(unique.has(k))duplicates.add(k);unique.add(k)}
+   research=new Set(aiRows.filter((r,i)=>{
+    const k=localKeys[i],v=byId.get(r.id)??(!duplicates.has(k)&&byPlace.get(k));
+    if(!v)return !Array.isArray(n.reviews)&&ids.has(r.id);
+    return ids.has(v.id)&&v.grade===r.grade&&identity(v.observed,v.lat,v.lon,v.period)===k;
+   }).map(marker));
+   confirmed=true;retryCount.hidden=false;render();
    let warning='';
    try{localStorage.setItem(cacheKey,JSON.stringify([...research]))}catch{warning='｜裝置無法保存分類，重新開啟後請登入同步'};
    const note=({'busy':'預報更新中，請稍後再試','cooldown':'氣象服務冷卻中','daily-limit':'今天已補查過，改天再試','quota':'已達查詢上限','capacity':'儲存空間不足','unavailable':'歷史服務暫時無法使用'})[n.replay?.status];
-   formal.textContent='正式 AI 可用 '+n.count+' 筆｜訓練門檻 150 筆（預覽站已核實並保存配對，最多查最近 500 筆）'+(n.blocked?'｜部分配對因空間不足未保存':'')+(n.conflicts?'｜部分評分不一致，未計入':'')+(n.replay?'｜歷史補配 '+research.size+' 筆（僅供研究）':'')+(note?'｜'+note:'')+warning;
+   formal.textContent='雲端同步（最近 500 筆）｜'+(Array.isArray(n.reviews)?'人工已驗證 '+reviews.length+' 筆｜':'')+'正式 AI 可用 '+n.count+' / 150 筆'+(n.blocked?'｜部分配對因空間不足未保存':'')+(n.conflicts?'｜部分評分不一致，未計入':'')+(n.replay?'｜歷史補配 '+ids.size+' 筆（僅供研究）':'')+(note?'｜'+note:'')+warning;
    }catch{if(key===revision&&session===signedIn()){confirmed=false;render();formal.textContent='已登入，暫時無法取得核對結果。請按更新核對結果。';retryCount.hidden=false;}}
   finally{if(key===revision){checking=false;button.disabled=aiSaving;}}
  }

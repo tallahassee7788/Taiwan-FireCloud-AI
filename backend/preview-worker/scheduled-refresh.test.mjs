@@ -10,3 +10,14 @@ assert.equal((await runScheduledRefresh(env,now,{now,refresh})).status,'schedule
 assert.equal((await runScheduledRefresh(env,now,{now,refresh})).status,'duplicate');
 assert.equal(calls,1);assert.equal(claims,1);assert.equal(updates,1);
 console.log('Scheduled refresh deduplication, disabled and cooldown delegation PASS');
+
+import {duePreviewModels} from '../weather/preview_cache.mjs';
+import {previewRefreshInterval} from './index.mjs';
+const tick=Date.parse('2026-12-21T10:30:37.312+08:00'),six=previewRefreshInterval(tick);
+assert.equal(six,21600000);
+const cache={lastAttemptAt:tick-six+64,modelFetchedAt:{ecmwf_ifs:tick-six+64,gfs_seamless:tick-8*3600000}};
+assert.equal(duePreviewModels(cache,tick,six).length,2);
+cache.modelFetchedAt.ecmwf_ifs=tick-six+30001;
+assert.deepEqual(duePreviewModels(cache,tick,six),['gfs_seamless']);
+assert.deepEqual(duePreviewModels({...cache,modelAttemptAt:{gfs_seamless:tick-1000}},tick,six),[]);
+assert.equal(previewRefreshInterval(tick+3600000),3600000);
