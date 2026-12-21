@@ -124,7 +124,7 @@ export async function saveFeatureRows(db,table,items,now){
  }
  return readFeatureRows(db,table,items.map(x=>x.id));
 }
-export async function pairArchived(db,observations,now=Date.now()){
+export async function pairArchived(db,observations,now=Date.now(),{storedOnly=false}={}){
  if(!Array.isArray(observations)||observations.length>500)throw Error('Invalid observation bound');
  const unique=new Map(),conflicted=new Set();
  for(const o of observations){
@@ -142,6 +142,7 @@ export async function pairArchived(db,observations,now=Date.now()){
   if(saved?.weather){pairs.push({...saved.weather,grade:o.grade});storedCount++;continue}
   pending.push({...o,key});
  }
+ if(storedOnly)return {pairs,diagnostics:{conflictingLabels:conflicted.size+storedConflicts}};
  const {states,archiveCount}=await matchWeatherStates(db,pending,now);
  // New feature writes remain separate and immutable; fail closed on capacity and integrity failure.
  let capacityBlocked=0;

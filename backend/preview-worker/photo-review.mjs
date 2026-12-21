@@ -1,4 +1,4 @@
-import {eligibleWeatherLocation} from './forecast-evidence.mjs';
+import {eligibleWeatherLocation,matchWeatherStates,pairArchived} from './forecast-evidence.mjs';
 const origin='https://taiwan-firecloud-v50-preview.pages.dev';
 const enc=new TextEncoder();
 async function digest(s){
@@ -79,6 +79,18 @@ export async function photoReview(req,env){
   }
   const data=await input(req).catch(()=>null);
   if(!data)return reply({},400);
+  if(action==='pair-count'||action==='pair-reviewed'){
+   // Use only authenticated, server-reviewed labels. Ignore client grades and matches.
+   const result=await pairArchived(db,await reviewedInputs(db,[]),now,{storedOnly:action==='pair-count'});
+   return reply({count:result.pairs.length,blocked:result.diagnostics.capacityBlocked||0,conflicts:result.diagnostics.conflictingLabels});
+  }
+  if(action==='pair-batch'){
+   if(!Array.isArray(data.rows)||!data.rows.length||data.rows.length>20)return reply({},400);
+   const rows=data.rows.map(o=>({lat:o?.lat,lon:o?.lon,observedAt:o?.observedAt,period:o?.period}));
+   const {states}=await matchWeatherStates(db,rows.filter(o=>eligibleWeatherLocation(o,now)),now);
+   const found=new Map(states.map(s=>[s.o,s.best?{status:'matched',match:s.best}:{status:s.prior?'no-compatible-grid-or-hour':'no-pre-event-archive'}]));
+   return reply({results:rows.map(o=>found.get(o)||{status:'invalid-observation'})});
+  }
   if(action==='list'){
    const page=Number.isSafeInteger(data.page)&&data.page>=0&&data.page<100000?data.page:0;
    const reviewed=data.reviewed===true;
