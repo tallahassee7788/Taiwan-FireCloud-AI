@@ -1,1 +1,1 @@
-{"archive_status": "daily_guard", "checked_at": "2026-12-21T06:28:39.137008+00:00", "status": "healthy", "fresh_stations": 837, "freshness_limit_minutes": 180, "reason": null, "prediction_mode": "cwa_optional"}
+{"archive_status": "verified", "checked_at": "2026-12-21T16:19:53.266807+00:00", "status": "healthy", "fresh_stations": 835, "freshness_limit_minutes": 180, "reason": null, "prediction_mode": "cwa_optional"}
