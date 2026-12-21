@@ -23,6 +23,19 @@ def slots(obs):
     end=cutoff//(10*minute)*10*minute-30*minute
     return end-10*minute,end,cutoff
 
+def unpack_hsd(raw):
+    # NOAA parallel bzip2 concatenates several complete streams in one HSD file.
+    remaining=raw
+    data=bytearray()
+    while remaining:
+        check(remaining.startswith(b'BZh') and len(data)<9000000,'compression')
+        dec=bz2.BZ2Decompressor()
+        data.extend(dec.decompress(remaining,max_length=9000000-len(data)))
+        check(dec.eof,'truncated')
+        remaining=dec.unused_data
+    check(len(data)>=282 and len(data)==sum(int.from_bytes(data[i:i+4],'little') for i in (70,74)),'length')
+    return bytes(data)
+
 def segment(t,seq,folder):
     global calls
     from satpy.readers.ahi_hsd import _BASIC_INFO_TYPE
@@ -40,9 +53,7 @@ def segment(t,seq,folder):
             published=round(parsedate_to_datetime(resp.headers['Last-Modified']).timestamp()*1000)
     except HTTPError as e:raise Skip('http'+str(e.code))
     except (OSError,TypeError,ValueError):raise Skip('network')
-    dec=bz2.BZ2Decompressor()
-    data=dec.decompress(raw,max_length=9000000)
-    check(dec.eof and not dec.unused_data,'size')
+    data=unpack_hsd(raw)
     h=np.frombuffer(data,dtype=_BASIC_INFO_TYPE,count=1)[0]
     start,end,created=[round((float(h[k])-40587)*86400000) for k in
         ('observation_start_time','observation_end_time','file_creation_time')]
@@ -72,7 +83,9 @@ def frame(t):
             check(valid.mean()>.80,'coverage')
             return np.where(valid,values,np.nan),heads,None
     except Skip as e:return None,None,str(e)
-    except Exception as e:return None,None,'decode-'+type(e).__name__
+    except Exception as e:
+        print('HSD reader error',type(e).__name__,str(e)[:200])
+        return None,None,'decode-'+type(e).__name__
 
 @lru_cache(maxsize=32)
 def pair(t1,t2):
