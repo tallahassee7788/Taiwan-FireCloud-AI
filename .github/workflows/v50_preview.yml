@@ -73,6 +73,7 @@ jobs:
         run: |
           python -m py_compile backend/weather/satellite_motion.py backend/weather/satellite_collect.py
           python tests/preview_satellite_retry.py
+          node --test tests/preview_motion_recovery.test.mjs
           python - <<'PY'
           import ast
           import datetime as dt
@@ -2835,7 +2836,7 @@ jobs:
           PY
 
   satellite-live-collection:
-    if: github.event_name == 'push' && contains(github.event.head_commit.message, '[satellite-live-preview]')
+    if: github.ref == 'refs/heads/test/v5.0-preview' && github.event_name == 'push' && !contains(github.event.head_commit.message, '[satellite-manual]') && !contains(github.event.head_commit.message, '[observations-only]') && !contains(github.event.head_commit.message, '[shared-live-evidence]') && !contains(github.event.head_commit.message, '[research-only]') && !contains(github.event.head_commit.message, '[training-only]')
     concurrency:
       group: v50-satellite-acquisition
       cancel-in-progress: false
@@ -2850,17 +2851,13 @@ jobs:
         run: |
           node --input-type=module <<'JS'
           import fs from 'node:fs';
-          import {liveMotion,extrapolateCloudMotion} from './backend/weather/preview_satellite_motion.mjs';
-          const now=Date.now(),tw=new Date(now+28800000),m=tw.getUTCHours()*60+tw.getUTCMinutes();
-          const active=m>=1230||m<=450||(m>=660&&m<=1080);
+          import {recoveryDecision} from './backend/weather/preview_motion_recovery.mjs';
           const path='frontend/satellite/motion/';
           const read=name=>JSON.parse(fs.readFileSync(path+name+'.json','utf8'));
-          const v=fs.existsSync(path+'vectors.json')?read('vectors'):{},b=fs.existsSync(path+'request-budget.json')?read('request-budget'):{},motion=liveMotion(v,{now});
-          const valid=motion.vectors.filter(x=>extrapolateCloudMotion(x,now+1800000,{now}).status==='motion-proxy').length;
-          const last=Date.parse(b.last_attempt_at);
-          const recent=Number.isFinite(last)&&now-last<1800000;
-          const recover=active&&!valid&&!recent;
-          console.log('PREVIEW_MOTION_GUARD',JSON.stringify({active,recent,valid,reason:motion.reason,observed:v.observation_at,recover}));
+          const v=fs.existsSync(path+'vectors.json')?read('vectors'):{};
+          const decision=recoveryDecision(v,read('request-budget'),Date.now());
+          const {recover}=decision;
+          console.log('PREVIEW_MOTION_GUARD',JSON.stringify(decision));
           fs.appendFileSync(process.env.GITHUB_OUTPUT,'recover='+recover+'\n');
           JS
       - uses: actions/setup-python@v5
