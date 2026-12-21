@@ -4,13 +4,26 @@ on:
     # Offset from the top of the hour; keep the same 30-minute cadence.
     - cron: '7,37 * * * *'
   workflow_dispatch:
+  # Recheck after other existing scheduled runs. No artifacts, input or code
+  # from the triggering run are consumed, even when that run failed.
+  workflow_run:
+    workflows: ['CWA satellite snapshot', 'V4.9.3.13 satellite motion validation', 'D1 V1.2 CWA station ingestion']
+    branches: [main]
+    types: [completed]
 permissions:
   contents: write
-concurrency:
-  group: v50-satellite-acquisition
-  cancel-in-progress: false
 jobs:
   collect:
+    if: >-
+      github.repository == 'tallahassee7788/Taiwan-FireCloud-AI' &&
+      github.ref == 'refs/heads/main' &&
+      (github.event_name != 'workflow_run' ||
+        (github.event.workflow_run.event == 'schedule' &&
+         github.event.workflow_run.head_branch == 'main' &&
+         github.event.workflow_run.head_repository.full_name == github.repository))
+    concurrency:
+      group: v50-satellite-acquisition
+      cancel-in-progress: false
     runs-on: ubuntu-24.04
     timeout-minutes: 20
     steps:
@@ -24,6 +37,7 @@ jobs:
           t=datetime.now(ZoneInfo('Asia/Taipei'))
           m=t.hour*60+t.minute
           active=m>=1230 or m<=450 or 660<=m<=1080
+          print('TRIGGER',os.environ['GITHUB_EVENT_NAME'],os.environ['GITHUB_RUN_ID'])
           print('TAIPEI_WINDOW', t.isoformat(), 'active' if active else 'paused')
           with open(os.environ['GITHUB_STEP_SUMMARY'],'a') as log:
               print(t.isoformat(), '擷取時段' if active else '非擷取時段，未擷取或驗證新影格',file=log)
@@ -44,8 +58,21 @@ jobs:
           const path='frontend/satellite/motion/vectors.json',now=Date.now();
           const v=fs.existsSync(path)?JSON.parse(fs.readFileSync(path,'utf8')):{};
           const m=liveMotion(v,{now});
-          const reuse=m.vectors.length>0&&now-Date.parse(v.available_at)<900000&&now-Date.parse(v.observation_at)<1800000;
-          console.log('SATELLITE_CHECK',JSON.stringify({reuse,reason:m.reason,observed:v.observation_at,valid:m.vectors.length}));
+          const b=JSON.parse(fs.readFileSync('frontend/satellite/motion/request-budget.json','utf8'));
+          const fallback=process.env.GITHUB_EVENT_NAME==='workflow_run';
+          const age=now-Date.parse(v.observation_at),since=now-Date.parse(b.last_attempt_at);
+          const today=b.day===new Date(now+28800000).toISOString().slice(0,10);
+          const exhausted=today&&(b.metadata_requests+2>40||b.image_requests>=20);
+          const limited=today&&(b.metadata_requests>=32||b.image_requests>=16);
+          const valid=m.vectors.length>0;
+          // Reserve the regular collection slots. A fallback only fills a gap
+          // after at least 30 minutes without an attempt. Respect the 80% brake.
+          const fresh=valid&&(fallback?age<2700000:age<1800000&&now-Date.parse(v.available_at)<900000);
+          const cooldown=since<(limited?3600000:fallback?1800000:900000);
+          const reuse=fresh||cooldown||exhausted;
+          const decision=exhausted?'quota':fresh?'fresh':cooldown?'cooldown':'collect';
+          console.log('SATELLITE_CHECK',JSON.stringify({trigger:process.env.GITHUB_EVENT_NAME,decision,reuse,reason:m.reason,observed:v.observation_at,valid:m.vectors.length,lastAttempt:b.last_attempt_at,images:b.image_requests,metadata:b.metadata_requests}));
+          fs.appendFileSync(process.env.GITHUB_STEP_SUMMARY,process.env.GITHUB_EVENT_NAME+' | '+decision+' | valid vectors before check: '+m.vectors.length+'\n');
           fs.appendFileSync(process.env.GITHUB_OUTPUT,'reuse='+reuse+'\n');
           JS
       - uses: actions/setup-python@v5
@@ -79,7 +106,7 @@ jobs:
             exit 1
           fi
       - name: Verify actual live pair and 30 minute projection
-        if: steps.window.outputs.active == 'true'
+        if: always() && steps.window.outputs.active == 'true' && steps.recent.outcome == 'success'
         run: |
           node --input-type=module <<'JS'
           import fs from 'node:fs';
