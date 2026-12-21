@@ -112,16 +112,19 @@ def distance(o,v):
 def features(o):
     t1,t2,cut=slots(o['observedAt'])
     reason='motion'
-    for shift in (0,10*minute,20*minute):
+    # Fixed preference, independent of grade. Only use imagery published before cutoff.
+    for interval,offset in [(10,0),(10,10),(10,20),(10,-10),
+                            (20,0),(20,10),(20,-10),(30,0),(30,-10)]:
+        shift=offset*minute
         if cut-(t2-shift)>=60*minute:raise Skip(reason)
-        p,err=pair(t1-shift,t2-shift)
+        p,err=pair(t2-shift-interval*minute,t2-shift)
         if err:
-            if shift==0:reason=err
+            if shift==0 and interval==10:reason=err
             continue
         b,heads,vectors=p
         available=max(max(h['published'],h['created']) for h in heads)
         if available>cut:
-            if shift==0:reason='late'
+            if shift==0 and interval==10:reason='late'
             continue
         nearby=[v for v in vectors if distance(o,v)<50 and .6<=v['quality']<=1 and 1<=v['speed_kmh']<=200]
         original=[v for v in nearby if (round((28.99-v['lat'])/.02)-20)%25==0 and
@@ -154,7 +157,7 @@ def features(o):
         corridor.append(patch(math.degrees(y),math.degrees(x)))
     speeds=[v['speed_kmh']*math.cos(math.radians(v['direction_deg'])-z) for v in nearby]
     return dict(key=o['key'],grade=o['grade'],date=str(day.date()),period=o['period'],
-        availableAt=available,segments=heads,earlierMinutes=shift//minute,gridStep=25 if original else 5,vectorCount=len(nearby),
+        availableAt=available,segments=heads,intervalMinutes=interval,leadAtCutoffMinutes=(cut-t2+shift)/minute,gridStep=25 if original else 5,vectorCount=len(nearby),
         features=[local,*corridor,float(np.median(speeds)),int(o['period']=='sunset')])
 
 def train(samples,report):
