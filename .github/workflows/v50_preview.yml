@@ -2247,7 +2247,7 @@ jobs:
                 await form.locator('[name="lon"]').fill('121.1');
                 await form.locator('[name="grade"]').selectOption('3');
                 await form.getByRole('button',{name:'儲存實況樣本'}).click();
-                await page.getByText('實況已儲存｜已配對拍攝前的 V5 預報，待人工審核',{exact:true}).waitFor();
+                await page.getByText('實況已儲存｜本機累計 1 筆｜已配對拍攝前的 V5 預報，待人工審核',{exact:true}).waitFor();
                 for(const field of ['obsDate','obsHour','obsMinute','period']){
                   assert(await form.locator('[name="'+field+'"]').inputValue(),'Missing default '+field);
                 }
@@ -2262,7 +2262,7 @@ jobs:
                 await form.locator('[name="lon"]').fill('121.1');
                 await form.locator('[name="grade"]').selectOption('3');
                 await form.getByRole('button',{name:'儲存實況樣本'}).click();
-                await page.getByText('實況已儲存｜沒有拍攝前已封存的合格預報',{exact:true}).waitFor();
+                await page.getByText('實況已儲存｜本機累計 2 筆｜沒有拍攝前已封存的合格預報',{exact:true}).waitFor();
                 const saved=await page.evaluate(()=>JSON.parse(localStorage.getItem('firecloud-observations-v1')));
                 assert.deepEqual(saved.map(x=>[x.verified,x.weather_features,x.v50_forecast_match.status]),[[false,null,'matched'],[false,null,'no-pre-event-archive']]);
                 assert.equal(attempts,2);
