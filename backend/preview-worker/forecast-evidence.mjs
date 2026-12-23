@@ -124,7 +124,7 @@ export async function saveFeatureRows(db,table,items,now){
  }
  return readFeatureRows(db,table,items.map(x=>x.id));
 }
-export async function pairArchived(db,observations,now=Date.now(),{storedOnly=false,recovery=null}={}){
+export async function pairArchived(db,observations,now=Date.now(),{storedOnly=false,recovery=null,externalRecovery=true}={}){
  if(!Array.isArray(observations)||observations.length>500)throw Error('Invalid observation bound');
  const unique=new Map(),conflicted=new Set();
  for(const o of observations){
@@ -148,20 +148,29 @@ export async function pairArchived(db,observations,now=Date.now(),{storedOnly=fa
  if(recovery){
   try{
    await recovery.restoreEvidence(db,states,now);
-   report=await recovery.replay(db,states,now,true);
+   report=await recovery.replay(db,states,now,externalRecovery);
   }catch{report={status:'unavailable',research:0,ids:[]}}
  }
  // New feature writes remain separate and immutable; fail closed on capacity and integrity failure.
  let capacityBlocked=0;
+ const matchedKeys=new Set();
  if(states.some(s=>s.best)){
   const capacity=await db.prepare("SELECT id FROM v50_weather WHERE id='current'").all();
   if(!Number.isSafeInteger(capacity.meta?.size_after)||capacity.meta.size_after<=0||capacity.meta.size_after>=398000000)capacityBlocked=states.filter(s=>s.best).length;
   else {
    const matched=states.filter(s=>s.best);
    const stored=await saveFeatureRows(db,'v50_reviewed_features',matched.map(s=>({id:s.o.key,payload:{identity:observationIdentity(s.o),grade:s.o.grade,weather:s.best}})),now);
-   for(const s of matched){const saved=await storedReviewed(stored.get(s.o.key),s.o);if(!saved||saved.conflict){storedConflicts++;continue}pairs.push({...saved.weather,grade:s.o.grade});storedCount++;}
+   for(const s of matched){const saved=await storedReviewed(stored.get(s.o.key),s.o);if(!saved||saved.conflict){storedConflicts++;continue}pairs.push({...saved.weather,grade:s.o.grade});matchedKeys.add(s.o.key);storedCount++;}
   }
  }
+ const pendingDates=new Map();
+ for(const s of states){
+  if(matchedKeys.has(s.o.key))continue;
+  const day=new Date(s.o.observedAt+28800000).toISOString().slice(0,10);
+  const d=pendingDates.get(day)??{day,noArchive:0,noGrid:0,capacity:0,conflict:0};
+  if(s.best)d[capacityBlocked?'capacity':'conflict']++;else d[s.prior?'noGrid':'noArchive']++;
+  pendingDates.set(day,d);
+ }
  const diagnostics={...(report?{replayStatus:report.status,researchOnly:report.research,recoveredWeather:report.restored}:{}),invalidOrUnverified:unique.size-valid.length,noProspectiveArchive:states.filter(s=>!s.prior).length,noCompatibleGridHourOrBlend:states.filter(s=>s.prior&&!s.best).length,matched:pairs.length,durableReviewedFeatures:storedCount,conflictingLabels:conflicted.size+storedConflicts,capacityBlocked,retentionDays:EVIDENCE_RETENTION_DAYS,maxSnapshots:EVIDENCE_MAX_SNAPSHOTS};
- return {status:pairs.length?'real-pairs-available':'blocked-no-real-pairs',archiveCount,observations:unique.size,pairs,diagnostics,...(report?{replay:report}:{})};
+ return {pendingDates:[...pendingDates.values()].sort((a,b)=>b.day.localeCompare(a.day)),status:pairs.length?'real-pairs-available':'blocked-no-real-pairs',archiveCount,observations:unique.size,pairs,diagnostics,...(report?{replay:report}:{})};
 }

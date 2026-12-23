@@ -1,10 +1,10 @@
 import assert from 'node:assert/strict';
 import {DatabaseSync} from 'node:sqlite';
 import {readFileSync} from 'node:fs';
-import {photoReview,reviewedInputs} from './photo-review.mjs';
+import {photoReview,reviewedInputs,catchUpReviewed} from './photo-review.mjs';
 const sql=new DatabaseSync(':memory:');
 sql.exec(readFileSync(new URL('./schema.sql',import.meta.url),'utf8'));
-const db={prepare(q){const s=sql.prepare(q);let args=[];return {bind(...a){args=a;return this},first(){return s.get(...args)},all(){return {results:s.all(...args)}},run(){return s.run(...args)}}},batch:a=>a.map(s=>s.run())};
+const db={prepare(q){const s=sql.prepare(q);let args=[];return {bind(...a){args=a;return this},first(){return s.get(...args)},all(){return {results:s.all(...args)}},run(){return {meta:s.run(...args)}}}},batch:a=>a.map(s=>s.run())};
 const pass=crypto.randomUUID(),origin='https://taiwan-firecloud-v50-preview.pages.dev';
 globalThis.fetch=async(url,o)=>{
  assert.equal(o.redirect,'manual');
@@ -67,6 +67,56 @@ assert.equal((await reviewedInputs(db,[])).length,1);
  assert(!JSON.stringify(counts).includes('PRIVATE'));
  sql.exec("UPDATE v50_satellite_replay_experiments SET sha256='corrupt'");
  assert.equal((await call('pair-count',pc)).satelliteReplay,null);
+}
+// Formal catch-up is distinct from the research API and stored-only summary.
+{
+ const {encodeSnapshot}=await import('./compression.mjs');
+ const {fields}=await import('../weather/preview_model.mjs');
+ const original=Date.now;
+ const clock=Date.parse('2026-12-23T09:00:00+08:00');
+ Date.now=()=>clock;
+ try{
+  // Extend pre-existing test sessions against the fixed test clock.
+  sql.exec('UPDATE v50_review_sessions SET expires='+ (clock+1800000));
+  const rows=[
+   {...row,id:'dec22',observed_at:'2026-12-22T17:00+08:00',period:'sunset',latitude:24.43,longitude:118.32},
+   {...row,id:'dec23',observed_at:'2026-12-23T06:30+08:00',period:'sunrise',latitude:26.16,longitude:119.95},
+   {...row,id:'noarchive',observed_at:'2026-12-22T06:00+08:00',period:'sunrise'}
+  ];
+  for(const o of rows){
+   await call('sync',mobile,{row:o,thumbnail:null});
+   await call('verify',pc,{id:o.id,grade:o.grade,removePhoto:true});
+  }
+  for(const o of rows.slice(0,2)){
+   const at=Date.parse(o.observed_at)-2*3600000;
+   const valid=Date.parse(o.observed_at);
+   const time=[new Date(Math.floor(valid/3600000)*3600000+28800000).toISOString().slice(0,16),new Date(Math.floor(valid/3600000)*3600000+32400000).toISOString().slice(0,16)];
+   const m={latitude:o.latitude,longitude:o.longitude,utc_offset_seconds:28800,v50FetchedAt:at,hourly:{time,...Object.fromEntries(fields.map(k=>[k,[10,10]]))}};
+   const snapshot={fetchedAt:at,records:[{lat:o.latitude,lon:o.longitude,models:{ecmwf_ifs:m,gfs_seamless:m}}]};
+   const c=await encodeSnapshot(JSON.stringify(snapshot));
+   sql.prepare('INSERT INTO v50_forecast_evidence(fetched_at,available_at,data,original_bytes,compressed_bytes,sha256) VALUES(?,?,?,?,?,?)').run(at,at,c.data,c.originalBytes,c.compressedBytes,c.sha256);
+  }
+  sql.exec("INSERT INTO v50_weather VALUES('current','{}',0)");
+  // Fake database size for capacity guard, leave all SQL statements real.
+  const prep=db.prepare;
+  db.prepare=q=>{const out=prep(q);const all=out.all;out.all=function(){const res=all.call(this);return {...res,meta:{size_after:10000}}};return out};
+  globalThis.fetch=()=>{throw Error('Formal pairing must not contact providers')};
+  try{
+   const before=await call('pair-count',mobile);
+   assert.equal(before.count,0);
+   const after=await call('pair-formal',mobile);
+   assert.equal(after.count,2);
+   assert.deepEqual(after.formalDates,[{day:'2026-12-23',sunrise:1,sunset:0},{day:'2026-12-22',sunrise:0,sunset:1}]);
+   assert(after.pendingDates.some(d=>d.day==='2026-12-22'&&d.noArchive===1));
+   assert.equal((await call('pair-formal',mobile)).count,2);
+   assert.equal((await call('pair-count',pc)).count,2);
+   assert.equal(sql.prepare('SELECT COUNT(*) AS n FROM v50_reviewed_features').get().n,2);
+   const catchup=await catchUpReviewed(db,clock);
+   assert.equal(catchup.count,2);assert.equal(catchup.providerCalls,0);
+   assert.equal((await catchUpReviewed(db,clock+3600000)).status,'already-checked-or-running');
+
+  }finally{db.prepare=prep;globalThis.fetch=service}
+ }finally{Date.now=original;sql.exec('UPDATE v50_review_sessions SET expires='+(Date.now()+1800000));}
 }
 await call('logout',mobile);
 assert.equal((await send('list',mobile)).status,401);

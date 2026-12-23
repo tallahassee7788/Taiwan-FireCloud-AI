@@ -11,6 +11,15 @@ def get(url,limit):
     if len(data)>limit: raise ValueError("size limit")
     return data
 _relay=False
+def relay_allowed(now,path=None):
+    if path is None:path=P/"collection-error.json"
+    try:
+        saved=json.loads(path.read_text())
+        stamp=saved.get("relay_denial_at") or (saved.get("checked_at") if saved.get("stage") in (None,"metadata-relay") and saved.get("http_status") in (401,403,404) else None)
+        if not stamp:return True
+        checked=dt.datetime.fromisoformat(stamp)
+        return not 0<=(now-checked).total_seconds()<86400
+    except (OSError,ValueError,TypeError,KeyError):return True
 def relay_metadata(key):
     import hmac,time
     stamp=str(int(time.time()*1000))
@@ -39,7 +48,8 @@ def metadata():
             # Switch routes only on the existing budgeted retry. No extra calls.
             if os.getenv('SATELLITE_SCHEDULED')=='true':
                 print('METADATA_CONNECTION_ERROR',type(getattr(exc,'reason',exc)).__name__,flush=True)
-                _relay=True
+                _relay=relay_allowed(dt.datetime.now(dt.timezone.utc))
+                if not _relay:print('METADATA_RELAY_DISABLED_AFTER_DENIAL',flush=True)
             raise
     root=ET.fromstring(raw)
     if root.findtext(".//{*}dataid")!="O-B0033-003" or root.findtext(".//{*}ProductURL")!=URL: raise ValueError("metadata identity")
@@ -362,7 +372,11 @@ if __name__=="__main__":
         failure=P/"collection-error.json"
         code=e.code if isinstance(e,urllib.error.HTTPError) else None
         print("SATELLITE_RUN_FAILED",type(e).__name__,code,flush=True)
-        failure.write_text(json.dumps(dict(checked_at=dt.datetime.now(dt.timezone.utc).isoformat(),reason=type(e).__name__,http_status=code)))
+        stage='metadata-relay' if _relay and code in (401,403,404) and 'taiwan-firecloud-v50-weather.asusm6nb.workers.dev/weather/satellite-metadata' in getattr(e,'url','') else 'collection'
+        record=dict(checked_at=dt.datetime.now(dt.timezone.utc).isoformat(),reason=type(e).__name__,http_status=code,stage=stage)
+        if stage!='metadata-relay' and not relay_allowed(dt.datetime.now(dt.timezone.utc),failure):
+            prior=json.loads(failure.read_text());record['relay_denial_at']=prior.get('relay_denial_at',prior.get('checked_at'))
+        failure.write_text(json.dumps(record))
         if not (P/"vectors.json").exists():
             (P/"vectors.json").write_text(json.dumps(dict(verified=False,vectors=[],reason=type(e).__name__)))
         # Preserve the traceback for diagnosis; do not log exception messages that may contain credentials.

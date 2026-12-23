@@ -1,7 +1,7 @@
 import {satelliteMetadata} from './satellite-metadata.mjs';
 import * as recovery from './review-recovery.mjs';
 import {refreshOffshore} from './offshore-refresh.mjs';
-import {photoReview,reviewedInputs} from "./photo-review.mjs";
+import {photoReview,reviewedInputs,catchUpReviewed} from "./photo-review.mjs";
 // Isolated preview worker. Scheduled and authenticated refresh only; public requests are cache reads.
 import {collectPreview,duePreviewModels} from '../weather/preview_cache.mjs';
 import {storeCompressedSnapshot,encodeSnapshot,decodeSnapshot} from './compression.mjs';
@@ -16,6 +16,7 @@ export default {
   const jobs=cwaDue(controller.scheduledTime).map(id=>refreshCwaDataset(env,id,controller.scheduledTime).then(r=>console.log('CWA scheduled '+id,JSON.stringify(r))).catch(()=>console.error('CWA scheduled cache error '+id)));
   if(new Date(controller.scheduledTime).getUTCMinutes()===30){
    jobs.push(dailyLearningAudit(env.V50_CACHE,controller.scheduledTime).then(r=>console.log('Learning audit '+JSON.stringify({status:r.status,day:r.day,changed:r.changed,matchedResearch:r.matchedResearch}))).catch(()=>console.error('Learning audit unavailable; no promotion')));
+   jobs.push(catchUpReviewed(env.V50_CACHE,Date.now()).then(p=>console.log('Daily formal pairing catch-up '+JSON.stringify(p))).catch(e=>console.error('Daily formal pairing catch-up failed; retained reviewed observations',e.name)));
    jobs.push((async()=>{
     if(env.V50_SHARED_SCHEDULE_ENABLED==='true'){try{await runSharedScheduledArchive(env,controller.scheduledTime);}catch(e){console.error('Shared archive failed; independent refresh still evaluated',String(e.message||e).slice(0,200));}}
     if(env.V50_SCHEDULE_ENABLED==='true'&&env.V50_REFRESH_ENABLED==='true'){

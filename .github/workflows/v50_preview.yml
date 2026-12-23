@@ -160,7 +160,7 @@ jobs:
         run: node --test tests/preview_cwa.test.mjs tests/preview_history.test.mjs tests/preview_model_updates.test.mjs tests/preview_warning.test.mjs
       - name: Scheduled preview refresh guard regression (offline)
         run: |
-          node --test backend/preview-worker/scheduled-refresh.test.mjs backend/preview-worker/learning-audit.test.mjs backend/preview-worker/feature-retention.test.mjs backend/preview-worker/shadow-model-store.test.mjs
+          node --test backend/preview-worker/photo-review.test.mjs backend/preview-worker/scheduled-refresh.test.mjs backend/preview-worker/learning-audit.test.mjs backend/preview-worker/feature-retention.test.mjs backend/preview-worker/shadow-model-store.test.mjs
           node --input-type=module <<'JS'
           import assert from 'node:assert/strict';
           import {sharedProviderDecision,refreshLocked} from './backend/preview-worker/index.mjs';
@@ -2468,6 +2468,8 @@ jobs:
           const actualCore=actual.map(event=>cachedSolarScreen(opticalSnapshot,event,{now}).tiers.core300);
           const completeActual=actualCore.filter(c=>c.independentCoverage===1&&Number.isFinite(c.transmission)).length;
           report.daily300={firstEvent:actual[0]?.time,total:actual.length,complete:completeActual,providerCalls:0};
+          // The fixed-site audit is necessary but not sufficient for the full map.
+          if(actual.length!==74||completeActual!==74){report.opticalPath.status='blocked-incomplete-coverage';report.opticalPath.daily300=report.daily300;}
           console.log('Dynamic 300 km coverage',JSON.stringify(report.daily300));
           // Separate research comparison. Never count these rows toward the release gate.
           const {terrainAudit}=await import('./backend/weather/preview_terrain_shadow.mjs');

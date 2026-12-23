@@ -59,7 +59,25 @@ export async function reviewedInputs(db,source){
  return source.concat(results.map(r=>{
   const o=JSON.parse(r.payload);
   return {reviewId:o.id,lat:o.latitude,lon:o.longitude,observedAt:Date.parse(o.observed_at),period:o.period,verified:true,grade:r.final_grade};
- }).filter(o=>o.observedAt>=Date.UTC(2000,0,1)&&o.lat>=21.8&&o.lat<=25.4&&o.lon>=119.3&&o.lon<=122.1));
+ }).filter(o=>o.observedAt>=Date.UTC(2000,0,1)&&eligibleWeatherLocation(o,Date.now())&&grade(o.grade)));
+}
+// Reuse the existing hourly Worker invocation. Successful catch-up is once per
+// Taiwan day, but an exception/capacity failure releases its lease for retry.
+export async function catchUpReviewed(db,now=Date.now()){
+ const owner=crypto.randomUUID(),id='reviewed-pair-catchup';
+ const lock=await db.prepare("INSERT INTO v50_lock(id,expires_at,owner) VALUES(?,?,?) ON CONFLICT(id) DO UPDATE SET expires_at=excluded.expires_at,owner=excluded.owner WHERE v50_lock.expires_at<=?").bind(id,now+3600000,owner,now).run();
+ if(lock.meta.changes!==1)return {status:'already-checked-or-running',providerCalls:0};
+ let complete=false;
+ try{
+  const result=await pairArchived(db,await reviewedInputs(db,[]),now,{recovery,externalRecovery:false});
+  const report={status:result.diagnostics.capacityBlocked?'blocked-capacity':'checked',count:result.pairs.length,pendingDates:result.pendingDates,diagnostics:result.diagnostics,providerCalls:0};
+  if(!result.diagnostics.capacityBlocked){
+   const nextMidnight=(Math.floor((now+28800000)/86400000)+1)*86400000-28800000;
+   const saved=await db.prepare("UPDATE v50_lock SET expires_at=? WHERE id=? AND owner=?").bind(nextMidnight,id,owner).run();
+   complete=saved.meta.changes===1;
+  }
+  return report;
+ }finally{if(!complete)await db.prepare("DELETE FROM v50_lock WHERE id=? AND owner=?").bind(id,owner).run();}
 }
 export async function photoReview(req,env){
  if(req.headers.get('Origin')!==origin)return new Response(null,{status:403});
@@ -91,9 +109,9 @@ export async function photoReview(req,env){
   }
   const data=await input(req).catch(()=>null);
   if(!data)return reply({},400);
-  if(action==='pair-count'||action==='pair-reviewed'){
+  if(['pair-count','pair-formal','pair-reviewed'].includes(action)){
    // Use only authenticated, server-reviewed labels. Ignore client grades and matches.
-   const result=await pairArchived(db,await reviewedInputs(db,[]),now,{storedOnly:action==='pair-count',recovery});
+   const result=await pairArchived(db,await reviewedInputs(db,[]),now,{storedOnly:action==='pair-count',recovery,externalRecovery:action==='pair-reviewed'});
    // Authenticated summary only. Never send thumbnails, notes or weather payloads.
    const reviews=(await db.prepare(`SELECT id,json_extract(payload,'$.observed_at') AS observed,
     json_extract(payload,'$.latitude') AS lat,json_extract(payload,'$.longitude') AS lon,
@@ -113,7 +131,7 @@ export async function photoReview(req,env){
      }
     }
    }catch{/* A research outage must not block reviews. */}
-   return reply({formalDates:learningDates(result.pairs),satelliteReplay,reviews,replay:result.replay,count:result.pairs.length,blocked:result.diagnostics.capacityBlocked||0,conflicts:result.diagnostics.conflictingLabels});
+   return reply({formalDates:learningDates(result.pairs),reviewedDates:learningDates(reviews.filter(r=>grade(r.grade)).map(r=>({...r,observedAt:Date.parse(r.observed)}))),pendingDates:result.pendingDates??null,satelliteReplay,reviews,replay:result.replay,count:result.pairs.length,blocked:result.diagnostics.capacityBlocked||0,conflicts:result.diagnostics.conflictingLabels});
   }
   if(action==='pair-batch'){
    if(!Array.isArray(data.rows)||!data.rows.length||data.rows.length>20)return reply({},400);

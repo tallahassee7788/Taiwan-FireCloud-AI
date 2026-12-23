@@ -50,7 +50,8 @@ assert.equal((await run(now+H,first.supplemental)).status,'cooldown-or-not-due')
 assert.equal(calls,used);
 short=true;
 const second=await run(now+7*H,first.supplemental);
-assert.equal(second.status,'sample-coverage-pass');
+assert.equal(second.daily.withoutGaps,74);assert.equal(second.status,'sample-coverage-pass');
+assert(second.daily.recent.withoutGaps>0);
 assert(second.supplemental.records.length<=80);
 assert.equal(second.supplemental.fetchedAt,now+7*H);
 assert(second.supplemental.records.some(p=>p.models.ecmwf_ifs?.v50FetchedAt===now+7*H));
@@ -58,6 +59,7 @@ const failed=await supplementOffshore(snapshot,null,offshoreEvents(now+7*H),{now
 assert.equal(failed.supplemental.fetchedAt,now);
 assert(failed.supplemental.cooldownUntil>now+7*H);
 assert.equal(failed.supplemental.records.length,first.supplemental.records.length);
+assert(failed.daily.withoutGaps<74);assert.equal(failed.status,'blocked-incomplete-coverage');
 assert(second.daily.firstEvent.startsWith('2026-12-21'));
 const v={lat:24.1,lon:120.45,speed_kmh:5,direction_deg:90,quality:.9};
 const iso=x=>new Date(now+x).toISOString();

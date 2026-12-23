@@ -20,20 +20,24 @@ function v50LocalSunEvent(lat,lon,day,mode){
   return new Date(Math.round((lo+hi)/120000)*60000+28800000).toISOString().slice(0,16);
 }
 const H=3600000;
-export function dailyPaths(now){
- const day=new Date(now+8*H).toISOString().slice(0,10);
- // Keep each cohort together until the last local event has ended.
- for(const [date,mode] of [[day,'sunrise'],[day,'sunset'],[new Date(now+32*H).toISOString().slice(0,10),'sunrise']]){
-  const events=points.map(([lat,lon])=>{
-   const time=v50LocalSunEvent(lat,lon,date,mode);
-   const azimuth=solarPositionNow(lat,lon,new Date(time+'+08:00')).az;
-   return {lat,lon,time,azimuth,elevation:0};
-  });
-  if(events.some(e=>Date.parse(e.time+'+08:00')>=now))return events;
- }
- return [];
+function pathsFor(date,mode){
+ return points.map(([lat,lon])=>{
+  const time=v50LocalSunEvent(lat,lon,date,mode);
+  const azimuth=solarPositionNow(lat,lon,new Date(time+'+08:00')).az;
+  return {lat,lon,time,azimuth,elevation:0};
+ });
 }
-
+let cachedAt=null,cachedCohorts=null;
+export function dailyPathCohorts(now){
+ if(now===cachedAt&&cachedCohorts)return cachedCohorts;
+ const localDay=t=>new Date(t+8*H).toISOString().slice(0,10);
+ const candidates=[pathsFor(localDay(now-24*H),'sunset'),...[0,1].flatMap(d=>['sunrise','sunset'].map(mode=>pathsFor(localDay(now+d*24*H),mode)))];
+ const end=events=>Math.max(...events.map(e=>Date.parse(e.time+'+08:00')));
+ const next=candidates.filter(events=>end(events)>=now);
+ const recent=candidates.filter(events=>end(events)<now&&now-end(events)<=6*H).at(-1)??[];
+ cachedAt=now;cachedCohorts={primary:next[0]??[],following:next[1]??[],recent};return cachedCohorts;
+}
+export function dailyPaths(now){return dailyPathCohorts(now).primary;}
 // Cluster requests only. Real native-grid offsets and usable hours are rechecked after fetch.
 export function compactTargets(gaps,limit,radius=25){
  if(limit<=0||!gaps.length)return [];
@@ -48,7 +52,7 @@ export function compactTargets(gaps,limit,radius=25){
  const choices=[...centers.values()].map(c=>{
   const near=[];
   for(const p of gaps){
-   if(Math.abs(c.lat-p.lat)>.27||Math.abs(c.lon-p.lon)>.31)continue;
+   if(Math.abs(c.lat-p.lat)>radius/110+.02||Math.abs(c.lon-p.lon)>radius/96+.02)continue;
    const km=distanceKm(c,p);
    if(km<=radius)near.push({p,km});
   }
@@ -67,20 +71,18 @@ export function compactTargets(gaps,limit,radius=25){
  }
  // Never enlarge the actual 35 km native-grid check. Try a slightly
  // wider request cluster only if the first plan exceeds the free slots.
- if(remaining.size&&radius===25)return compactTargets(gaps,limit,27);
+ if(remaining.size&&radius<35)return compactTargets(gaps,limit,radius+2);
  return chosen;
 }
 
 export function dailyTargets(snapshot,now,limit,planned=[]){
- const events=dailyPaths(now);
+ const {primary:events,following:second}=dailyPathCohorts(now);
  if(!events.length||limit<=0)return [];
  const plan=(batch,skip,slots)=>compactTargets(batch.flatMap(event=>coreIndependentGaps(snapshot,event,{now})).filter(g=>!skip.some(p=>distanceKm(p,g)<=25)),slots);
  const first=plan(events,planned,limit);
  // Keep the next sunrise/sunset first. Spend only spare slots on the
  // opposite corridor so switching periods need not start from scratch.
  if(first.length>=limit)return first;
- const end=Math.max(...events.map(e=>Date.parse(e.time+'+08:00')));
- const second=dailyPaths(end+60000);
  const skip=planned.concat(first.map(([lat,lon])=>({lat,lon})));
  return first.concat(plan(second,skip,limit-first.length));
 }
