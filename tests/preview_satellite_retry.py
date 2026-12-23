@@ -3,7 +3,7 @@ import ast, datetime as dt, http.client, json, os, socket, tempfile, urllib.erro
 from pathlib import Path
 from unittest.mock import patch,Mock
 source=ast.parse(Path("backend/weather/satellite_collect.py").read_text())
-helpers=[n for n in source.body if isinstance(n,ast.FunctionDef) and n.name in ("retry_seconds","collect_pair","relay_allowed")]
+helpers=[n for n in source.body if isinstance(n,ast.FunctionDef) and n.name in ("retry_seconds","collect_pair","relay_allowed","followup_delay")]
 exec(compile(ast.Module(body=helpers,type_ignores=[]),"satellite_collect.py","exec"))
 zone=dt.timezone(dt.timedelta(hours=8))
 now=dt.datetime(2026,12,20,13,30,tzinfo=zone)
@@ -46,4 +46,21 @@ with tempfile.TemporaryDirectory() as folder,patch.dict(os.environ,SATELLITE_SCH
         except Exception as ex: assert ex is errs[-1]
         else: raise AssertionError("hidden failure")
         assert run.call_count==len(errs)
+    # Regression: first follow-up returns the same frame, second succeeds.
+    frame=dict(verified=True,time_quality="embedded_confirmed",frame_sha256="a"*64,observation_at=(now-dt.timedelta(minutes=10)).isoformat())
+    (P/"current.json").write_text(json.dumps(frame))
+    (P/"vectors.json").write_text(json.dumps(dict(current_frame_sha256=frame["frame_sha256"],vectors=[])))
+    (P/"request-budget.json").write_text(json.dumps(dict(**budget,last_attempt_at=now.isoformat())))
+    sleep.reset_mock()
+    run=Mock(return_value=None)
+    with patch.dict(os.environ,V50_PAIR_WINDOW="extended"):
+        collect_pair()
+    assert run.call_count==3
+    assert [c.args[0] for c in sleep.call_args_list]==[480,480]
+    (P/"vectors.json").write_text(json.dumps(dict(current_frame_sha256=frame["frame_sha256"],forecast_eligible=True,vectors=[1])))
+    run.reset_mock()
+    with patch.dict(os.environ,V50_PAIR_WINDOW="extended"):
+        collect_pair()
+    assert run.call_count==1
 print("Satellite bounded retry, budget and time window PASS")
+

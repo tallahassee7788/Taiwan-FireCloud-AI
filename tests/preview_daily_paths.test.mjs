@@ -37,7 +37,8 @@ const run=(t,previous,reserve=async n=>{units=n;return true})=>supplementOffshor
 assert.equal((await run(now,null,async()=>false)).status,'blocked-quota');
 assert.equal(calls,0);
 const first=await run(now,null);
-assert.equal(first.status,'sample-coverage-pass');
+assert.equal(first.status,'blocked-incomplete-coverage');
+assert(first.daily.following.withoutGaps<74,'Primary alone must not pass both directions');
 assert.equal(first.daily.paths,74);
 assert(first.daily.requested>0&&first.points.length<=80&&units===first.points.length*4);
 assert.equal(first.supplemental.records.length,first.points.length);
@@ -52,7 +53,10 @@ short=true;
 const second=await run(now+7*H,first.supplemental);
 assert.equal(second.daily.withoutGaps,74);assert.equal(second.status,'sample-coverage-pass');
 assert(second.daily.recent.withoutGaps>0);
-assert(second.supplemental.records.length<=80);
+assert.equal(second.daily.following.withoutGaps,74);
+assert(second.points.length<=80&&units===second.points.length*4);
+assert(second.supplemental.records.length>80&&second.supplemental.records.length<=160);
+assert(second.supplemental.records.some(p=>p.models.ecmwf_ifs?.v50FetchedAt===now),'Fresh previous corridor must retain its original timestamp');
 assert.equal(second.supplemental.fetchedAt,now+7*H);
 assert(second.supplemental.records.some(p=>p.models.ecmwf_ifs?.v50FetchedAt===now+7*H));
 const failed=await supplementOffshore(snapshot,null,offshoreEvents(now+7*H),{now:now+7*H,includeDaily:true,previous:first.supplemental,reserve:async()=>true,fetcher:async()=>new Response('',{status:429})});
@@ -91,3 +95,4 @@ for(const [change,reason] of [
 for(const [time,open] of [['07:30',true],['07:31',false],['11:00',true],['18:00',true],['18:01',false],['20:30',true],['00:15',true]]){
  assert.equal(motionWindow(Date.parse('2026-12-20T'+time+':00+08:00')).startsWith('擷取時段內'),open);
 }
+

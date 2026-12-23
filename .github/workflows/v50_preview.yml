@@ -36,7 +36,7 @@ jobs:
         with:
           node-version: '22'
       - name: Inspect real WRF GRIB metadata (bounded, no full download)
-        if: github.event_name != 'push' || !contains(github.event.head_commit.message, '[heatmap-display-only]') && !contains(github.event.head_commit.message, '[model-refresh-guard]') && !contains(github.event.head_commit.message, '[warning-ui]') && !contains(github.event.head_commit.message, '[learning-audit]')
+        if: github.event_name != 'push' || !contains(github.event.head_commit.message, '[heatmap-display-only]') && !contains(github.event.head_commit.message, '[model-refresh-guard]') && !contains(github.event.head_commit.message, '[warning-ui]') && !contains(github.event.head_commit.message, '[learning-audit]') && !contains(github.event.head_commit.message, '[auto-monitor-repair]')
         continue-on-error: true
         run: |
           python - <<'PY'
@@ -1539,32 +1539,8 @@ jobs:
           s=s.replace("(x.weather_features?'已有氣象':'待配對')","(x.v50_forecast_match?.status==='matched'?'已配對拍攝前 V5 預報':x.weather_features?'已有歷史氣象':'待配對')",1)
           p.write_text(s)
           PY
-          # Bounded diagnostic and same-origin fallback; no weather API calls.
-          python - <<'PY'
-          import urllib.request, pathlib, zipfile, io, json, datetime
-          p=pathlib.Path('preview-dist/preview/satellite')
-          p.mkdir(parents=True,exist_ok=True)
-          for id in ('O-B0033-003',):
-              try:
-                  url='https://cwaopendata.s3.ap-northeast-1.amazonaws.com/Observation/'+id+'.kmz'
-                  with urllib.request.urlopen(url,timeout=40) as r:
-                      raw=r.read(80000001)
-                      print('KMZ_UPSTREAM',id,r.status,len(raw),r.headers.get('Content-Type'))
-                  if len(raw)>80000000: raise ValueError('Bounded download limit')
-                  with zipfile.ZipFile(io.BytesIO(raw)) as z:
-                      if not any(n.lower().endswith('.kml') for n in z.namelist()): raise ValueError('No KML')
-                  parts=[]
-                  for i in range(0,len(raw),8000000):
-                      name=id+'.kmz.part'+str(i//8000000)
-                      (p/name).write_bytes(raw[i:i+8000000])
-                      parts.append(name)
-                  (p/(id+'.parts.json')).write_text(json.dumps({'parts':parts,'size':len(raw)}))
-                  if len(raw)<=25000000: (p/(id+'.kmz')).write_bytes(raw)
-                  (p/(id+'.json')).write_text(json.dumps({'downloaded_at':datetime.datetime.now(datetime.timezone.utc).isoformat(),'observation_at':None}))
-                  print('KMZ_FALLBACK_READY',id)
-              except Exception as e:
-                  print('KMZ_UPSTREAM_ERROR',id,type(e).__name__,str(e))
-          PY
+          # The selected IR overlay uses the collector's verified PNG.
+          # Do not download an additional KMZ during deployment.
           node --input-type=module <<'JS'
           import {readFileSync} from 'node:fs';
           import assert from 'node:assert/strict';
@@ -1643,7 +1619,7 @@ jobs:
           cat > 'preview-dist/functions/preview/satellite-live/[name].js' <<'JS'
           export async function onRequestGet({params}){
             const name=params.name;
-            const keys={'vectors.json':'observation_at','acquisition.json':'last_checked_at','history.json':'updated_at'};
+            const keys={'vectors.json':'observation_at','acquisition.json':'last_checked_at','history.json':'updated_at','current.json':'observation_at','previous.json':'observation_at','current.png':null};
             if(!Object.hasOwn(keys,name))return new Response('Not found',{status:404});
             const base='https://raw.githubusercontent.com/tallahassee7788/Taiwan-FireCloud-AI/';
             const branch='test/v5.0-preview';
@@ -1651,6 +1627,12 @@ jobs:
             try{
               const r=await fetch(base+branch+'/frontend/satellite/motion/'+name,{signal:AbortSignal.timeout(10000),cache:'no-store'});
               if(r.ok){
+                if(name==='current.png'){
+                  const png=await r.arrayBuffer();
+                  const b=new Uint8Array(png);
+                  if(b.length<24||b.length>2000000||b[0]!==137||b[1]!==80||b[2]!==78||b[3]!==71)return new Response('Invalid satellite PNG',{status:503,headers});
+                  return new Response(png,{headers:{...headers,'Content-Type':'image/png'}});
+                }
                 const data=await r.json();
                 // Preserve invalid timestamps for explicit rejection by liveMotion.
                 if(data&&typeof data==='object'&&!Array.isArray(data))return Response.json(data,{headers});
@@ -1667,10 +1649,35 @@ jobs:
           start=s.index('async function refreshCooldownLabel(){')
           end=s.index('setInterval(refreshCooldownLabel,60000);',start)+len('setInterval(refreshCooldownLabel,60000);')
           s=s[:start]+s[end:].replace('refreshCooldownLabel();','')
-          for name in ('vectors.json','acquisition.json'):
+          for name in ('vectors.json','acquisition.json','current.json','current.png'):
               old='./satellite/motion/'+name
               assert old in s
               s=s.replace(old,'./satellite-live/'+name)
+          # Use the same verified IR frame as the collector, independent of
+          # Pages deployments. Reject mismatched hashes instead of displaying
+          # an old image as the new observation.
+          marker="if(id==='O-B0030-002'){"
+          assert s.count(marker)==1
+          s=s.replace(marker,"""if(id==='O-B0033-003'){
+          const [mr,pr]=await Promise.all([fetch('./satellite-live/current.json',{cache:'no-store',signal:AbortSignal.timeout(15000)}),fetch('./satellite-live/current.png',{cache:'no-store',signal:AbortSignal.timeout(15000)})]);
+          if(!mr.ok||!pr.ok)throw Error('目前衛星影像不可取得');
+          const m=await mr.json(),obs=Date.parse(m.observation_at),age=Date.now()-obs;
+          if(m.verified!==true||m.time_quality!=='embedded_confirmed'||!Number.isFinite(obs)||age<0)throw Error('衛星觀測時間未驗證');
+          const bm=await createImageBitmap(await pr.blob());
+          const src=document.createElement('canvas');src.width=650;src.height=450;
+          if(bm.width!==650||bm.height!==450){bm.close();throw Error('衛星影像尺寸無效');}
+          const sc=src.getContext('2d');sc.drawImage(bm,0,0);bm.close();
+          const rgba=sc.getImageData(0,0,650,450).data,gray=Uint8Array.from({length:292500},(_,i)=>rgba[i*4]);
+          const hash=Array.from(new Uint8Array(await crypto.subtle.digest('SHA-256',gray)),x=>x.toString(16).padStart(2,'0')).join('');
+          if(hash!==m.frame_sha256)throw Error('影像與觀測時間不一致，等待下次更新');
+          const crop=L.latLngBounds([20,114],[29,127]),cn=document.createElement('canvas');cn.width=650;cn.height=450;
+          const ctx=cn.getContext('2d'),top=map.options.crs.project(crop.getNorthWest()).y,bottom=map.options.crs.project(crop.getSouthWest()).y;
+          for(let y=0;y<cn.height;y++){const lat=map.options.crs.unproject(L.point(0,top-(top-bottom)*(y+.5)/cn.height)).lat;ctx.drawImage(src,0,Math.max(0,Math.min(449,(29-lat)/9*450)),650,1,0,y,650,1);}
+          if(token!==seq)return;
+          addSatellite(L.imageOverlay(cn.toDataURL(),crop,{pane:'satellite',opacity:alpha.value/100,interactive:false}));
+          msg.textContent='CWA 紅外線（已驗證影像）｜觀測：'+new Date(obs).toLocaleString('sv-SE',{timeZone:'Asia/Taipei'})+(age>3600000?'｜影像已過期':'｜'+Math.floor(age/60000)+' 分鐘前');return;
+          }"""+marker,1)
+          s=s.replace('CWA 色調強化｜暫定校正｜下載：','CWA 色調強化（歷史快取）｜下載：')
           p.write_text(s)
           PY
           python - <<'PY'
@@ -2023,7 +2030,7 @@ jobs:
           if-no-files-found: ignore
       - name: Prepare authenticated historical satellite candidates (no photo export)
         id: replay_prepare
-        if: github.ref == 'refs/heads/test/v5.0-preview' && github.event_name == 'push'
+        if: github.ref == 'refs/heads/test/v5.0-preview' && github.event_name == 'push' && !contains(github.event.head_commit.message, '[auto-monitor-repair]')
         continue-on-error: true
         env:
           CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_V50_API_TOKEN }}
@@ -2181,14 +2188,15 @@ jobs:
           const require=createRequire(process.cwd()+'/preview-browser.cjs');
           const jszipUrl='https://cdn.jsdelivr.net/npm/jszip@3.10.1/dist/jszip.min.js';
           const kmzManifest='/preview/satellite/O-B0033-003.parts.json';
+          const livePng='/preview/satellite-live/current.png';
           const browser=await chromium.launch({headless:true});
           try {
             for(const viewport of [{width:1280,height:900},{width:390,height:844}]){
               const page=await browser.newPage({viewport});
               const errors=[];
-              let diskRequests=0,kmzRequests=0;
+              let diskRequests=0,kmzRequests=0,liveRequests=0;
               await page.route(jszipUrl,route=>route.fulfill({path:require.resolve('jszip/dist/jszip.min.js'),contentType:'application/javascript'}));
-              page.on('request',req=>{if(new URL(req.url()).pathname===kmzManifest)kmzRequests++;});
+              page.on('request',req=>{const p=new URL(req.url()).pathname;if(p===kmzManifest)kmzRequests++;if(p===livePng)liveRequests++;});
               await page.route('**/*',route=>{
                 if(route.request().url()===jszipUrl)return route.fallback();
                 if(route.request().url()==='https://cwaopendata.s3.ap-northeast-1.amazonaws.com/Observation/O-B0033-001.jpg'){
@@ -2254,11 +2262,12 @@ jobs:
               assert.equal(await overlay.evaluate(el=>getComputedStyle(el).opacity),'0.27');
               await layers.selectOption('O-B0033-003');
               const satelliteStatus=satellite.locator('div[role="status"]');
-              await satelliteStatus.getByText(/CWA 衛星影像（部署快取）|衛星載入失敗/).waitFor({timeout:45000});
-              assert.match(await satelliteStatus.innerText(),/^CWA 衛星影像（部署快取）/);
+              await satelliteStatus.getByText(/CWA 紅外線（已驗證影像）|衛星載入失敗/).waitFor({timeout:45000});
+              assert.match(await satelliteStatus.innerText(),/^CWA 紅外線（已驗證影像）/);
               await overlay.first().waitFor({state:'visible'});
-              assert.equal(kmzRequests,1);
-              assert((await overlay.count())>0,'KMZ must render at least one tile');
+              assert.equal(kmzRequests,0);
+              assert(liveRequests>0,'Overlay must retrieve current PNG rather than deployment cache');
+              assert((await overlay.count())>0,'Verified frame must render');
               await layers.selectOption('');
               await page.waitForFunction(()=>!document.querySelector('#map-v5 .leaflet-satellite-pane img'));
               await satellite.getByText('中央氣象署衛星疊圖',{exact:true}).click();
@@ -2474,13 +2483,17 @@ jobs:
           const bound=x?.records?.length===80&&local.every(p=>p.every(Number.isFinite))?coreRequestLowerBound(local,paths.map(p=>solarPath(p.lat,p.lon,p.azimuth))):null;
           report.offshoreCoreCapacity={status:!bound?'blocked-missing-grid':bound.minimumAdditionalCoordinates>budget?'insufficient-coordinate-budget':'bound-inconclusive',availableOffshoreCoordinates:budget,currentGateGeometry:bound,archivedSeasonalGeometry:offshoreCoreFeasibility,providerCalls:0};
           report.opticalPath={rangeKm:300,extendedRangeStatus:'research-only',status:paths.length>0&&paths.every(p=>p.independentCoverage===1&&Number.isFinite(p.transmission))?'verified-runtime-pass':paths.every(p=>p.sharedAssistedCoverage===1&&Number.isFinite(p.sharedAssistedTransmission))?'sample-coverage-pass':'blocked-incomplete-coverage',paths, note:'Model C shared-assisted geometry proxy; requires complete fresh path coverage; not observed optical transmission'};
-          const {dailyPaths}=await import('./backend/weather/preview_daily_paths.mjs');
-          const actual=dailyPaths(now);
+          const {dailyPathCohorts}=await import('./backend/weather/preview_daily_paths.mjs');
+          const {primary:actual,following}=dailyPathCohorts(now);
           const actualCore=actual.map(event=>cachedSolarScreen(opticalSnapshot,event,{now}).tiers.core300);
           const completeActual=actualCore.filter(c=>c.independentCoverage===1&&Number.isFinite(c.transmission)).length;
-          report.daily300={firstEvent:actual[0]?.time,total:actual.length,complete:completeActual,providerCalls:0};
+          const nextCore=following.map(event=>cachedSolarScreen(opticalSnapshot,event,{now}).tiers.core300);
+          const completeNext=nextCore.filter(c=>c.independentCoverage===1&&Number.isFinite(c.transmission)).length;
+          const modelFresh=['ecmwf_ifs','gfs_seamless'].every(m=>Number.isFinite(x?.modelFetchedAt?.[m])&&x.modelFetchedAt[m]<=now&&now-x.modelFetchedAt[m]<=21600000);
+          report.daily300={firstEvent:actual[0]?.time,total:actual.length,complete:completeActual,followingEvent:following[0]?.time,followingTotal:following.length,followingComplete:completeNext,modelFresh,providerCalls:0};
           // The fixed-site audit is necessary but not sufficient for the full map.
-          if(actual.length!==74||completeActual!==74){report.opticalPath.status='blocked-incomplete-coverage';report.opticalPath.daily300=report.daily300;}
+          if(actual.length!==74||completeActual!==74||following.length!==74||completeNext!==74||!modelFresh){report.opticalPath.status='blocked-incomplete-coverage';}
+          report.opticalPath.daily300=report.daily300;
           console.log('Dynamic 300 km coverage',JSON.stringify(report.daily300));
           // Separate research comparison. Never count these rows toward the release gate.
           const {terrainAudit}=await import('./backend/weather/preview_terrain_shadow.mjs');
@@ -2853,7 +2866,7 @@ jobs:
           PY
 
   satellite-live-collection:
-    if: github.ref == 'refs/heads/test/v5.0-preview' && github.event_name == 'push' && !contains(github.event.head_commit.message, '[satellite-manual]') && !contains(github.event.head_commit.message, '[observations-only]') && !contains(github.event.head_commit.message, '[shared-live-evidence]') && !contains(github.event.head_commit.message, '[research-only]') && !contains(github.event.head_commit.message, '[training-only]')
+    if: github.ref == 'refs/heads/test/v5.0-preview' && github.event_name == 'push' && !contains(github.event.head_commit.message, '[satellite-manual]') && !contains(github.event.head_commit.message, '[observations-only]') && !contains(github.event.head_commit.message, '[shared-live-evidence]') && !contains(github.event.head_commit.message, '[research-only]') && !contains(github.event.head_commit.message, '[training-only]') && !contains(github.event.head_commit.message, '[auto-monitor-repair]')
     concurrency:
       group: v50-satellite-acquisition
       cancel-in-progress: false
@@ -3023,3 +3036,4 @@ jobs:
           echo '08:30 recorded scheduled archive PASS (read-only historical evidence)'
 
 # Re-run read-only capability checks on current preview revision.
+

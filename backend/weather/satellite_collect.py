@@ -295,7 +295,7 @@ def finalize_frame(now,t,old,m,frame,digest,quality,seen):
     status.write_text(json.dumps(dict(samples=history,latest_delay_seconds=max(0,(seen-t).total_seconds()),median_first_seen_seconds=float(np.median([x["delay_seconds"] for x in history])),last_checked_at=seen.isoformat())))
     print("Official Datetime:",t.isoformat(),"time quality:",quality,"vectors:",len(result["vectors"]))
 def followup_delay(now, frame, result, budget, wait_seconds):
-    # One additional capture per invocation, only for an unpaired trusted frame.
+    # Only retry an unpaired trusted frame within the existing window and budget.
     if frame.get("verified") is not True or frame.get("time_quality")!="embedded_confirmed": return 0
     if not frame.get("frame_sha256") or result.get("current_frame_sha256")!=frame["frame_sha256"]: return 0
     if result.get("forecast_eligible") is True and result.get("vectors"): return 0
@@ -352,17 +352,19 @@ def collect_pair():
     capture()
     if os.getenv("SATELLITE_SCHEDULED")!="true": return
     paths=[P/name for name in ("current.json","vectors.json","request-budget.json")]
-    if not all(path.exists() for path in paths): return
-    frame,result,budget=[json.loads(path.read_text()) for path in paths]
-    now=dt.datetime.now(dt.timezone.utc)
-    last=budget.get("last_attempt_at")
-    if not last or not 0<=(now-dt.datetime.fromisoformat(last)).total_seconds()<180: return
-    delay=followup_delay(now,frame,result,budget,660 if os.getenv("V50_PAIR_WINDOW")=="extended" else 360)
-    if not delay: return
-    print("PAIR_FOLLOWUP",frame["observation_at"],delay,flush=True)
-    time.sleep(delay)
-    # Recheck window, budget, timestamps, hashes and the original tensor gates.
-    capture()
+    extended=os.getenv("V50_PAIR_WINDOW")=="extended"
+    for attempt in range(2 if extended else 1):
+        if not all(path.exists() for path in paths): return
+        frame,result,budget=[json.loads(path.read_text()) for path in paths]
+        now=dt.datetime.now(dt.timezone.utc)
+        last=budget.get("last_attempt_at")
+        if not last or not 0<=(now-dt.datetime.fromisoformat(last)).total_seconds()<180: return
+        delay=followup_delay(now,frame,result,budget,480 if extended else 360)
+        if not delay: return
+        print("PAIR_FOLLOWUP",frame["observation_at"],delay,attempt+1,flush=True)
+        time.sleep(delay)
+        # Recheck window, budget, timestamps, hashes and the original tensor gates.
+        capture()
 
 if __name__=="__main__":
     try: collect_pair()
@@ -385,3 +387,4 @@ if __name__=="__main__":
         if isinstance(e, ValueError) and str(e) in {"size limit", "metadata identity", "timezone", "timestamp mismatch", "stale metadata", "nonmonotonic frame", "encode", "legacy frame integrity", "frame integrity"}:
             print("SATELLITE_VALIDATION_REASON", str(e))
         raise SystemExit("Satellite collection failed: "+type(e).__name__)
+

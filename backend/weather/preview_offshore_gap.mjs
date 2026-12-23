@@ -4,6 +4,7 @@ import {dailyTargets,dailyPathCohorts,compactTargets} from './preview_daily_path
 import {preferredModels,filterModelRowsAtAge,selectForecastAt} from './preview_model.mjs';
 
 const maxAge=43200000;
+const requestLimit=80,retentionLimit=160;
 const key=({lat,lon})=>`${lat},${lon}`;
 function mergeFresh(snapshots,now){
  const coordinates=new Map();
@@ -38,7 +39,7 @@ export function selectDailyRows(base,records,now,slots,fixedEvents=[]){
  if(records.length<=slots)return records;
  const {primary,following,recent}=dailyPathCohorts(now);
  const gaps=[];
- for(const [events,weight] of [[fixedEvents,1000],[primary,1000],[recent,3],[following,2]]){
+ for(const [events,weight] of [[fixedEvents,1000],[primary,100],[recent,3],[following,100]]){
   for(const event of events)for(const gap of coreIndependentGaps(base,event,{now}))gaps.push({...gap,time:event.time,weight});
  }
  const choices=records.map(record=>{
@@ -69,8 +70,10 @@ export async function supplementOffshore(snapshot,shared,events,{now=Date.now(),
  if(dynamic)renewBeforeMs=Math.max(renewBeforeMs,6*3600000);
  const oldDaily=new Set(previous?.dailyKeys??[]);
  const fixed=dynamic&&previous?{...previous,records:previous.records.filter(p=>!oldDaily.has(key(p)))}:previous;
- const planningPrior=renewBeforeMs>0&&fixed?.records?{...fixed,records:fixed.records.map(p=>({...p,models:Object.fromEntries(Object.entries(p.models??{}).filter(([model,row])=>now-(row?.v50FetchedAt??previous.modelFetchedAt?.[model]??previous.fetchedAt)<maxAge-renewBeforeMs))}))}:fixed;
- const existing=mergeFresh(dynamic?[snapshot]:[snapshot,planningPrior],now);
+ const prior=dynamic?previous:fixed;
+ const planningPrior=renewBeforeMs>0&&prior?.records?{...prior,records:prior.records.map(p=>({...p,models:Object.fromEntries(Object.entries(p.models??{}).filter(([model,row])=>now-(row?.v50FetchedAt??previous.modelFetchedAt?.[model]??previous.fetchedAt)<maxAge-renewBeforeMs))}))}:prior;
+ const existing=mergeFresh([snapshot,planningPrior],now);
+ const liveExisting=mergeFresh([snapshot,previous],now);
  const points=dynamic?compactTargets(events.flatMap(e=>coreIndependentGaps(existing,e,{now})),80):planOffshoreGaps(existing,shared,events,now);
  if(!points.length&&!dynamic)return {status:'no-gaps',points,providerCalls:0};
  const retained=mergeFresh(dynamic?[]:[fixed],now);
@@ -80,15 +83,17 @@ export async function supplementOffshore(snapshot,shared,events,{now=Date.now(),
  const dailyKeys=[];
  const fixedRequests=points.map(p=>p.join(','));
  if(dynamic){
-  // Reserve space for the acceptance grid first. Only forecast coverage is rotated.
+  // Fill real gaps in both upcoming corridors before renewing rows that
+  // expire before the next permitted collection. Keep two fresh batches.
   const planned=points.map(([lat,lon])=>({lat,lon}));
-  const targets=dailyTargets(existing,now,80-total,planned);
-  for(const [lat,lon] of targets){
+  const append=targets=>{for(const [lat,lon] of targets){
    if(lat<15||lat>32||lon<110||lon>135)continue;
    const k=key({lat,lon});
    if(retained.records.some(p=>key(p)===k)||planned.some(p=>key(p)===k))continue;
-   dailyKeys.push(k);points.push([lat,lon]);
-  }
+   dailyKeys.push(k);points.push([lat,lon]);planned.push({lat,lon});
+  }};
+  append(dailyTargets(liveExisting,now,requestLimit-points.length,planned));
+  append(dailyTargets(existing,now,requestLimit-points.length,planned));
  }
  if(!points.length)return {status:'no-gaps',points,providerCalls:0};
  if(typeof reserve!=='function'||!await reserve(points.length*4))return {status:'blocked-quota',points,providerCalls:0};
@@ -103,25 +108,7 @@ export async function supplementOffshore(snapshot,shared,events,{now=Date.now(),
  const fixedIds=new Set([...retained.records.map(key),...fixedRequests]);
  const priority=merged.records.filter(p=>fixedIds.has(key(p)));
  const candidates=merged.records.filter(p=>!fixedIds.has(key(p)));
- let keep=dynamic?selectDailyRows(mergeFresh([snapshot,{fetchedAt:merged.fetchedAt,records:priority}],now),candidates,now,80-priority.length,events):candidates.slice(0,80-priority.length);
- if(dynamic&&fetched?.records?.length){
-  // A full fresh next-event plan must not be degraded by retention of the
-  // previous corridor. Compare real model-native coverage, not request points.
-  const freshIds=new Set(fetched.records.map(key));
-  const fresh=candidates.filter(p=>freshIds.has(key(p)));
-  const current=priority.concat(keep),alternative=priority.concat(fresh).slice(0,80);
-  const primary=dailyPathCohorts(now).primary;
-  const quality=records=>{
-   const c=mergeFresh([snapshot,{fetchedAt:merged.fetchedAt,records}],now);
-   const misses=events.filter(e=>coreIndependentGaps(c,e,{now}).length).length+primary.filter(e=>coreIndependentGaps(c,e,{now}).length).length;
-   return misses;
-  };
-  if(quality(alternative)<quality(current)){
-   const chosen=new Set(alternative.map(key));
-   const extras=keep.filter(p=>!chosen.has(key(p))).slice(0,80-alternative.length);
-   keep=alternative.filter(p=>!fixedIds.has(key(p))).concat(extras);
-  }
- }
+ const keep=dynamic?selectDailyRows(mergeFresh([snapshot,{fetchedAt:merged.fetchedAt,records:priority}],now),candidates,now,retentionLimit-priority.length,events):candidates.slice(0,80-priority.length);
  const supplemental={...fetched,...merged,records:priority.concat(keep)};
  if(dynamic)supplemental.dailyKeys=keep.map(key);
 
@@ -130,8 +117,9 @@ export async function supplementOffshore(snapshot,shared,events,{now=Date.now(),
  let daily;
  if(dynamic){
   const {primary:all,following,recent}=dailyPathCohorts(now);
-  const audit=events=>({paths:events.length,withoutGaps:events.filter(event=>coreIndependentGaps(combined,event,{now}).length===0).length});
+  const audit=events=>({paths:events.length,withoutGaps:events.filter(event=>{const p=cachedSolarScreen(combined,event,{now}).tiers.core300;return p.independentCoverage===1&&Number.isFinite(p.transmission);}).length});
   daily={firstEvent:all[0]?.time,requested:dailyKeys.length,...audit(all),following:audit(following),recent:audit(recent)};
  }
- return {daily,status:paths.every(p=>p.independentCoverage===1&&Number.isFinite(p.transmission))&&(!daily||daily.paths===74&&daily.withoutGaps===74)?'sample-coverage-pass':'blocked-incomplete-coverage',points,supplemental,paths,providerCalls:supplemental.requests??0};
+ return {daily,status:paths.every(p=>p.independentCoverage===1&&Number.isFinite(p.transmission))&&(!daily||daily.paths===74&&daily.withoutGaps===74&&daily.following.paths===74&&daily.following.withoutGaps===74)?'sample-coverage-pass':'blocked-incomplete-coverage',points,supplemental,paths,providerCalls:supplemental.requests??0};
 }
+
