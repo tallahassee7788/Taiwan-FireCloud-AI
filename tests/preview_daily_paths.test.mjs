@@ -117,3 +117,47 @@ assert.notEqual(b.status,'sample-coverage-pass');
 assert.equal(c.daily.continuity.primary.withoutGaps,74);
 assert.equal(c.daily.continuity.following.withoutGaps,74);
 console.log('Expiry rotation regression PASS',JSON.stringify({late:b.daily.continuity,recovered:c.daily.continuity}));
+
+// Reproduce the interrupted publication: a paid request may finish but the
+// final write fails. The durable attempt must prevent another paid batch on
+// an hourly tick, and must not make the prior weather appear newer.
+import {refreshOffshore} from '../backend/preview-worker/offshore-refresh.mjs';
+import {encodeSnapshot,decodeSnapshot} from '../backend/preview-worker/compression.mjs';
+const due=incident+14*H,base=incidentBase(due);
+// The Worker core contract uses 80 real coordinates (74 map points + 6).
+base.records.push(...base.records.slice(0,6).map(p=>({...p,lat:p.lat+0.001})));
+base.cooldownUntil=0;
+const original=b.supplemental;
+const encodeRow=async s=>{const v=await encodeSnapshot(JSON.stringify(s));return {data:v.data,original_bytes:v.originalBytes,compressed_bytes:v.compressedBytes,sha256:v.sha256};};
+let stored=await encodeRow(original),reserved=0,writes=0,attemptSeen=false,failPublication=true;
+const db={prepare(sql){let vals=[];return {bind(...args){vals=args;return this;},
+ async all(){return {meta:{size_after:1000000},results:[{payload:JSON.stringify(base)}]};},
+ async first(){return stored;},
+ async run(){
+  if(sql.startsWith('INSERT INTO v50_quota'))reserved+=vals[1];
+  if(sql.startsWith('INSERT INTO v50_offshore_supplement')){
+   writes++;
+   if(writes===2&&failPublication)throw Error('simulated interrupted publication');
+   stored={data:vals[0],original_bytes:vals[1],compressed_bytes:vals[2],sha256:vals[3]};
+  }
+  return {meta:{changes:1}};
+ }};}};
+const env={V50_SCHEDULE_ENABLED:'true',V50_REFRESH_ENABLED:'true',V50_CACHE:db};
+const guarded=async()=>({status:'shared-budget-pass'});
+const verifiedMock=async url=>{
+ const pending=JSON.parse(await decodeSnapshot(stored));
+ attemptSeen||=pending.collectionState==='attempt-started'&&pending.lastAttemptAt===due&&pending.fetchedAt===original.fetchedAt;
+ return mockIncident(url);
+};
+await assert.rejects(refreshOffshore(env,guarded,{now:due,fetcher:verifiedMock}),/interrupted publication/);
+assert(attemptSeen,'Attempt checkpoint must exist before provider call');
+const pending=JSON.parse(await decodeSnapshot(stored));
+assert.equal(pending.lastAttemptAt,due);
+assert.equal(pending.fetchedAt,original.fetchedAt);
+assert.deepEqual(pending.records,original.records);
+const paid=reserved;
+assert.equal((await refreshOffshore(env,guarded,{now:due+H,fetcher:async()=>{throw Error('must not fetch');}})).status,'cooldown-or-not-due');
+assert.equal(reserved,paid);
+failPublication=false;
+console.log('Interrupted offshore publication: durable attempt, retained weather and no double reservation PASS');
+

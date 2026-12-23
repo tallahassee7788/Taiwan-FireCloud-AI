@@ -63,7 +63,7 @@ export function selectDailyRows(base,records,now,slots,fixedEvents=[]){
  }
  return selected;
 }
-export async function supplementOffshore(snapshot,shared,events,{now=Date.now(),previous=null,reserve,fetcher=fetch,renewBeforeMs=0,includeDaily=false}={}){
+export async function supplementOffshore(snapshot,shared,events,{now=Date.now(),previous=null,reserve,fetcher=fetch,renewBeforeMs=0,includeDaily=false,persistSupplement=null}={}){
  // Plan for rows expiring soon, but keep originals for fallback and never advance their timestamps.
  const dynamic=includeDaily&&snapshot?.records?.some(r=>preferredModels.some(m=>r.models?.[m]?.hourly?.time?.length));
  // A collection starts a six-hour cooldown. Renew fixed targets that would expire during it.
@@ -123,6 +123,9 @@ export async function supplementOffshore(snapshot,shared,events,{now=Date.now(),
  const keep=dynamic?selectDailyRows(mergeFresh([snapshot,{fetchedAt:merged.fetchedAt,records:priority}],now),candidates,now,retentionLimit-priority.length,events):candidates.slice(0,80-priority.length);
  const supplemental={...fetched,...merged,records:priority.concat(keep)};
  if(dynamic)supplemental.dailyKeys=keep.map(key);
+ // Publish only the actual validated model rows, before the expensive full
+ // 74-point optical audit. A cancelled audit must not discard a paid collection.
+ if(persistSupplement)await persistSupplement(supplemental);
 
  const combined=mergeFresh([snapshot,supplemental],now);
  const paths=events.map(event=>cachedSolarScreen(combined,event,{now}).tiers.core300);
@@ -143,4 +146,5 @@ export async function supplementOffshore(snapshot,shared,events,{now=Date.now(),
  }
  return {daily,status:paths.every(p=>p.independentCoverage===1&&Number.isFinite(p.transmission))&&(!daily||daily.paths===74&&daily.withoutGaps===74&&daily.following.paths===74&&daily.following.withoutGaps===74)?(daily&&daily.continuity.status!=='projected-coverage-complete'?'blocked-continuity-risk':'sample-coverage-pass'):'blocked-incomplete-coverage',points,supplemental,paths,providerCalls:supplemental.requests??0};
 }
+
 

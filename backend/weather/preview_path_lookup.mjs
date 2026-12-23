@@ -12,19 +12,29 @@ export function cachedSolarScreen(cache,event,{now=Date.now(),maxAgeMs=12*360000
  const hour=hours?.hour??null;
  const used=[];
  const valuesByDistance=new Map();
+ // Native-grid validity and row freshness do not change along one ray.
+ // Prepare them once instead of repeating the same validation at every sample.
+ const records=(fresh?cache.records||[]:[]).flatMap(r=>{
+  if(!Number.isFinite(r.lat)||!Number.isFinite(r.lon))return [];
+  const rows=Object.entries(filterModelRowsAtAge(r.models,now,maxAgeMs)).flatMap(([key,row])=>{
+   if(![row?.latitude,row?.longitude].every(Number.isFinite)||Math.abs(row.latitude)>90||Math.abs(row.longitude)>180||row.utc_offset_seconds!==undefined&&row.utc_offset_seconds!==28800)return [];
+   const loc={lat:row.latitude,lon:row.longitude};
+   return distanceKm(r,loc)>35?[]:[{key,row,loc}];
+  });
+  return rows.length?[rows]:[];
+ });
  const lookup=p=>{
  if(!hour)return null;
  const candidates=[];
- for(const r of fresh?cache.records||[]:[]){
-  if(!Number.isFinite(r.lat)||!Number.isFinite(r.lon))continue;
+ for(const rows of records){
   // Test each provider native grid separately. Never label distant auxiliary data a local blend.
   const models={},offsets={};
-  for(const [key,row] of Object.entries(filterModelRowsAtAge(r.models,now,maxAgeMs))){
-   if(![row?.latitude,row?.longitude].every(Number.isFinite)||Math.abs(row.latitude)>90||Math.abs(row.longitude)>180||row.utc_offset_seconds!==undefined&&row.utc_offset_seconds!==28800)continue;
-   const loc={lat:row.latitude,lon:row.longitude},d=distanceKm(p,loc);
-   if(d>maxDistanceKm||distanceKm(r,loc)>35)continue;
+  for(const {key,row,loc} of rows){
+   const d=distanceKm(p,loc);
+   if(d>maxDistanceKm)continue;
    models[key]=row;offsets[key]=d;
   }
+  if(!Object.keys(models).length)continue;
   const selected=selectForecastAt(models,event.time);
   if(!selected)continue;
   const d=selected.fusion==='ecmwf80-gfs20'?Math.max(offsets.ecmwf_ifs,offsets.gfs_seamless):offsets[selected.model];
@@ -63,11 +73,13 @@ export function coreIndependentGaps(cache,event,{now=Date.now(),maxAgeMs=12*3600
   if(distanceKm(record,location)>35)return [];
   const modelRows={[model]:row};
   const fresh=cacheFresh&&Object.hasOwn(filterModelRowsAtAge(modelRows,now,maxAgeMs),model);
-  return [{location,fresh,usable:fresh&&Boolean(selectForecastAt(modelRows,event.time))}];
+  return [{location,fresh,modelRows,usable:undefined}];
  }));
  return solarPath(event.lat,event.lon,event.azimuth).filter(p=>p.distanceM<=300000).flatMap(p=>{
   const nearby=rows.filter(row=>distanceKm(p,row.location)<=maxDistanceKm);
-  if(nearby.some(row=>row.usable))return [];
+  // Evaluate event-hour interpolation only for native grids that are actually
+  // within range, and only once for this event; identical eligibility criteria.
+  if(nearby.some(row=>row.fresh&&(row.usable??=Boolean(selectForecastAt(row.modelRows,event.time)))))return [];
   const reason=!forecastTime?'invalid-event-time':!nearby.length?'no-native-grid-in-range':nearby.some(row=>row.fresh)?'missing-event-hour-or-values':'stale-model-cache';
   return [{lat:p.lat,lon:p.lon,distanceM:p.distanceM,forecastTime,reason}];
  });
@@ -91,3 +103,4 @@ export function sharedCloudLookup(shared,pathPoint,hour,{now=Date.now(),maxAgeMs
  }
  return best;
 }
+

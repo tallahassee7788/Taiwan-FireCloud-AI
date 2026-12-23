@@ -28,21 +28,29 @@ export async function refreshOffshore(env,guard,{now=Date.now(),fetcher=fetch}={
    await new Promise(resolve=>setTimeout(resolve,remaining+100));
    now=Date.now();
   }
+  const writeSupplement=async next=>{
+   const c=await encodeSnapshot(JSON.stringify(next));
+   const write=await db.prepare("INSERT INTO v50_offshore_supplement(id,data,original_bytes,compressed_bytes,sha256) SELECT 'current',?,?,?,? WHERE EXISTS(SELECT 1 FROM v50_lock WHERE id='refresh' AND owner=?) ON CONFLICT(id) DO UPDATE SET data=excluded.data,original_bytes=excluded.original_bytes,compressed_bytes=excluded.compressed_bytes,sha256=excluded.sha256").bind(c.data,c.originalBytes,c.compressedBytes,c.sha256,owner).run();
+   if(write.meta.changes!==1)throw Error('Offshore lease lost');
+  };
   const result=await supplementOffshore(snapshot,null,offshoreEvents(now),{now,previous,fetcher,renewBeforeMs:3*H,includeDaily:true,reserve:async n=>{
    if((await guard(env,db,now,n)).status!=='shared-budget-pass')return false;
    const day=new Date(now).toISOString().slice(0,10);
    const q=await db.prepare("INSERT INTO v50_quota(day,reserved) VALUES(?,?) ON CONFLICT(day) DO UPDATE SET reserved=reserved+excluded.reserved WHERE reserved+excluded.reserved<=?").bind(day,n,PREVIEW_RESERVED_LIMIT).run();
-   return q.meta.changes===1;
-  }});
-  const next=result.supplemental;
-  if(next){
+   if(q.meta.changes!==1)return false;
+   // Durably record an authorized attempt before any provider call. If the
+   // Worker is interrupted, the next cron must respect the same six-hour
+   // guard, not reserve another batch. Never advance data acquisition stamps.
+   await writeSupplement({...previous,records:previous?.records??[],fetchedAt:previous?.fetchedAt??null,lastAttemptAt:now,lastError:'Offshore attempt started; completion not yet recorded',collectionState:'attempt-started'});
+   return true;
+  },persistSupplement:async next=>{
    if(next.cooldownUntil>now){
     await db.prepare("UPDATE v50_weather SET payload=json_set(payload,'$.cooldownUntil',?) WHERE id='current' AND EXISTS(SELECT 1 FROM v50_lock WHERE id='refresh' AND owner=?)").bind(next.cooldownUntil,owner).run();
    }
-   const c=await encodeSnapshot(JSON.stringify(next));
-   const write=await db.prepare("INSERT INTO v50_offshore_supplement(id,data,original_bytes,compressed_bytes,sha256) SELECT 'current',?,?,?,? WHERE EXISTS(SELECT 1 FROM v50_lock WHERE id='refresh' AND owner=?) ON CONFLICT(id) DO UPDATE SET data=excluded.data,original_bytes=excluded.original_bytes,compressed_bytes=excluded.compressed_bytes,sha256=excluded.sha256").bind(c.data,c.originalBytes,c.compressedBytes,c.sha256,owner).run();
-   if(write.meta.changes!==1)throw Error('Offshore lease lost');
-  }
+   await writeSupplement({...next,collectionState:'stored'});
+  }});
+  const next=result.supplemental;
   return {status:result.status,points:result.points.length,daily:result.daily,requests:result.providerCalls,fetchedAt:next?.fetchedAt??previous?.fetchedAt??null};
  }finally{await db.prepare("DELETE FROM v50_lock WHERE id='refresh' AND owner=?").bind(owner).run()}
 }
+
