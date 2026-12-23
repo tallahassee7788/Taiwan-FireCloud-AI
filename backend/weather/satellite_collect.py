@@ -41,7 +41,11 @@ def metadata():
         raw=relay_metadata(key)
     else:
         try:
-            raw=get("https://opendata.cwa.gov.tw/fileapi/v1/opendataapi/O-B0033-003?"+urllib.parse.urlencode({"Authorization":key,"format":"XML"}),1000000)
+            # Ask intermediaries to revalidate metadata; never change its identity or time.
+            request=urllib.request.Request(
+                "https://opendata.cwa.gov.tw/fileapi/v1/opendataapi/O-B0033-003?"+urllib.parse.urlencode({"Authorization":key,"format":"XML"}),
+                headers={"Cache-Control":"no-cache, max-age=0","Pragma":"no-cache"})
+            raw=get(request,1000000)
         except urllib.error.HTTPError:
             raise
         except (urllib.error.URLError,TimeoutError,ConnectionError,http.client.IncompleteRead,socket.gaierror) as exc:
@@ -347,6 +351,7 @@ def collect_pair():
     retried=False
     def capture():
         nonlocal retried
+        global _relay
         try: return run()
         except (ValueError,urllib.error.URLError,TimeoutError,ConnectionError,http.client.IncompleteRead,socket.gaierror) as err:
             if retried or os.getenv("SATELLITE_SCHEDULED")!="true": raise
@@ -355,6 +360,13 @@ def collect_pair():
             budget=json.loads(budget_path.read_text())
             delay=retry_seconds(err,dt.datetime.now(dt.timezone.utc),budget)
             if not delay: raise
+            # A valid HTTP response can still contain old metadata. Use the existing
+            # alternate network route on the already budgeted retry only, and
+            # honor the persisted 24-hour denial guard. The next run revalidates
+            # both metadata and embedded image time exactly as before.
+            if isinstance(err,ValueError) and str(err)=="stale metadata" and not _relay:
+                _relay=relay_allowed(dt.datetime.now(dt.timezone.utc))
+                print("STALE_METADATA_RETRY_ROUTE", "preview-worker" if _relay else "direct-denial-guard",flush=True)
             retried=True
             if isinstance(err,ValueError):
                 print("TIMESTAMP_ROLLOVER_RETRY",str(err),flush=True)

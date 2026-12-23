@@ -2857,6 +2857,7 @@ jobs:
       - name: Check collector syntax and strict interval contract
         run: |
           python -m py_compile backend/weather/satellite_collect.py
+          python tests/preview_satellite_stale_metadata.py
           python - <<'PY'
           from pathlib import Path
           s=Path('backend/weather/satellite_collect.py').read_text()
