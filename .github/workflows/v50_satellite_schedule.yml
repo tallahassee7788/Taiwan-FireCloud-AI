@@ -1,8 +1,9 @@
 name: V5 Preview satellite scheduled acquisition
 on:
   schedule:
-    # Offset from the top of the hour; keep the same 30-minute cadence.
-    - cron: '7,37 * * * *'
+    # Stagger from CWA snapshot (7/37) and D1 ingestion (19/49).
+    # Same existing 30-minute cadence; GitHub scheduling may still be late.
+    - cron: '13,43 * * * *'
   workflow_dispatch:
   # Recheck after other existing scheduled runs. No artifacts, input or code
   # from the triggering run are consumed, even when that run failed.
@@ -45,9 +46,26 @@ jobs:
               print('active='+str(active).lower(),file=f)
           PY
       - uses: actions/checkout@v5
-        if: steps.window.outputs.active == 'true'
         with:
           ref: test/v5.0-preview
+      - name: Audit preceding acquisition window without provider requests
+        if: steps.window.outputs.active == 'false'
+        run: |
+          node --input-type=module <<'JS'
+          import fs from 'node:fs';
+          import assert from 'node:assert/strict';
+          import {liveMotion} from './backend/weather/preview_satellite_motion.mjs';
+          const now=Date.now(),local=new Date(now+28800000);
+          const minute=local.getUTCHours()*60+local.getUTCMinutes();
+          const closing=new Date(local);
+          closing.setUTCHours(minute<660?7:18,minute<660?30:0,0,0);
+          const end=closing.getTime()-28800000;
+          const raw=JSON.parse(fs.readFileSync('frontend/satellite/motion/vectors.json','utf8'));
+          const valid=liveMotion(raw,{now:end});
+          console.log('WINDOW_CLOSE_AUDIT',JSON.stringify({closing:new Date(end).toISOString(),observed:raw.observation_at,valid:valid.vectors.length,reason:valid.reason}));
+          fs.appendFileSync(process.env.GITHUB_STEP_SUMMARY,'Previous active window close: '+new Date(end).toISOString()+' | '+valid.vectors.length+' valid vectors | '+(valid.reason??'verified')+'\n');
+          assert(valid.vectors.length>0,'Previous acquisition window ended without fresh verified motion');
+          JS
       - name: Avoid duplicate downloads after a delayed run
         id: recent
         if: steps.window.outputs.active == 'true'
@@ -67,7 +85,7 @@ jobs:
           const valid=m.vectors.length>0;
           // Reserve the regular collection slots. A fallback only fills a gap
           // after at least 30 minutes without an attempt. Respect the 80% brake.
-          const fresh=valid&&(fallback?age<2700000:age<1800000&&now-Date.parse(v.available_at)<900000);
+          const fresh=valid&&age<1800000&&now-Date.parse(v.available_at)<900000;
           const cooldown=since<(limited?3600000:fallback?1800000:900000);
           const reuse=fresh||cooldown||exhausted;
           const decision=exhausted?'quota':fresh?'fresh':cooldown?'cooldown':'collect';
