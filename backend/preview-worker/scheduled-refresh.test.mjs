@@ -11,6 +11,29 @@ assert.equal((await runScheduledRefresh(env,now,{now,refresh})).status,'duplicat
 assert.equal(calls,1);assert.equal(claims,1);assert.equal(updates,1);
 console.log('Scheduled refresh deduplication, disabled and cooldown delegation PASS');
 
+// Regression: an hourly tick just before a prior lease expires would skip an
+// entire subsequent hour. Only the refused lock acquisition may retry.
+const next=now+3600000;
+let clockNow=next,tries=0;
+const waits=[];
+const shortLock=async(_e,_p,t)=>{
+ tries++;
+ if(tries===1)return {status:'locked',expiresAt:next+107};
+ assert(t>=next+107);
+ return {status:'not-due'};
+};
+const options={now:next,refresh:shortLock,clock:()=>clockNow,sleep:async ms=>{waits.push(ms);clockNow+=ms;}};
+assert.equal((await runScheduledRefresh(env,next,options)).status,'scheduled-not-due');
+assert.deepEqual(waits,[207]);assert.equal(tries,2);
+assert.equal((await runScheduledRefresh(env,next,options)).status,'duplicate');
+assert.equal(tries,2);
+for(const [i,until] of [[1,next+60000],[2,null]]){
+ const t=next+i;
+ let calls=0;
+ const result=await runScheduledRefresh(env,t,{now:t,clock:()=>t,refresh:async()=>{calls++;return {status:'locked',expiresAt:until};},sleep:async()=>{throw Error('Must not wait on long or unknown lease');}});
+ assert.equal(result.status,'scheduled-locked');assert.equal(calls,1);
+}
+
 import {duePreviewModels} from '../weather/preview_cache.mjs';
 import {previewRefreshInterval} from './index.mjs';
 const tick=Date.parse('2026-12-21T10:30:37.312+08:00'),six=previewRefreshInterval(tick);
@@ -21,3 +44,4 @@ cache.modelFetchedAt.ecmwf_ifs=tick-six+30001;
 assert.deepEqual(duePreviewModels(cache,tick,six),['gfs_seamless']);
 assert.deepEqual(duePreviewModels({...cache,modelAttemptAt:{gfs_seamless:tick-1000}},tick,six),[]);
 assert.equal(previewRefreshInterval(tick+3600000),3600000);
+

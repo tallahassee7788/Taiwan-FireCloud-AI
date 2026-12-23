@@ -122,7 +122,8 @@ export default {
   const scheduleSuccess=await env.V50_CACHE.prepare("SELECT scheduled_at,started_at,status,fetched_at FROM v50_schedule_runs WHERE status='scheduled-stored-fresh' ORDER BY scheduled_at DESC LIMIT 1").first();
   const sharedEnabled=env.V50_SHARED_SCHEDULE_ENABLED==='true';
   const sharedLatest=sharedEnabled?await env.V50_CACHE.prepare("SELECT scheduled_at,status,available_at FROM v50_shared_schedule ORDER BY scheduled_at DESC LIMIT 1").first().catch(()=>null):null;
-  return Response.json({sharedSchedule:{enabled:sharedEnabled,latest:sharedLatest},schedule:{enabled:env.V50_SCHEDULE_ENABLED==='true',cron:'30 * * * *',latest:schedule??null,latestSuccess:scheduleSuccess??null,notBefore:Number.isFinite(Date.parse(env.V50_REFRESH_NOT_BEFORE))?Date.parse(env.V50_REFRESH_NOT_BEFORE):null},cwaSchedule:{enabled:env.V50_CWA_ENABLED==='true'&&Boolean(env.CWA_API_KEY),cron:'*/10 * * * *',hourlyMinute:10},ready,configured:true,modelFetchedAt:snapshot?.modelFetchedAt??null,modelRunPublications:snapshot?.modelRunPublications??null,updatedModels:snapshot?.updatedModels??null,quota:{day,reserved,internalLimit:PREVIEW_RESERVED_LIMIT,internalRemaining:Math.max(0,PREVIEW_RESERVED_LIMIT-reserved),providerRemaining:null,providerVerified:false},records:snapshot?.records?.length||0,counts,fetchedAt:snapshot?.fetchedAt||null,cooldownUntil:snapshot?.cooldownUntil||null,lastAttemptAt:snapshot?.lastAttemptAt??null,lastError:snapshot?.lastError??null,modelDiagnostics:snapshot?.modelDiagnostics??null,mode:env.V50_REFRESH_ENABLED==='true'?(env.V50_SCHEDULE_ENABLED==='true'?'scheduled and authenticated refresh':'authenticated manual refresh'):'refresh disabled'});
+  const lease=await env.V50_CACHE.prepare("SELECT expires_at FROM v50_lock WHERE id='refresh'").first().catch(()=>undefined);
+  return Response.json({refreshLease:{expiresAt:lease?.expires_at??null,active:lease===undefined?null:Number.isFinite(lease?.expires_at)&&lease.expires_at>Date.now()},sharedSchedule:{enabled:sharedEnabled,latest:sharedLatest},schedule:{enabled:env.V50_SCHEDULE_ENABLED==='true',cron:'30 * * * *',latest:schedule??null,latestSuccess:scheduleSuccess??null,notBefore:Number.isFinite(Date.parse(env.V50_REFRESH_NOT_BEFORE))?Date.parse(env.V50_REFRESH_NOT_BEFORE):null},cwaSchedule:{enabled:env.V50_CWA_ENABLED==='true'&&Boolean(env.CWA_API_KEY),cron:'*/10 * * * *',hourlyMinute:10},ready,configured:true,modelFetchedAt:snapshot?.modelFetchedAt??null,modelRunPublications:snapshot?.modelRunPublications??null,updatedModels:snapshot?.updatedModels??null,quota:{day,reserved,internalLimit:PREVIEW_RESERVED_LIMIT,internalRemaining:Math.max(0,PREVIEW_RESERVED_LIMIT-reserved),providerRemaining:null,providerVerified:false},records:snapshot?.records?.length||0,counts,fetchedAt:snapshot?.fetchedAt||null,cooldownUntil:snapshot?.cooldownUntil||null,lastAttemptAt:snapshot?.lastAttemptAt??null,lastError:snapshot?.lastError??null,modelDiagnostics:snapshot?.modelDiagnostics??null,mode:env.V50_REFRESH_ENABLED==='true'?(env.V50_SCHEDULE_ENABLED==='true'?'scheduled and authenticated refresh':'authenticated manual refresh'):'refresh disabled'});
  }
 };
 // Internal integration entry point only; caller must supply verified prior cooldown,
@@ -190,7 +191,10 @@ export async function refreshLocked(env,points,now=Date.now(),{metadata=fetchMod
  const owner=crypto.randomUUID();
  let stage='lock';
  const lock=await db.prepare("INSERT INTO v50_lock(id,expires_at,owner) VALUES('refresh',?,?) ON CONFLICT(id) DO UPDATE SET expires_at=excluded.expires_at,owner=excluded.owner WHERE v50_lock.expires_at<=?").bind(now+3600000,owner,now).run();
- if(lock.meta.changes!==1)return {status:'locked'};
+ if(lock.meta.changes!==1){
+  const active=await db.prepare("SELECT expires_at FROM v50_lock WHERE id='refresh'").first();
+  return {status:'locked',expiresAt:active?.expires_at??null};
+ }
  try{
  stage='prior-snapshot';
  const row=await db.prepare("SELECT payload FROM v50_weather WHERE id='current'").first();
@@ -265,7 +269,7 @@ async function withCompressionLock(env){
 
 // Cron uses the last validated grid; existing lock, daily quota, cooldown and 6h
 // freshness rules remain authoritative. A retry of the same scheduled time is inert.
-export async function runScheduledRefresh(env,scheduledAt,{now=Date.now(),refresh=refreshLocked}={}){
+export async function runScheduledRefresh(env,scheduledAt,{now=Date.now(),refresh=refreshLocked,clock=Date.now,sleep=ms=>new Promise(resolve=>setTimeout(resolve,ms))}={}){
  if(env.V50_SCHEDULE_ENABLED!=='true'||env.V50_REFRESH_ENABLED!=='true')return {status:'disabled'};
  if(!Number.isFinite(scheduledAt)||scheduledAt>now||now-scheduledAt>3600000)return {status:'invalid-or-delayed-event'};
  const db=env.V50_CACHE;if(!db)throw Error('Missing preview D1');
@@ -278,12 +282,26 @@ export async function runScheduledRefresh(env,scheduledAt,{now=Date.now(),refres
   const prior=JSON.parse(row.payload);
   const points=(prior.records??[]).map(p=>[p.lat,p.lon]);
   if(points.length!==80||new Set(points.map(p=>p.join(','))).size!==80||points.some(p=>!p.every(Number.isFinite)||p[0]<15||p[0]>32||p[1]<110||p[1]>135))throw Error('Invalid previous grid; no upstream request');
-  const result=await refresh(env,points,now);
+  let effectiveNow=now;
+  let result=await refresh(env,points,effectiveNow);
+  // A previous hourly lease can expire milliseconds after the next cron.
+  // Retry only a refused lock acquisition, once, after its known expiry.
+  // An active/unknown lease is never removed or shortened; refresh rechecks
+  // quota, cooldown, actual ownership and source publication as usual.
+  const remaining=result.expiresAt-clock();
+  if(result.status==='locked'&&Number.isFinite(result.expiresAt)&&remaining>=-15000&&remaining<=15000){
+   await sleep(Math.max(0,remaining)+100);
+   effectiveNow=clock();
+   if(effectiveNow>=result.expiresAt&&effectiveNow>=scheduledAt&&effectiveNow-scheduledAt<=3600000){
+    console.log('Scheduled refresh retry after lease expiry',JSON.stringify({scheduledAt,expiresAt:result.expiresAt,retryAt:effectiveNow}));
+    result=await refresh(env,points,effectiveNow);
+   }
+  }
   if(result.status==='stored'){
    fetchedAt=result.archive?.fetchedAt??null;
    const current=JSON.parse((await db.prepare("SELECT payload FROM v50_weather WHERE id='current'").first()).payload);
-   const complete=current.records?.length===80&&current.records.every(p=>['ecmwf_ifs','gfs_seamless'].every(m=>p.models?.[m]?.hourly?.time?.length&&Number.isFinite(p.models[m].v50FetchedAt??current.fetchedAt)&&now-(p.models[m].v50FetchedAt??current.fetchedAt)<=43200000&&(p.models[m].v50FetchedAt??current.fetchedAt)<=now));
-   status=complete&&Number.isFinite(fetchedAt)&&fetchedAt>=now&&result.archive?.status==='real-prospective-archive-pass'?'scheduled-stored-fresh':'scheduled-stored-partial-or-retained';
+   const complete=current.records?.length===80&&current.records.every(p=>['ecmwf_ifs','gfs_seamless'].every(m=>p.models?.[m]?.hourly?.time?.length&&Number.isFinite(p.models[m].v50FetchedAt??current.fetchedAt)&&effectiveNow-(p.models[m].v50FetchedAt??current.fetchedAt)<=43200000&&(p.models[m].v50FetchedAt??current.fetchedAt)<=effectiveNow));
+   status=complete&&Number.isFinite(fetchedAt)&&fetchedAt>=effectiveNow&&result.archive?.status==='real-prospective-archive-pass'?'scheduled-stored-fresh':'scheduled-stored-partial-or-retained';
   }else status='scheduled-'+result.status;
   return {status,fetchedAt};
  }catch(e){console.error('Scheduled V5 refresh failed',String(e.message||e).slice(0,200));throw e;}
@@ -361,3 +379,4 @@ export async function runSharedScheduledArchive(env,scheduledAt,{now=Date.now(),
  try{const result=await archive(env,now);status=result.status;availableAt=result.availableAt??null;return {status,availableAt,providerCalls:0};}
  finally{await db.prepare("UPDATE v50_shared_schedule SET status=?,available_at=? WHERE scheduled_at=?").bind(status,availableAt,scheduledAt).run();await db.prepare("DELETE FROM v50_shared_schedule WHERE scheduled_at<?").bind(now-7*86400000).run();}
 }
+
