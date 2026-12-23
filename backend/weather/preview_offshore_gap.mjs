@@ -1,6 +1,6 @@
 import {cachedSolarScreen,coreIndependentGaps,distanceKm} from './preview_path_lookup.mjs';
 import {collectPreview} from './preview_cache.mjs';
-import {dailyTargets,dailyPathCohorts,compactTargets} from './preview_daily_paths.mjs';
+import {dailyPathCohorts,compactTargets} from './preview_daily_paths.mjs';
 import {preferredModels,filterModelRowsAtAge,selectForecastAt} from './preview_model.mjs';
 
 const maxAge=43200000;
@@ -83,8 +83,9 @@ export async function supplementOffshore(snapshot,shared,events,{now=Date.now(),
  const dailyKeys=[];
  const fixedRequests=points.map(p=>p.join(','));
  if(dynamic){
-  // Fill real gaps in both upcoming corridors before renewing rows that
-  // expire before the next permitted collection. Keep two fresh batches.
+  // Protect the current primary event and the primary event at the next
+  // permitted collection before spending the remaining budget on other corridors.
+  // Evaluate true row expiry and event geometry separately at each time.
   const planned=points.map(([lat,lon])=>({lat,lon}));
   const append=targets=>{for(const [lat,lon] of targets){
    if(lat<15||lat>32||lon<110||lon>135)continue;
@@ -92,8 +93,19 @@ export async function supplementOffshore(snapshot,shared,events,{now=Date.now(),
    if(retained.records.some(p=>key(p)===k)||planned.some(p=>key(p)===k))continue;
    dailyKeys.push(k);points.push([lat,lon]);planned.push({lat,lon});
   }};
-  append(dailyTargets(liveExisting,now,requestLimit-points.length,planned));
-  append(dailyTargets(existing,now,requestLimit-points.length,planned));
+  const horizon=now+renewBeforeMs;
+  const current=dailyPathCohorts(now),upcoming=dailyPathCohorts(horizon);
+  const plan=(cache,batch,at)=>{
+   if(points.length>=requestLimit||!batch.length)return;
+   append(compactTargets(batch.flatMap(e=>coreIndependentGaps(cache,e,{now:at})).filter(g=>!planned.some(p=>distanceKm(p,g)<=25)),requestLimit-points.length));
+  };
+  const projected=mergeFresh([snapshot,previous],horizon);
+  plan(liveExisting,current.primary,now);
+  plan(projected,upcoming.primary,horizon);
+  plan(liveExisting,current.following,now);
+  plan(projected,upcoming.following,horizon);
+  plan(existing,current.primary,now);
+  plan(existing,current.following,now);
  }
  if(!points.length)return {status:'no-gaps',points,providerCalls:0};
  if(typeof reserve!=='function'||!await reserve(points.length*4))return {status:'blocked-quota',points,providerCalls:0};
@@ -118,8 +130,17 @@ export async function supplementOffshore(snapshot,shared,events,{now=Date.now(),
  if(dynamic){
   const {primary:all,following,recent}=dailyPathCohorts(now);
   const audit=events=>({paths:events.length,withoutGaps:events.filter(event=>{const p=cachedSolarScreen(combined,event,{now}).tiers.core300;return p.independentCoverage===1&&Number.isFinite(p.transmission);}).length});
-  daily={firstEvent:all[0]?.time,requested:dailyKeys.length,...audit(all),following:audit(following),recent:audit(recent)};
+  const horizon=now+renewBeforeMs;
+  const projected=mergeFresh([snapshot,supplemental],horizon);
+  const future=dailyPathCohorts(horizon);
+  const auditExpiry=events=>{
+   const counts=events.map(e=>coreIndependentGaps(projected,e,{now:horizon}).length);
+   return {paths:events.length,withoutGaps:counts.filter(n=>n===0).length,missingSamples:counts.reduce((a,b)=>a+b,0)};
+  };
+  const continuity={at:horizon,primaryEvent:future.primary[0]?.time,followingEvent:future.following[0]?.time,primary:auditExpiry(future.primary),following:auditExpiry(future.following)};
+  continuity.status=[continuity.primary,continuity.following].every(p=>p.paths===74&&p.withoutGaps===74)?'projected-coverage-complete':'projected-coverage-risk';
+  daily={firstEvent:all[0]?.time,requested:dailyKeys.length,...audit(all),following:audit(following),recent:audit(recent),continuity};
  }
- return {daily,status:paths.every(p=>p.independentCoverage===1&&Number.isFinite(p.transmission))&&(!daily||daily.paths===74&&daily.withoutGaps===74&&daily.following.paths===74&&daily.following.withoutGaps===74)?'sample-coverage-pass':'blocked-incomplete-coverage',points,supplemental,paths,providerCalls:supplemental.requests??0};
+ return {daily,status:paths.every(p=>p.independentCoverage===1&&Number.isFinite(p.transmission))&&(!daily||daily.paths===74&&daily.withoutGaps===74&&daily.following.paths===74&&daily.following.withoutGaps===74)?(daily&&daily.continuity.status!=='projected-coverage-complete'?'blocked-continuity-risk':'sample-coverage-pass'):'blocked-incomplete-coverage',points,supplemental,paths,providerCalls:supplemental.requests??0};
 }
 

@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict';
-import {dailyPaths,dailyTargets,compactTargets} from '../backend/weather/preview_daily_paths.mjs';
+import {dailyPaths,dailyPathCohorts,dailyTargets,compactTargets} from '../backend/weather/preview_daily_paths.mjs';
 import {compareMotion} from '../backend/weather/preview_motion_comparison.mjs';
 import {supplementOffshore} from '../backend/weather/preview_offshore_gap.mjs';
 import {cachedSolarScreen,distanceKm} from '../backend/weather/preview_path_lookup.mjs';
@@ -51,7 +51,9 @@ assert.equal((await run(now+H,first.supplemental)).status,'cooldown-or-not-due')
 assert.equal(calls,used);
 short=true;
 const second=await run(now+7*H,first.supplemental);
-assert.equal(second.daily.withoutGaps,74);assert.equal(second.status,'sample-coverage-pass');
+assert.equal(second.daily.withoutGaps,74);assert.equal(second.status,'blocked-continuity-risk');
+assert.equal(second.daily.continuity.status,'projected-coverage-risk','An old onshore fixture expires before the next permitted collection');
+assert.equal(second.daily.continuity.at,now+13*H);
 assert(second.daily.recent.withoutGaps>0);
 assert.equal(second.daily.following.withoutGaps,74);
 assert(second.points.length<=80&&units===second.points.length*4);
@@ -96,3 +98,22 @@ for(const [time,open] of [['07:30',true],['07:31',false],['11:00',true],['18:00'
  assert.equal(motionWindow(Date.parse('2026-12-20T'+time+':00+08:00')).startsWith('擷取時段內'),open);
 }
 
+
+// Real incident timing, synthetic weather/native locations only. No network.
+const incident=Date.parse('2026-12-23T07:30:00+08:00');
+const incidentHours=Array.from({length:96},(_,i)=>new Date(Math.floor(incident/H)*H+(i-12)*H+8*H).toISOString().slice(0,16));
+const incidentRow=(lat,lon)=>({...row(lat,lon),hourly:{time:incidentHours,...Object.fromEntries(fields.map(f=>[f,incidentHours.map(()=>cloud[f])]))}});
+const incidentBase=t=>({fetchedAt:t,records:dailyPathCohorts(t).primary.map(({lat,lon})=>({lat,lon,models:{ecmwf_ifs:{...incidentRow(lat,lon),v50FetchedAt:t},gfs_seamless:{...incidentRow(lat,lon),v50FetchedAt:t}}}))});
+const mockIncident=async url=>{const q=new URL(url).searchParams;return Response.json(q.get('latitude').split(',').map((x,i)=>incidentRow(+x,+q.get('longitude').split(',')[i])));};
+const cycle=(t,previous)=>supplementOffshore(incidentBase(t),null,offshoreEvents(t),{now:t,previous,includeDaily:true,fetcher:mockIncident,reserve:async n=>{assert(n<=320);return true;}});
+const a=await cycle(incident,null);
+const b=await cycle(incident+8*H,a.supplemental);
+const c=await cycle(incident+14*H,b.supplemental);
+for(const r of [a,b,c])assert(r.points.length<=80&&r.supplemental.records.length<=160);
+assert(b.daily.continuity.primaryEvent.startsWith('2026-12-24T06:'));
+assert.equal(b.daily.continuity.primary.withoutGaps,74,'After an 8-hour collection gap, protect next sunrise at the expiry horizon');
+assert(b.daily.continuity.following.withoutGaps<74,'A budget-limited recovery must not claim full continuity');
+assert.notEqual(b.status,'sample-coverage-pass');
+assert.equal(c.daily.continuity.primary.withoutGaps,74);
+assert.equal(c.daily.continuity.following.withoutGaps,74);
+console.log('Expiry rotation regression PASS',JSON.stringify({late:b.daily.continuity,recovered:c.daily.continuity}));
