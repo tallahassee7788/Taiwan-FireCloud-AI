@@ -1342,7 +1342,7 @@ jobs:
           const settingsGrid=panel.querySelector('.heat-settings-grid');if(settingsGrid){settingsGrid.style.gridTemplateColumns='minmax(0,1fr)';for(const label of settingsGrid.querySelectorAll('label'))label.style.gridColumn='1 / -1';for(const input of settingsGrid.querySelectorAll('input[type=range]'))input.style.width='100%';}
           if(heading){heading.dataset.weatherSource='氣象來源：'+sourceText;statusEl.dispatchEvent(new Event('v5-source-update'));}
 
-          if(heading&&candidate.length){const full=candidate.filter(p=>p.screenKind==='300km'&&p.independentPathCoverage===1).length;heading.textContent='氣象來源：'+sourceText+(past?'｜歷史回顧（非即時預報）':replay?'｜上次快取（非即時預報）':full===candidate.length?'｜完整300 km光路（尚未校準）':'｜降級預報：完整300 km '+full+'/'+candidate.length+' 點，非完整預測');}
+          if(heading&&candidate.length){const full=candidate.filter(p=>p.screenKind==='300km'&&p.independentPathCoverage===1).length;heading.textContent='氣象來源：'+sourceText+(past?'｜歷史回顧（非即時預報）':replay?'｜上次快取（非即時預報）':full===localCount?'｜300 km 光路完整 '+full+'/'+localCount:'｜光路尚未完整 '+full+'/'+localCount+'（300 km）');}
           renderV50Warning(candidate);
           const supported=candidate.filter(p=>p.screenKind==='300km'&&p.independentPathCoverage===1);
           heatV5(candidate.map(p=>({...p,displaySupport:!v50Replay()&&supported.includes(p)?1:p.screenKind==='local-weather-only'?.32:.55})));
@@ -2212,6 +2212,17 @@ jobs:
               assert.equal(counts.counties,counts.cards);
               assert(counts.paths>=0&&counts.paths<=74);
               console.log('Displayed 300 km audit',viewport.width,counts);
+              const mapHeading=await page.evaluate(()=>({
+                text:document.querySelector('#v5-source')?.textContent||'',
+                mode:document.querySelector('#v5-weather-health')?.dataset.mode,
+                paths:Number(document.querySelector('#v50-county-ranking')?.dataset.completePaths),
+                displayed:Number(document.querySelector('#v5-weather-health')?.dataset.displayScores)
+              }));
+              if(mapHeading.mode==='live'&&mapHeading.displayed>0){
+                assert.ok(mapHeading.text.includes(mapHeading.paths===74?'300 km 光路完整 74/74':'光路尚未完整 '+mapHeading.paths+'/74（300 km）'),'Heatmap heading must show the full network denominator and accurate coverage');
+                assert.ok(!mapHeading.text.includes('尚未校準'));
+                console.log('Heatmap optical heading PASS',viewport.width,mapHeading.paths);
+              }
               assert.ok(Array.isArray(independent.records)&&independent.records.length>0&&Number.isFinite(independent.fetchedAt),'Independent cached snapshot must load in browser');
               const fresh=independent.fetchedAt<=Date.now()&&Date.now()-independent.fetchedAt<=21600000;
               await page.waitForFunction(()=>Boolean(document.querySelector('#v5-weather-health')?.dataset.cacheState));
