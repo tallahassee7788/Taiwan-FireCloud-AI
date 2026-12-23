@@ -2859,11 +2859,28 @@ jobs:
           python -m py_compile backend/weather/satellite_collect.py
           python tests/preview_satellite_stale_metadata.py
           python - <<'PY'
+          import ast, datetime as dt
           from pathlib import Path
           s=Path('backend/weather/satellite_collect.py').read_text()
-          assert '300<=seconds<=1800:' in s
+          helper=next(n for n in ast.parse(s).body if isinstance(n,ast.FunctionDef) and n.name=='motion_pair_candidates')
+          scope={'dt':dt}
+          exec(compile(ast.Module(body=[helper],type_ignores=[]),'satellite_collect.py','exec'),scope)
+          now=dt.datetime(2026,12,23,12,tzinfo=dt.timezone.utc)
+          cur=dict(observation_at=now.isoformat(),verified=True,time_quality='embedded_confirmed',sha256='new',frame_sha256='new-frame')
+          def candidate(seconds,**overrides):
+              prev=dict(observation_at=(now-dt.timedelta(seconds=seconds)).isoformat(),verified=True,time_quality='embedded_confirmed',sha256='old',frame_sha256='old-frame')
+              prev.update(overrides)
+              return scope['motion_pair_candidates'](Path('.'),cur,prev,{},now)
+          for seconds in (300,1200,1800):
+              assert candidate(seconds)[0][0] is True
+          for seconds in (-1,0,299,1801,4200):
+              assert not candidate(seconds),seconds
+          assert not candidate(1200,sha256='new')
+          assert not candidate(1200,frame_sha256='new-frame')
+          assert not candidate(1200,time_quality='unknown')
+          assert candidate(1200,verified=False)[0][0] is False
           assert 'result["forecast_eligible"]' in s
-          print('Collector static contract PASS; real frame pair still required')
+          print('Collector strict interval, distinct hash and trust contract PASS; real frame pair still required')
           PY
 
   satellite-live-collection:
