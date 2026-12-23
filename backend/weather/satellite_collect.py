@@ -116,6 +116,18 @@ def audit_prior(old,m,frame):
     except (ValueError,KeyError,TypeError,OSError,cv2.error) as e:
         print("Advection audit skipped:",type(e).__name__)
 
+def record_metadata_check(observed, outcome, checked_at):
+    # A successful metadata check is not a new image. Preserve first-seen and
+    # observation evidence while exposing the actual most recent check.
+    path=P/"acquisition.json"
+    state=json.loads(path.read_text()) if path.exists() else {"samples":[]}
+    state.update(last_checked_at=checked_at.isoformat(),
+                 last_metadata_observation_at=observed.isoformat(),
+                 last_check_outcome=outcome)
+    temporary=path.with_suffix(".json.tmp")
+    temporary.write_text(json.dumps(state))
+    temporary.replace(path)
+
 def run():
     now=dt.datetime.now(dt.timezone.utc)
     from satellite_solar import publish,eligible,TZ
@@ -145,6 +157,7 @@ def run():
     t=metadata()
     # Reject late metadata before spending the image allowance on a stale KMZ.
     if not -60 <= (now-t).total_seconds() <= 3600:
+        record_metadata_check(t,"metadata-stale",dt.datetime.now(dt.timezone.utc))
         raise ValueError("stale metadata")
     current=P/"current.json"
     old=json.loads(current.read_text()) if current.exists() else None
@@ -160,6 +173,7 @@ def run():
                 completed=False
             budget["duplicate_skips"]+=1;save()
             if completed:
+                record_metadata_check(t,"duplicate-metadata",dt.datetime.now(dt.timezone.utc))
                 print("DUPLICATE_METADATA_SKIP",t.isoformat());return
             print("DUPLICATE_INCOMPLETE_TRANSACTION",t.isoformat())
             # Recover from the already downloaded, hash-checked frame without another image request.
@@ -292,7 +306,7 @@ def finalize_frame(now,t,old,m,frame,digest,quality,seen):
     if not any(x["observation_at"]==t.isoformat() for x in history):
         history.append(dict(observation_at=t.isoformat(),first_seen_at=seen.isoformat(),delay_seconds=max(0,(seen-t).total_seconds()),time_quality=quality))
     history=history[-120:]
-    status.write_text(json.dumps(dict(samples=history,latest_delay_seconds=max(0,(seen-t).total_seconds()),median_first_seen_seconds=float(np.median([x["delay_seconds"] for x in history])),last_checked_at=seen.isoformat())))
+    status.write_text(json.dumps(dict(samples=history,latest_delay_seconds=max(0,(seen-t).total_seconds()),median_first_seen_seconds=float(np.median([x["delay_seconds"] for x in history])),last_checked_at=seen.isoformat(),last_metadata_observation_at=t.isoformat(),last_check_outcome="frame-finalized")))
     print("Official Datetime:",t.isoformat(),"time quality:",quality,"vectors:",len(result["vectors"]))
 def followup_delay(now, frame, result, budget, wait_seconds):
     # Only retry an unpaired trusted frame within the existing window and budget.
