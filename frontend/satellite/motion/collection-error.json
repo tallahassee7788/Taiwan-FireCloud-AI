@@ -1,1 +1,1 @@
-{"checked_at": "2026-12-22T20:48:55.362975+00:00", "reason": "HTTPError", "http_status": 403}
+{"checked_at": "2026-12-23T16:44:03.790155+00:00", "reason": "ValueError", "http_status": null, "stage": "collection", "relay_denial_at": "2026-12-22T20:48:55.362975+00:00"}
