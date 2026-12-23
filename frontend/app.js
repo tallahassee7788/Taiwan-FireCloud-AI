@@ -806,6 +806,8 @@ function installPairingPanel({signedIn,call}){
    const node=document.createElement(tag);node.textContent=value;parent.append(node);return node;
   };
   const stamp=at=>new Date(at).toLocaleString('zh-TW',{timeZone:'Asia/Taipei',hour12:false});
+  // Preserve expanded date sections across asynchronous count refreshes.
+  const expanded=new Set([...center.querySelectorAll('details[data-learning-date-group][open]')].map(d=>d.dataset.learningDateGroup));
   center.replaceChildren();
   add(center,'summary','AI 學習中心｜查看進度與成績');
   const card=(title,count,target)=>{
@@ -820,11 +822,31 @@ function installPairingPanel({signedIn,call}){
    return box;
   };
   const line=(box,value)=>add(box,'div',value);
-  function dates(box,days){
+  function dateGroup(parent,key,title){
+   const group=add(parent,'details','');
+   group.dataset.learningDateGroup=key;group.open=expanded.has(key);
+   add(group,'summary',title);
+   return group;
+  }
+  function monthlyDates(parent,key,days,renderDay){
+   const months=new Map();
+   for(const row of [...days].sort((a,b)=>String(b.day).localeCompare(String(a.day)))){
+    const month=String(row.day??'').slice(0,7);
+    if(!months.has(month))months.set(month,[]);
+    months.get(month).push(row);
+   }
+   for(const [month,rows] of months){
+    const [year,m]=month.split('-');
+    const label=/^\d{4}-\d{2}$/.test(month)?year+' 年 '+Number(m)+' 月':'日期未分類';
+    const group=dateGroup(parent,key+'/'+month,label+'（'+rows.length+' 天）');
+    group.style.marginLeft='12px';
+    for(const row of rows)renderDay(group,row);
+   }
+  }
+  function dates(box,days,key){
    if(!days?.length)return;
-   const list=add(box,'details','');
-   add(list,'summary','查看拍攝日期（共 '+days.length+' 天）');
-   for(const r of days)line(list,r.day+'｜晨 '+r.sunrise+' 筆、昏 '+r.sunset+' 筆');
+   const list=dateGroup(box,key,'查看拍攝日期（共 '+days.length+' 天）');
+   monthlyDates(list,key,days,(group,r)=>line(group,r.day+'｜晨 '+r.sunrise+' 筆、昏 '+r.sunset+' 筆'));
   }
   function score(box,m){
    if(!Number.isFinite(m?.mae)||!Number.isFinite(m.baselineMae)||!(m.test>0)){
@@ -844,24 +866,23 @@ function installPairingPanel({signedIn,call}){
     score(main,m);
    }else line(main,name+'尚無測試成績。');
   }
-  dates(main,n.formalDates);
+  dates(main,n.formalDates,'formal');
   if(n.reviewedDates?.length){
-   const reviewed=add(main,'details','');
-   add(reviewed,'summary','查看全部已核實日期（含未正式配對）');
+   const reviewed=dateGroup(main,'reviewed','查看全部已核實日期（含未正式配對）');
    const formalByDay=new Map((n.formalDates??[]).map(r=>[r.day,r]));
    const pendingByDay=new Map((n.pendingDates??[]).map(r=>[r.day,r]));
-   for(const r of n.reviewedDates){
+   monthlyDates(reviewed,'reviewed',n.reviewedDates,(group,r)=>{
     const f=formalByDay.get(r.day)??{sunrise:0,sunset:0},p=pendingByDay.get(r.day);
-    line(reviewed,r.day+'｜已核實 晨 '+r.sunrise+'、昏 '+r.sunset+'｜正式 晨 '+f.sunrise+'、昏 '+f.sunset);
-    if(p){const reasons=[[p.noArchive,'無拍攝前預報'],[p.noGrid,'附近預報不完整'],[p.capacity,'儲存空間不足'],[p.conflict,'評分或紀錄衝突']].filter(([n])=>n>0).map(([n,label])=>label+' '+n+' 筆');if(reasons.length)line(reviewed,reasons.join('、'));}
-   }
+    line(group,r.day+'｜已核實 晨 '+r.sunrise+'、昏 '+r.sunset+'｜正式 晨 '+f.sunrise+'、昏 '+f.sunset);
+    if(p){const reasons=[[p.noArchive,'無拍攝前預報'],[p.noGrid,'附近預報不完整'],[p.capacity,'儲存空間不足'],[p.conflict,'評分或紀錄衝突']].filter(([n])=>n>0).map(([n,label])=>label+' '+n+' 筆');if(reasons.length)line(group,reasons.join('、'));}
+   });
   }
   const sat=n.satelliteReplay;
   if(sat?.formalTrainingEligible===false&&sat.operationalPromotion===false){
    const box=card('衛星實驗 AI｜歷史補配',sat.usable,30);
    line(box,'上次分析 '+stamp(sat.at)+'，共檢查 '+sat.total+' 筆。');
    line(box,'拍攝日期 '+sat.days+' 天，至少需 3 天。'+(sat.days<3?'還差 '+(3-sat.days)+' 個不同日期。':''));
-   dates(box,sat.dates);
+   dates(box,sat.dates,'satellite');
    const labels={'scan-gap':'衛星分段時間未銜接',late:'影像發布太晚',header:'影像時間待核對',time:'掃描時間不符',coverage:'雲圖範圍不足',motion:'附近雲移動資料不足',budget:'留待下一批',network:'暫時連不上',http404:'找不到影像',http403:'來源拒絕讀取',identical:'兩張影像相同'};
     const errors=Object.entries(sat.failed||{}).map(([k,v])=>(labels[k]||'影像讀取失敗')+' '+v+' 筆');
 
