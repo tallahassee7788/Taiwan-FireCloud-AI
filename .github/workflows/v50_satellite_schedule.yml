@@ -48,24 +48,6 @@ jobs:
       - uses: actions/checkout@v5
         with:
           ref: test/v5.0-preview
-      - name: Audit preceding acquisition window without provider requests
-        if: steps.window.outputs.active == 'false'
-        run: |
-          node --input-type=module <<'JS'
-          import fs from 'node:fs';
-          import assert from 'node:assert/strict';
-          import {liveMotion} from './backend/weather/preview_satellite_motion.mjs';
-          const now=Date.now(),local=new Date(now+28800000);
-          const minute=local.getUTCHours()*60+local.getUTCMinutes();
-          const closing=new Date(local);
-          closing.setUTCHours(minute<660?7:18,minute<660?30:0,0,0);
-          const end=closing.getTime()-28800000;
-          const raw=JSON.parse(fs.readFileSync('frontend/satellite/motion/vectors.json','utf8'));
-          const valid=liveMotion(raw,{now:end});
-          console.log('WINDOW_CLOSE_AUDIT',JSON.stringify({closing:new Date(end).toISOString(),observed:raw.observation_at,valid:valid.vectors.length,reason:valid.reason}));
-          fs.appendFileSync(process.env.GITHUB_STEP_SUMMARY,'Previous active window close: '+new Date(end).toISOString()+' | '+valid.vectors.length+' valid vectors | '+(valid.reason??'verified')+'\n');
-          assert(valid.vectors.length>0,'Previous acquisition window ended without fresh verified motion');
-          JS
       - name: Avoid duplicate downloads after a delayed run
         id: recent
         if: steps.window.outputs.active == 'true'
@@ -100,6 +82,7 @@ jobs:
       - if: steps.window.outputs.active == 'true' && steps.recent.outputs.reuse == 'false'
         run: pip install numpy opencv-python-headless pillow
       - name: Acquire satellite with existing budget guards
+        id: acquire
         if: steps.window.outputs.active == 'true' && steps.recent.outputs.reuse == 'false'
         env:
           CWA_API_KEY: ${{ secrets.CWA_API_KEY }}
@@ -107,7 +90,7 @@ jobs:
           V50_PAIR_WINDOW: extended
         run: python backend/weather/satellite_collect.py
       - name: Persist preview state only
-        if: always() && steps.recent.outputs.reuse == 'false'
+        if: always() && steps.window.outputs.active == 'true' && steps.acquire.outcome != 'skipped' && steps.recent.outputs.reuse == 'false'
         run: |
           set -euo pipefail
           git config user.name "github-actions[bot]"
@@ -143,3 +126,31 @@ jobs:
           assert([p,...(h.image_index||[])].some(x=>trusted(x,v.previous_observation_at,v.previous_frame_sha256)&&/^[a-f0-9]{64}$/.test(x.sha256)&&/^[a-f0-9]{64}$/.test(c.sha256)&&x.sha256!==c.sha256));
           assert(h.frames.some(x=>x.observation_at===v.observation_at&&x.current_frame_sha256===v.current_frame_sha256&&x.previous_frame_sha256===v.previous_frame_sha256));
           JS
+
+      - name: Audit preceding acquisition window without provider requests
+        if: always() && steps.window.outputs.active == 'false'
+        run: |
+          node --input-type=module <<'JS'
+          import fs from 'node:fs';
+          import assert from 'node:assert/strict';
+          import {liveMotion} from './backend/weather/preview_satellite_motion.mjs';
+          const now=Date.now(),local=new Date(now+28800000);
+          const minute=local.getUTCHours()*60+local.getUTCMinutes();
+          const closing=new Date(local);
+          closing.setUTCHours(minute<660?7:18,minute<660?30:0,0,0);
+          const end=closing.getTime()-28800000;
+          const raw=JSON.parse(fs.readFileSync('frontend/satellite/motion/vectors.json','utf8'));
+          const valid=liveMotion(raw,{now:end});
+          console.log('WINDOW_CLOSE_AUDIT',JSON.stringify({closing:new Date(end).toISOString(),observed:raw.observation_at,valid:valid.vectors.length,reason:valid.reason}));
+          fs.appendFileSync(process.env.GITHUB_STEP_SUMMARY,'Previous active window close: '+new Date(end).toISOString()+' | '+valid.vectors.length+' valid vectors | '+(valid.reason??'verified')+'\n');
+          assert(valid.vectors.length>0,'Previous acquisition window ended without fresh verified motion');
+          JS
+      - name: Record satellite execution outcome
+        if: always()
+        env:
+          WINDOW: ${{ steps.window.outputs.active }}
+          DECISION: ${{ steps.recent.outputs.reuse }}
+          CHECK: ${{ steps.recent.outcome }}
+          ACQUIRE: ${{ steps.acquire.outcome }}
+        run: |
+          printf 'Run %s | trigger %s | active %s | reuse %s | check %s | acquire %s\n' "$GITHUB_RUN_ID" "$GITHUB_EVENT_NAME" "$WINDOW" "$DECISION" "$CHECK" "$ACQUIRE" | tee -a "$GITHUB_STEP_SUMMARY"
