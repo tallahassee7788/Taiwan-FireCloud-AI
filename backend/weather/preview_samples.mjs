@@ -23,3 +23,37 @@ export function previewSamples(cache,events,{now=Date.now(),maxAgeMs=12*3600000,
 }
 
 export {lowCloudResearchSignal} from './preview_model.mjs';
+
+// Presentation-only composition. The formal sample/AI contract above is unchanged.
+// Local weather remains usable when an optional path or CWA shadow fails.
+export function previewDisplayLayers(cache,events,{sampleOptions={},screenPath}={}){
+ const baseline=previewSamples(cache,events.map(e=>({...e,transmission:1})),{...sampleOptions,cwaStations:[]});
+ const paths=[],tx=[],results=[];
+ for(let i=0;i<events.length;i++){
+  const e=events[i],base={...baseline[i],cwa:null};
+  let path=null,result=base,correction={value:null,kind:'local-weather-only'};
+  try{
+   path=typeof screenPath==='function'?screenPath(e):null;
+   const core=path?.tiers?.core300;
+   if(Number.isFinite(base.score)&&core?.independentCoverage===1&&Number.isFinite(core.transmission)&&core.transmission>=0&&core.transmission<=1){
+    const event={...e,transmission:core.transmission};
+    const [enhanced]=previewSamples(cache,[event],{...sampleOptions,cwaStations:[]});
+    if(Number.isFinite(enhanced?.score)){
+     result=enhanced;
+     correction={value:core.transmission,kind:'300km'};
+     // CWA is a separate, unpromoted shadow signal; it cannot invalidate the ray score.
+     try{
+      if(sampleOptions.cwaStations?.length){
+       const [shadow]=previewSamples(cache,[event],sampleOptions);
+       if(shadow?.score===enhanced.score)result={...enhanced,cwa:shadow.cwa};
+      }
+     }catch{}
+    }
+   }
+  }catch{
+   // A failed optional layer must never erase a verified local score.
+  }
+  paths.push(path);tx.push(correction);results.push(result);
+ }
+ return {paths,tx,results};
+}
