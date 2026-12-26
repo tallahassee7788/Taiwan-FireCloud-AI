@@ -1641,6 +1641,10 @@ jobs:
           function pngResponse(b,transport,rawStatus){
             return new Response(b,{headers:{...headers,'Content-Type':'image/png','X-Satellite-Transport':transport,'X-Satellite-Raw-Status':rawStatus}});
           }
+          function validJson(data){return data&&typeof data==='object'&&!Array.isArray(data);}
+          function jsonResponse(data,transport,rawStatus){
+            return Response.json(data,{headers:{...headers,'X-Satellite-Transport':transport,'X-Satellite-Raw-Status':rawStatus}});
+          }
           export async function onRequestGet({params}){
             const name=params.name;
             if(!['vectors.json','acquisition.json','history.json','current.json','previous.json','current.png'].includes(name))return new Response('Not found',{status:404});
@@ -1655,24 +1659,32 @@ jobs:
                   rawStatus='invalid-png';
                 }else{
                   const data=await r.json();
-                  if(data&&typeof data==='object'&&!Array.isArray(data))return Response.json(data,{headers});
+                  if(validJson(data))return jsonResponse(data,'github-raw',rawStatus);
+                  rawStatus='invalid-json';
                 }
               }
             }catch{}
-            // Only retrieve the already published PNG; never acquire upstream imagery.
+            // Only retrieve already published branch files; never acquire upstream imagery.
             // The client independently verifies the grayscale hash against current.json.
-            let fallbackStatus='not-attempted';
-            if(name==='current.png'){
+            let fallbackStatus='fetch-error';
+            {
               fallbackStatus='fetch-error';
               try{
                 const r=await fetch(api+name+'?ref='+encodeURIComponent(branch),{...options(),headers:{Accept:'application/vnd.github+json','User-Agent':'FireCloud-V50-Preview'}});
                 fallbackStatus=String(r.status);
                 if(r.ok){
                   const j=await r.json();
-                  fallbackStatus='invalid-png';
-                  if(j.type==='file'&&j.path===sourcePath+name&&j.encoding==='base64'&&Number.isInteger(j.size)&&j.size>=24&&j.size<=2000000&&typeof j.content==='string'&&j.content.length<=2800000){
+                  fallbackStatus=name==='current.png'?'invalid-png':'invalid-json';
+                  if(j.type==='file'&&j.path===sourcePath+name&&j.encoding==='base64'&&Number.isInteger(j.size)&&j.size>0&&j.size<=2000000&&typeof j.content==='string'&&j.content.length<=2800000){
                     const b=Uint8Array.from(atob(j.content.replace(/\s/g,'')),c=>c.charCodeAt(0));
-                    if(b.length===j.size&&validPng(b))return pngResponse(b,'github-contents',rawStatus);
+                    if(b.length===j.size){
+                      if(name==='current.png'){
+                        if(validPng(b))return pngResponse(b,'github-contents',rawStatus);
+                      }else{
+                        const data=JSON.parse(new TextDecoder('utf-8',{fatal:true}).decode(b));
+                        if(validJson(data))return jsonResponse(data,'github-contents',rawStatus);
+                      }
+                    }
                   }
                 }
               }catch{}
@@ -1698,9 +1710,18 @@ jobs:
           calls=[];globalThis.fetch=async url=>{calls.push(url);return calls.length===1?new Response('bad png'):Response.json({...file,size:25});};
           r=await req();assert.equal(r.status,503);assert.equal(r.headers.get('X-Satellite-Fallback-Status'),'invalid-png');
           calls=[];globalThis.fetch=async url=>{calls.push(url);return new Response('Unavailable',{status:503});};
-          r=await req('current.json');assert.equal(r.status,503);assert.equal(calls.length,1);
-          r=await req('other.png');assert.equal(r.status,404);assert.equal(calls.length,1);
-          console.log('Satellite publication regression passed: raw PNG, contents fallback, corrupt file rejection, JSON and allowlist.');
+          r=await req('current.json');assert.equal(r.status,503);assert.equal(calls.length,2);
+          r=await req('other.png');assert.equal(r.status,404);assert.equal(calls.length,2);
+          const data={observation_at:'2026-12-26T17:30:00+08:00',vectors:[]};
+          const bytes=Buffer.from(JSON.stringify(data));
+          const jsonFile={type:'file',path:'frontend/satellite/motion/vectors.json',encoding:'base64',size:bytes.length,content:bytes.toString('base64')};
+          calls=[];globalThis.fetch=async url=>{calls.push(url);return calls.length===1?new Response('Unavailable',{status:503}):Response.json(jsonFile);};
+          r=await req('vectors.json');assert.equal(r.status,200);assert.equal(r.headers.get('X-Satellite-Transport'),'github-contents');assert.deepEqual(await r.json(),data);assert.equal(calls.length,2);assert.match(calls[1],/ref=test%2Fv5.0-preview$/);
+          calls=[];globalThis.fetch=async url=>{calls.push(url);return calls.length===1?new Response('Unavailable',{status:503}):Response.json({...jsonFile,path:'frontend/satellite/motion/previous.json'});};
+          r=await req('vectors.json');assert.equal(r.status,503);assert.equal(r.headers.get('X-Satellite-Fallback-Status'),'invalid-json');
+          calls=[];globalThis.fetch=async url=>{calls.push(url);return calls.length===1?new Response('bad json'):Response.json({...jsonFile,content:Buffer.from('[]').toString('base64'),size:2});};
+          r=await req('vectors.json');assert.equal(r.status,503);assert.equal(calls.length,2);
+          console.log('Satellite publication regression passed: raw PNG, PNG/JSON contents fallback, corrupt file rejection and allowlist.');
           JS
           python - <<'PY'
           from pathlib import Path
