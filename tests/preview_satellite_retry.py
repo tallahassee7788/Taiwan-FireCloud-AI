@@ -2,19 +2,22 @@
 import ast, datetime as dt, http.client, json, os, socket, tempfile, urllib.error
 from pathlib import Path
 from unittest.mock import patch,Mock
+import sys
+sys.path.insert(0,str(Path("backend/weather").resolve()))
+from satellite_budget import budget_status
 source=ast.parse(Path("backend/weather/satellite_collect.py").read_text())
 helpers=[n for n in source.body if isinstance(n,ast.FunctionDef) and n.name in ("retry_seconds","collect_pair","relay_allowed","followup_delay")]
 exec(compile(ast.Module(body=helpers,type_ignores=[]),"satellite_collect.py","exec"))
 zone=dt.timezone(dt.timedelta(hours=8))
 now=dt.datetime(2026,12,20,13,30,tzinfo=zone)
-budget=dict(image_requests=8,metadata_requests=16)
+budget=dict(day="2026-12-20",image_requests=8,metadata_requests=16,payload_bytes=10000000)
 def error(code,headers=None):
     return urllib.error.HTTPError("https://invalid.example/",code,"",headers,None)
 for err in [TimeoutError(),ConnectionResetError(),urllib.error.URLError(socket.gaierror()),http.client.IncompleteRead(b""),error(503)]:
     assert retry_seconds(err,now,budget)==20
 for err in [error(403),error(429),error(503,{"Retry-After":"300"}),ValueError("frame integrity"),ValueError("timezone")]:
     assert not retry_seconds(err,now,budget)
-for change in [dict(metadata_requests=32),dict(image_requests=16)]:
+for change in [dict(metadata_requests=96),dict(image_requests=48)]:
     assert not retry_seconds(TimeoutError(),now,{**budget,**change})
 for err in ["timestamp mismatch","stale metadata","unchanged KMZ with newer metadata"]:
     assert retry_seconds(ValueError(err),now,budget)==90

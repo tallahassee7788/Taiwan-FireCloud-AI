@@ -1,6 +1,7 @@
 // Preview-only watchdog: GitHub reads + at most one guarded dispatch per tick.
 // Provider limits and the final acquisition window/concurrency remain enforced by the collector.
 import {liveMotion,extrapolateCloudMotion} from '../../backend/weather/preview_satellite_motion.mjs';
+import {satelliteBudgetStatus} from '../../backend/weather/preview_satellite_budget.mjs';
 const ROOT='https://api.github.com/repos/tallahassee7788/Taiwan-FireCloud-AI';
 const WORKFLOW='v50_satellite_schedule.yml', BRANCH='test/v5.0-preview';
 const M=60000;
@@ -33,14 +34,12 @@ export async function tick(env,now=Date.now(),fetcher=fetch){
     return JSON.parse(new TextDecoder().decode(Uint8Array.from(atob(d.content.replace(/\s/g,'')),c=>c.charCodeAt(0))));
   }
   const b=await snapshot('request-budget');
-  const today=new Date(now+8*3600000).toISOString().slice(0,10);
-  if(!/^\d{4}-\d{2}-\d{2}$/.test(b.day)||b.day>today||![b.metadata_requests,b.image_requests].every(n=>Number.isSafeInteger(n)&&n>=0))throw Error('Invalid budget state');
-  const sameDay=b.day===today;
-  if(sameDay&&(b.metadata_requests+2>40||b.image_requests>=20))return 'quota';
+  const cap=satelliteBudgetStatus(b,now);
+  if(cap.providerBlocked)return 'provider-cooldown';
+  if(cap.exhausted)return 'quota';
   const last=b.last_attempt_at==null?null:Date.parse(b.last_attempt_at);
   if(last!==null&&(!Number.isFinite(last)||last>now))throw Error('Invalid budget timestamp');
-  const limited=sameDay&&(b.metadata_requests>=32||b.image_requests>=16);
-  if(last!==null&&now-last<(limited?60:15)*M)return 'cooldown';
+  if(last!==null&&now-last<(cap.limited?60:15)*M)return 'cooldown';
   const v=await snapshot('vectors');
   const m=liveMotion(v,{now});
   const fresh=m.vectors.length>0&&m.vectors.every(x=>extrapolateCloudMotion(x,now+30*M,{now}).status==='motion-proxy')&&now-Date.parse(v.observation_at)<30*M&&now-Date.parse(v.available_at)<15*M;

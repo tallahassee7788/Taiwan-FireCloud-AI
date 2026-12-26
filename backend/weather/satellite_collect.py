@@ -1,5 +1,6 @@
 import os, json, hashlib, urllib.request, urllib.parse, pathlib, datetime as dt, xml.etree.ElementTree as ET
 from satellite_motion import decode,motion
+from satellite_budget import budget_state,budget_status,budgeted_request,provider_cooldown
 import cv2
 import numpy as np
 import math
@@ -34,7 +35,7 @@ def relay_metadata(key):
     if len(data)>1000000:raise ValueError('size limit')
     return data
 
-def metadata():
+def metadata(on_bytes=None):
     global _relay
     key=os.environ["CWA_API_KEY"]
     if _relay:
@@ -55,6 +56,7 @@ def metadata():
                 _relay=relay_allowed(dt.datetime.now(dt.timezone.utc))
                 if not _relay:print('METADATA_RELAY_DISABLED_AFTER_DENIAL',flush=True)
             raise
+    if on_bytes is not None: on_bytes(len(raw))
     root=ET.fromstring(raw)
     if root.findtext(".//{*}dataid")!="O-B0033-003" or root.findtext(".//{*}ProductURL")!=URL: raise ValueError("metadata identity")
     t=dt.datetime.fromisoformat(root.findtext(".//{*}ObsTime/{*}Datetime").replace("Z","+00:00"))
@@ -142,23 +144,29 @@ def run():
     if os.environ.get("SATELLITE_SCHEDULED")=="true" and not in_window:
         print("SOLAR_WINDOW_SKIP");return
     budget_path=P/"request-budget.json"
-    budget=json.loads(budget_path.read_text()) if budget_path.exists() else {}
-    day=now.astimezone(TZ).date().isoformat()
-    if budget.get("day")!=day:budget=dict(day=day,metadata_requests=0,image_requests=0,duplicate_skips=0)
-    def save():budget_path.write_text(json.dumps(budget))
-    # Conservative local caps until official shared quota is verified.
-    metadata_cap=40
-    image_cap=20
-    if budget["metadata_requests"]>=metadata_cap*.8 or budget["image_requests"]>=image_cap*.8:
-        if os.environ.get("SATELLITE_SCHEDULED")=="true":
-            last=budget.get("last_attempt_at")
-            if last and (now-dt.datetime.fromisoformat(last)).total_seconds()<3600:
-                print("REQUEST_BUDGET_THROTTLE");return
-    if budget["metadata_requests"]+2>metadata_cap or budget["image_requests"]>=image_cap:
-        print("REQUEST_BUDGET_SKIP");return
+    saved=json.loads(budget_path.read_text()) if budget_path.exists() else {}
+    budget=budget_state(saved,now)
+    def save():
+        tmp=budget_path.with_suffix(".json.tmp")
+        tmp.write_text(json.dumps(budget));tmp.replace(budget_path)
+    status=budget_status(budget,now)
+    if status["provider_blocked"]:
+        print("REQUEST_PROVIDER_COOLDOWN");return
+    if status["exhausted"]:
+        print("REQUEST_BUDGET_SKIP",status);return
+    if status["limited"] and os.environ.get("SATELLITE_SCHEDULED")=="true":
+        last=budget.get("last_attempt_at")
+        if last and (now-dt.datetime.fromisoformat(last)).total_seconds()<3600:
+            print("REQUEST_BUDGET_THROTTLE");return
     budget["last_attempt_at"]=now.isoformat()
-    budget["metadata_requests"]+=1;save()
-    t=metadata()
+    def request(kind,call):
+        try: return budgeted_request(budget,save,kind,call)
+        except urllib.error.HTTPError as e:
+            if e.code==429:
+                provider_cooldown(budget,dt.datetime.now(dt.timezone.utc),e.headers.get("Retry-After") if e.headers else None)
+                save()
+            raise
+    t=request("metadata",metadata)
     # Reject late metadata before spending the image allowance on a stale KMZ.
     if not -60 <= (now-t).total_seconds() <= 3600:
         record_metadata_check(t,"metadata-stale",dt.datetime.now(dt.timezone.utc))
@@ -182,12 +190,12 @@ def run():
             print("DUPLICATE_INCOMPLETE_TRANSACTION",t.isoformat())
             # Recover from the already downloaded, hash-checked frame without another image request.
             return finalize_frame(now,t,old,old,saved,old["sha256"],old["time_quality"],now)
-    budget["image_requests"]+=1;save()
-    raw=get(URL,30000000)
+    def fetch_image(settle):
+        raw=get(URL,30000000);settle(len(raw));return raw
+    raw=request("image",fetch_image)
     seen=dt.datetime.now(dt.timezone.utc)
     frame,kml=decode(raw)
-    budget['metadata_requests']+=1;save()
-    after=metadata()
+    after=request("metadata",metadata)
     print('FRAME_TIMES',t.isoformat(),kml.isoformat() if kml else None,after.isoformat(),flush=True)
     quality=pair_quality(t,after,kml)
     verified=quality=='embedded_confirmed'
@@ -317,7 +325,8 @@ def followup_delay(now, frame, result, budget, wait_seconds):
     if frame.get("verified") is not True or frame.get("time_quality")!="embedded_confirmed": return 0
     if not frame.get("frame_sha256") or result.get("current_frame_sha256")!=frame["frame_sha256"]: return 0
     if result.get("forecast_eligible") is True and result.get("vectors"): return 0
-    if budget.get("metadata_requests",40)>=32 or budget.get("image_requests",20)>=16: return 0
+    status=budget_status(budget,now)
+    if status["limited"] or status["exhausted"] or status["provider_blocked"]: return 0
     observed=dt.datetime.fromisoformat(frame["observation_at"])
     if observed.tzinfo is None: return 0
     age=(now-observed).total_seconds()
@@ -329,7 +338,8 @@ def followup_delay(now, frame, result, budget, wait_seconds):
 
 def retry_seconds(err,now,budget):
     # Retry the entire bracket once. Do not retry quota, auth or integrity failures.
-    if budget.get("metadata_requests",40)>=32 or budget.get("image_requests",20)>=16: return 0
+    status=budget_status(budget,now)
+    if status["limited"] or status["exhausted"] or status["provider_blocked"]: return 0
     if isinstance(err,ValueError) and str(err) in {"timestamp mismatch","stale metadata","unchanged KMZ with newer metadata"}:
         delay=90
     elif isinstance(err,urllib.error.HTTPError):
