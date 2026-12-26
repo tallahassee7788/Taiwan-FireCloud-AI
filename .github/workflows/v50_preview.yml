@@ -1626,29 +1626,81 @@ jobs:
           JS
           mkdir -p preview-dist/functions/preview/satellite-live
           cat > 'preview-dist/functions/preview/satellite-live/[name].js' <<'JS'
+          const branch='test/v5.0-preview';
+          const sourcePath='frontend/satellite/motion/';
+          const repo='tallahassee7788/Taiwan-FireCloud-AI';
+          const raw='https://raw.githubusercontent.com/'+repo+'/'+branch+'/'+sourcePath;
+          const api='https://api.github.com/repos/'+repo+'/contents/'+sourcePath;
+          const headers={'Cache-Control':'no-store','X-Satellite-Source':branch};
+          const options=()=>({signal:AbortSignal.timeout(6000),cache:'no-store'});
+          function validPng(b){
+            if(b.length<24||b.length>2000000||![137,80,78,71,13,10,26,10].every((n,i)=>b[i]===n))return false;
+            const v=new DataView(b.buffer,b.byteOffset,b.byteLength);
+            return v.getUint32(8)===13&&v.getUint32(12)===0x49484452&&v.getUint32(16)===650&&v.getUint32(20)===450;
+          }
+          function pngResponse(b,transport,rawStatus){
+            return new Response(b,{headers:{...headers,'Content-Type':'image/png','X-Satellite-Transport':transport,'X-Satellite-Raw-Status':rawStatus}});
+          }
           export async function onRequestGet({params}){
             const name=params.name;
-            const keys={'vectors.json':'observation_at','acquisition.json':'last_checked_at','history.json':'updated_at','current.json':'observation_at','previous.json':'observation_at','current.png':null};
-            if(!Object.hasOwn(keys,name))return new Response('Not found',{status:404});
-            const base='https://raw.githubusercontent.com/tallahassee7788/Taiwan-FireCloud-AI/';
-            const branch='test/v5.0-preview';
-            const headers={'Cache-Control':'no-store','X-Satellite-Source':branch};
+            if(!['vectors.json','acquisition.json','history.json','current.json','previous.json','current.png'].includes(name))return new Response('Not found',{status:404});
+            let rawStatus='fetch-error';
             try{
-              const r=await fetch(base+branch+'/frontend/satellite/motion/'+name,{signal:AbortSignal.timeout(10000),cache:'no-store'});
+              const r=await fetch(raw+name,options());
+              rawStatus=String(r.status);
               if(r.ok){
                 if(name==='current.png'){
-                  const png=await r.arrayBuffer();
-                  const b=new Uint8Array(png);
-                  if(b.length<24||b.length>2000000||b[0]!==137||b[1]!==80||b[2]!==78||b[3]!==71)return new Response('Invalid satellite PNG',{status:503,headers});
-                  return new Response(png,{headers:{...headers,'Content-Type':'image/png'}});
+                  const b=new Uint8Array(await r.arrayBuffer());
+                  if(validPng(b))return pngResponse(b,'github-raw',rawStatus);
+                  rawStatus='invalid-png';
+                }else{
+                  const data=await r.json();
+                  if(data&&typeof data==='object'&&!Array.isArray(data))return Response.json(data,{headers});
                 }
-                const data=await r.json();
-                // Preserve invalid timestamps for explicit rejection by liveMotion.
-                if(data&&typeof data==='object'&&!Array.isArray(data))return Response.json(data,{headers});
               }
             }catch{}
-            return new Response('Satellite data unavailable',{status:503,headers});
+            // Only retrieve the already published PNG; never acquire upstream imagery.
+            // The client independently verifies the grayscale hash against current.json.
+            let fallbackStatus='not-attempted';
+            if(name==='current.png'){
+              fallbackStatus='fetch-error';
+              try{
+                const r=await fetch(api+name+'?ref='+encodeURIComponent(branch),{...options(),headers:{Accept:'application/vnd.github+json','User-Agent':'FireCloud-V50-Preview'}});
+                fallbackStatus=String(r.status);
+                if(r.ok){
+                  const j=await r.json();
+                  fallbackStatus='invalid-png';
+                  if(j.type==='file'&&j.path===sourcePath+name&&j.encoding==='base64'&&Number.isInteger(j.size)&&j.size>=24&&j.size<=2000000&&typeof j.content==='string'&&j.content.length<=2800000){
+                    const b=Uint8Array.from(atob(j.content.replace(/\s/g,'')),c=>c.charCodeAt(0));
+                    if(b.length===j.size&&validPng(b))return pngResponse(b,'github-contents',rawStatus);
+                  }
+                }
+              }catch{}
+            }
+            return new Response('Satellite data unavailable',{status:503,headers:{...headers,'X-Satellite-Raw-Status':rawStatus,'X-Satellite-Fallback-Status':fallbackStatus}});
           }
+          JS
+          node --input-type=module <<'JS'
+          import assert from 'node:assert/strict';
+          import {readFileSync} from 'node:fs';
+          const src=readFileSync('preview-dist/functions/preview/satellite-live/[name].js');
+          const {onRequestGet}=await import('data:text/javascript;base64,'+src.toString('base64'));
+          const png=Buffer.alloc(24);
+          Buffer.from([137,80,78,71,13,10,26,10]).copy(png);
+          png.writeUInt32BE(13,8);png.write('IHDR',12);png.writeUInt32BE(650,16);png.writeUInt32BE(450,20);
+          const file={type:'file',path:'frontend/satellite/motion/current.png',encoding:'base64',size:png.length,content:png.toString('base64')};
+          const req=(name='current.png')=>onRequestGet({params:{name}});
+          let calls=[];
+          globalThis.fetch=async url=>{calls.push(url);return new Response(png);};
+          let r=await req();assert.equal(r.status,200);assert.equal(r.headers.get('X-Satellite-Transport'),'github-raw');assert.equal(calls.length,1);
+          calls=[];globalThis.fetch=async url=>{calls.push(url);return calls.length===1?new Response('Unavailable',{status:503}):Response.json(file);};
+          r=await req();assert.equal(r.status,200);assert.equal(r.headers.get('X-Satellite-Transport'),'github-contents');assert.equal(r.headers.get('X-Satellite-Raw-Status'),'503');assert.deepEqual(Buffer.from(await r.arrayBuffer()),png);assert.match(calls[1],/ref=test%2Fv5.0-preview$/);
+          calls=[];globalThis.fetch=async url=>{calls.push(url);return calls.length===1?new Response('bad png'):Response.json({...file,size:25});};
+          r=await req();assert.equal(r.status,503);assert.equal(r.headers.get('X-Satellite-Fallback-Status'),'invalid-png');
+          calls=[];globalThis.fetch=async url=>{calls.push(url);return new Response('Unavailable',{status:503});};
+          r=await req('current.json');assert.equal(r.status,503);assert.equal(calls.length,1);
+          r=await req('other.png');assert.equal(r.status,404);assert.equal(calls.length,1);
+          console.log('Satellite publication regression passed: raw PNG, contents fallback, corrupt file rejection, JSON and allowlist.');
           JS
           python - <<'PY'
           from pathlib import Path
