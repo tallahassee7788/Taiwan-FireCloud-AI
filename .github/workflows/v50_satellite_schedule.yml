@@ -55,23 +55,24 @@ jobs:
           node --input-type=module <<'JS'
           import fs from 'node:fs';
           import {liveMotion} from './backend/weather/preview_satellite_motion.mjs';
+          import {satelliteBudgetStatus} from './backend/weather/preview_satellite_budget.mjs';
           const path='frontend/satellite/motion/vectors.json',now=Date.now();
           const v=fs.existsSync(path)?JSON.parse(fs.readFileSync(path,'utf8')):{};
           const m=liveMotion(v,{now});
           const b=JSON.parse(fs.readFileSync('frontend/satellite/motion/request-budget.json','utf8'));
           const fallback=process.env.GITHUB_EVENT_NAME==='workflow_run';
           const age=now-Date.parse(v.observation_at),since=now-Date.parse(b.last_attempt_at);
-          const today=b.day===new Date(now+28800000).toISOString().slice(0,10);
-          const exhausted=today&&(b.metadata_requests+2>40||b.image_requests>=20);
-          const limited=today&&(b.metadata_requests>=32||b.image_requests>=16);
+          const cap=satelliteBudgetStatus(b,now);
+          const exhausted=cap.exhausted||cap.providerBlocked;
+          const limited=cap.limited;
           const valid=m.vectors.length>0;
           // Reserve the regular collection slots. A fallback only fills a gap
           // after at least 30 minutes without an attempt. Respect the 80% brake.
           const fresh=valid&&age<1800000&&now-Date.parse(v.available_at)<900000;
           const cooldown=since<(limited?3600000:fallback?1800000:900000);
           const reuse=fresh||cooldown||exhausted;
-          const decision=exhausted?'quota':fresh?'fresh':cooldown?'cooldown':'collect';
-          console.log('SATELLITE_CHECK',JSON.stringify({trigger:process.env.GITHUB_EVENT_NAME,decision,reuse,reason:m.reason,observed:v.observation_at,valid:m.vectors.length,lastAttempt:b.last_attempt_at,images:b.image_requests,metadata:b.metadata_requests}));
+          const decision=cap.providerBlocked?'provider-cooldown':exhausted?'quota':fresh?'fresh':cooldown?'cooldown':'collect';
+          console.log('SATELLITE_CHECK',JSON.stringify({trigger:process.env.GITHUB_EVENT_NAME,decision,reuse,reason:m.reason,observed:v.observation_at,valid:m.vectors.length,lastAttempt:b.last_attempt_at,images:b.image_requests,metadata:b.metadata_requests,payloadBytes:cap.payloadBytes}));
           fs.appendFileSync(process.env.GITHUB_STEP_SUMMARY,process.env.GITHUB_EVENT_NAME+' | '+decision+' | valid vectors before check: '+m.vectors.length+'\n');
           fs.appendFileSync(process.env.GITHUB_OUTPUT,'reuse='+reuse+'\n');
           JS
