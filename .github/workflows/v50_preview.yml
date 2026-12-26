@@ -1645,6 +1645,20 @@ jobs:
           function jsonResponse(data,transport,rawStatus){
             return Response.json(data,{headers:{...headers,'X-Satellite-Transport':transport,'X-Satellite-Raw-Status':rawStatus}});
           }
+          // A verified vector pair already carries the genuine observation times
+          // and grayscale hashes for both frames. If standalone JSON is unavailable,
+          // expose only those existing facts, never synthesize a provider SHA or
+          // refresh the observation time. The map still verifies the image bytes.
+          function pairFrame(data,name,now=Date.now()){
+            if(!validJson(data)||data.verified!==true||data.time_quality!=='embedded_confirmed'||data.forecast_eligible!==true||!Array.isArray(data.vectors)||!data.vectors.length)return null;
+            const current=Date.parse(data.observation_at),previous=Date.parse(data.previous_observation_at),available=Date.parse(data.available_at);
+            const seconds=(current-previous)/1000;
+            if(![current,previous,available,seconds,data.interval_seconds].every(Number.isFinite)||seconds<60||seconds>1800||Math.abs(seconds-data.interval_seconds)>1||available<current||available>now)return null;
+            const a=data.current_frame_sha256,b=data.previous_frame_sha256;
+            if(![a,b].every(x=>typeof x==='string'&&/^[a-f0-9]{64}$/.test(x))||a===b)return null;
+            const old=name==='previous.json';
+            return {observation_at:old?data.previous_observation_at:data.observation_at,frame_sha256:old?b:a,verified:true,time_quality:'embedded_confirmed',metadata_source:'verified-vector-pair',pair_available_at:data.available_at};
+          }
           export async function onRequestGet({params}){
             const name=params.name;
             if(!['vectors.json','acquisition.json','history.json','current.json','previous.json','current.png'].includes(name))return new Response('Not found',{status:404});
@@ -1689,6 +1703,16 @@ jobs:
                 }
               }catch{}
             }
+            if(name==='current.json'||name==='previous.json'){
+              // Bounded third read of already published data only: no provider call.
+              try{
+                const r=await fetch(raw+'vectors.json',options());
+                if(r.ok){
+                  const frame=pairFrame(await r.json(),name);
+                  if(frame)return jsonResponse(frame,'verified-vector-pair',rawStatus);
+                }
+              }catch{}
+            }
             return new Response('Satellite data unavailable',{status:503,headers:{...headers,'X-Satellite-Raw-Status':rawStatus,'X-Satellite-Fallback-Status':fallbackStatus}});
           }
           JS
@@ -1710,8 +1734,8 @@ jobs:
           calls=[];globalThis.fetch=async url=>{calls.push(url);return calls.length===1?new Response('bad png'):Response.json({...file,size:25});};
           r=await req();assert.equal(r.status,503);assert.equal(r.headers.get('X-Satellite-Fallback-Status'),'invalid-png');
           calls=[];globalThis.fetch=async url=>{calls.push(url);return new Response('Unavailable',{status:503});};
-          r=await req('current.json');assert.equal(r.status,503);assert.equal(calls.length,2);
-          r=await req('other.png');assert.equal(r.status,404);assert.equal(calls.length,2);
+          r=await req('current.json');assert.equal(r.status,503);assert.equal(calls.length,3);
+          r=await req('other.png');assert.equal(r.status,404);assert.equal(calls.length,3);
           const data={observation_at:'2026-12-26T17:30:00+08:00',vectors:[]};
           const bytes=Buffer.from(JSON.stringify(data));
           const jsonFile={type:'file',path:'frontend/satellite/motion/vectors.json',encoding:'base64',size:bytes.length,content:bytes.toString('base64')};
@@ -1721,7 +1745,20 @@ jobs:
           r=await req('vectors.json');assert.equal(r.status,503);assert.equal(r.headers.get('X-Satellite-Fallback-Status'),'invalid-json');
           calls=[];globalThis.fetch=async url=>{calls.push(url);return calls.length===1?new Response('bad json'):Response.json({...jsonFile,content:Buffer.from('[]').toString('base64'),size:2});};
           r=await req('vectors.json');assert.equal(r.status,503);assert.equal(calls.length,2);
-          console.log('Satellite publication regression passed: raw PNG, PNG/JSON contents fallback, corrupt file rejection and allowlist.');
+          // Observed outage: raw metadata 503, Contents 403, vectors and PNG 200.
+          // Stale verified pairs may describe an old image, but cannot make it fresh.
+          const pair={observation_at:'2026-12-27T00:30:00+08:00',previous_observation_at:'2026-12-27T00:20:00+08:00',available_at:'2026-12-27T00:54:16+08:00',interval_seconds:600,verified:true,time_quality:'embedded_confirmed',forecast_eligible:true,current_frame_sha256:'a'.repeat(64),previous_frame_sha256:'b'.repeat(64),vectors:[{lat:24,lon:121,speed_kmh:20,direction_deg:90,quality:.9}]};
+          const withPair=d=>{calls=[];globalThis.fetch=async url=>{calls.push(url);return calls.length===1?new Response('Unavailable',{status:503}):calls.length===2?new Response('Forbidden',{status:403}):Response.json(d);};};
+          // Use an elapsed fictional pair for deterministic regression regardless of CI date.
+          const oldNow=Date.now;Date.now=()=>Date.parse('2026-12-27T02:00:00+08:00');
+          try{
+            withPair(pair);r=await req('current.json');assert.equal(r.status,200);assert.equal(r.headers.get('X-Satellite-Transport'),'verified-vector-pair');let meta=await r.json();assert.equal(meta.observation_at,pair.observation_at);assert.equal(meta.frame_sha256,pair.current_frame_sha256);assert.equal(meta.metadata_source,'verified-vector-pair');assert.equal(meta.sha256,undefined);assert.equal(calls.length,3);
+            withPair(pair);r=await req('previous.json');assert.equal(r.status,200);meta=await r.json();assert.equal(meta.observation_at,pair.previous_observation_at);assert.equal(meta.frame_sha256,pair.previous_frame_sha256);
+            for(const bad of [{...pair,verified:false},{...pair,previous_frame_sha256:pair.current_frame_sha256},{...pair,interval_seconds:1800},{...pair,available_at:'2026-12-27T03:00:00+08:00'},{...pair,vectors:[]}]){
+              withPair(bad);r=await req('current.json');assert.equal(r.status,503);
+            }
+          }finally{Date.now=oldNow;}
+          console.log('Satellite publication regression passed: bounded raw/Contents/verified-pair metadata, corrupt file rejection and allowlist.');
           JS
           python - <<'PY'
           from pathlib import Path
