@@ -1689,6 +1689,21 @@ jobs:
             const item=name==='previous.json'?p:c;
             return {...frame,sha256:item.sha256,metadata_source:'verified-history-pair'};
           }
+          // A temporary transport outage must not discard a genuinely published
+          // live pair. The newest history record must be fresh and agree with
+          // independently fetched current metadata, including its provider SHA.
+          // Return the original complete record; never create or retime vectors.
+          function historyVectorPair(history,current,now=Date.now()){
+            const meta=historyPairFrame(history,'current.json',now);
+            if(!meta||!current||current.verified!==true||current.time_quality!=='embedded_confirmed'||current.observation_at!==meta.observation_at||current.frame_sha256!==meta.frame_sha256||current.sha256!==meta.sha256)return null;
+            const age=now-Date.parse(meta.observation_at);
+            if(!Number.isFinite(age)||age<0||age>3600000)return null;
+            const frames=history.frames.filter(f=>f?.observation_at===meta.observation_at);
+            if(frames.length!==1)return null;
+            const frame=frames[0];
+            const eligible=frame.vectors.slice(0,1000).some(v=>v&&[v.lat,v.lon,v.speed_kmh,v.direction_deg,v.quality].every(Number.isFinite)&&v.lat>=20&&v.lat<=29&&v.lon>=114&&v.lon<=127&&v.speed_kmh>=1&&v.speed_kmh<=200&&v.direction_deg>=0&&v.direction_deg<360&&v.quality>=.6&&v.quality<=1);
+            return eligible?frame:null;
+          }
           export async function onRequestGet({params}){
             const name=params.name;
             if(!['vectors.json','acquisition.json','history.json','current.json','previous.json','current.png'].includes(name))return new Response('Not found',{status:404});
@@ -1753,6 +1768,24 @@ jobs:
                 }
               }catch{}
             }
+            if(name==='vectors.json'){
+              // Only read already published branch files after both transports
+              // fail. Do not use history as current without independent current
+              // metadata; the client continues to apply live freshness rules.
+              try{
+                const h=await fetch(raw+'history.json',options());
+                if(h.ok){
+                  const history=await h.json();
+                  if(historyPairFrame(history,'current.json')){
+                    const c=await fetch(raw+'current.json',options());
+                    if(c.ok){
+                      const frame=historyVectorPair(history,await c.json());
+                      if(frame)return jsonResponse(frame,'verified-history-vectors',rawStatus);
+                    }
+                  }
+                }
+              }catch{}
+            }
             return new Response('Satellite data unavailable',{status:503,headers:{...headers,'X-Satellite-Raw-Status':rawStatus,'X-Satellite-Fallback-Status':fallbackStatus}});
           }
           JS
@@ -1784,7 +1817,7 @@ jobs:
           calls=[];globalThis.fetch=async url=>{calls.push(url);return calls.length===1?new Response('Unavailable',{status:503}):Response.json({...jsonFile,path:'frontend/satellite/motion/previous.json'});};
           r=await req('vectors.json');assert.equal(r.status,503);assert.equal(r.headers.get('X-Satellite-Fallback-Status'),'invalid-json');
           calls=[];globalThis.fetch=async url=>{calls.push(url);return calls.length===1?new Response('bad json'):Response.json({...jsonFile,content:Buffer.from('[]').toString('base64'),size:2});};
-          r=await req('vectors.json');assert.equal(r.status,503);assert.equal(calls.length,2);
+          r=await req('vectors.json');assert.equal(r.status,503);assert.equal(calls.length,3);
           // Observed outage: raw metadata 503, Contents 403, vectors and PNG 200.
           // Stale verified pairs may describe an old image, but cannot make it fresh.
           const pair={observation_at:'2026-12-27T00:30:00+08:00',previous_observation_at:'2026-12-27T00:20:00+08:00',available_at:'2026-12-27T00:54:16+08:00',interval_seconds:600,verified:true,time_quality:'embedded_confirmed',forecast_eligible:true,current_frame_sha256:'a'.repeat(64),previous_frame_sha256:'b'.repeat(64),vectors:[{lat:24,lon:121,speed_kmh:20,direction_deg:90,quality:.9}]};
@@ -1808,8 +1841,21 @@ jobs:
             for(const bad of [{...history,frames:[],research_frames:[pair]},{...history,image_index:[{...previous,frame_sha256:'f'.repeat(64)},current]},{...history,image_index:[previous,current,{...current,observation_at:'2026-12-27T00:40:00+08:00'}]},{...history,image_index:[{...previous,sha256:current.sha256},current]},{...history,frames:[{...pair,available_at:'2026-12-27T03:00:00+08:00'}]}]){
               withHistory(bad);r=await req('previous.json');assert.equal(r.status,503);assert.equal(calls.length,4);
             }
+            // The current vector endpoint separately failed both transports
+            // while the history bundle and current metadata returned 200.
+            Date.now=()=>Date.parse('2026-12-27T00:55:00+08:00');
+            const withHistoryVectors=(h,c)=>{calls=[];globalThis.fetch=async url=>{calls.push(url);return calls.length===1?new Response('Unavailable',{status:503}):calls.length===2?new Response('Forbidden',{status:403}):calls.length===3?Response.json(h):Response.json(c);};};
+            withHistoryVectors(history,current);r=await req('vectors.json');assert.equal(r.status,200);assert.equal(r.headers.get('X-Satellite-Transport'),'verified-history-vectors');assert.deepEqual(await r.json(),pair);assert.equal(calls.length,4);
+            for(const bad of [{...current,observation_at:'2026-12-27T00:40:00+08:00'},{...current,frame_sha256:'e'.repeat(64)},{...current,sha256:'e'.repeat(64)},{...current,verified:false}]){
+              withHistoryVectors(history,bad);r=await req('vectors.json');assert.equal(r.status,503);
+            }
+            for(const bad of [{...history,frames:[],research_frames:[pair]},{...history,image_index:[previous,current,{...current,observation_at:'2026-12-27T00:40:00+08:00'}]},{...history,frames:[pair,pair]},{...history,frames:[{...pair,vectors:[{...pair.vectors[0],quality:.1}]}]},{...history,frames:[{...pair,available_at:'2026-12-27T03:00:00+08:00'}]}]){
+              withHistoryVectors(bad,current);r=await req('vectors.json');assert.equal(r.status,503);
+            }
+            Date.now=()=>Date.parse('2026-12-27T02:00:00+08:00');
+            withHistoryVectors(history,current);r=await req('vectors.json');assert.equal(r.status,503);
           }finally{Date.now=oldNow;}
-          console.log('Satellite publication regression passed: bounded raw/Contents/verified-pair/history metadata, corrupt file rejection and allowlist.');
+          console.log('Satellite publication regression passed: bounded raw/Contents/verified-pair/history metadata and live-vector recovery, corrupt file rejection and allowlist.');
           JS
           python - <<'PY'
           from pathlib import Path
