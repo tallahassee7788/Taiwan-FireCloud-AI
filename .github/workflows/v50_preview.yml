@@ -1704,12 +1704,26 @@ jobs:
             const eligible=frame.vectors.slice(0,1000).some(v=>v&&[v.lat,v.lon,v.speed_kmh,v.direction_deg,v.quality].every(Number.isFinite)&&v.lat>=20&&v.lat<=29&&v.lon>=114&&v.lon<=127&&v.speed_kmh>=1&&v.speed_kmh<=200&&v.direction_deg>=0&&v.direction_deg<360&&v.quality>=.6&&v.quality<=1);
             return eligible?frame:null;
           }
+          // Recover only the exact independently indexed current frame, never
+          // an older image or an image inferred from a vector pair.
+          function historyImagePath(history,current,now=Date.now()){
+            if(!validJson(history)||!Array.isArray(history.image_index)||!current||current.verified!==true||current.time_quality!=='embedded_confirmed')return null;
+            const obs=Date.parse(current.observation_at);
+            if(!Number.isFinite(obs)||obs>now||![current.sha256,current.frame_sha256].every(x=>typeof x==='string'&&/^[a-f0-9]{64}$/.test(x)))return null;
+            const entries=history.image_index.filter(x=>Date.parse(x?.observation_at)===obs);
+            if(entries.length!==1||history.image_index.some(x=>Date.parse(x?.observation_at)>obs))return null;
+            const item=entries[0],available=Date.parse(item.available_at);
+            if(item.verified!==true||item.time_quality!=='embedded_confirmed'||item.sha256!==current.sha256||item.frame_sha256!==current.frame_sha256||!Number.isFinite(available)||available<obs||available>now||typeof item.path!=='string'||!/^history-frames\/[a-f0-9]{24}\.png$/.test(item.path))return null;
+            return item.path;
+          }
           export async function onRequestGet({params}){
             const name=params.name;
             if(!['vectors.json','acquisition.json','history.json','current.json','previous.json','current.png'].includes(name))return new Response('Not found',{status:404});
+            const imageOptions=()=>({signal:AbortSignal.timeout(3000),cache:'no-store'});
+            const readOptions=name==='current.png'?imageOptions:options;
             let rawStatus='fetch-error';
             try{
-              const r=await fetch(raw+name,options());
+              const r=await fetch(raw+name,readOptions());
               rawStatus=String(r.status);
               if(r.ok){
                 if(name==='current.png'){
@@ -1729,7 +1743,7 @@ jobs:
             {
               fallbackStatus='fetch-error';
               try{
-                const r=await fetch(api+name+'?ref='+encodeURIComponent(branch),{...options(),headers:{Accept:'application/vnd.github+json','User-Agent':'FireCloud-V50-Preview'}});
+                const r=await fetch(api+name+'?ref='+encodeURIComponent(branch),{...readOptions(),headers:{Accept:'application/vnd.github+json','User-Agent':'FireCloud-V50-Preview'}});
                 fallbackStatus=String(r.status);
                 if(r.ok){
                   const j=await r.json();
@@ -1781,6 +1795,23 @@ jobs:
                     if(c.ok){
                       const frame=historyVectorPair(history,await c.json());
                       if(frame)return jsonResponse(frame,'verified-history-vectors',rawStatus);
+                    }
+                  }
+                }
+              }catch{}
+            }
+            if(name==='current.png'){
+              // Four bounded sequential stages (12 s total), within the 15 s
+              // client timeout. Neither read accesses the original provider.
+              try{
+                const [c,h]=await Promise.all([fetch(raw+'current.json',imageOptions()),fetch(raw+'history.json',imageOptions())]);
+                if(c.ok&&h.ok){
+                  const path=historyImagePath(await h.json(),await c.json());
+                  if(path){
+                    const r=await fetch(raw+path,imageOptions());
+                    if(r.ok){
+                      const bytes=new Uint8Array(await r.arrayBuffer());
+                      if(validPng(bytes))return pngResponse(bytes,'verified-history-image',rawStatus);
                     }
                   }
                 }
@@ -1854,8 +1885,19 @@ jobs:
             }
             Date.now=()=>Date.parse('2026-12-27T02:00:00+08:00');
             withHistoryVectors(history,current);r=await req('vectors.json');assert.equal(r.status,503);
+            // Observed image-only raw 503 / Contents 403. The same genuine
+            // indexed image is independently readable even without a vector pair.
+            const archivePath='history-frames/'+'a'.repeat(24)+'.png';
+            const imageHistory={frames:[],image_index:[previous,{...current,path:archivePath}]};
+            const withImage=(h,c=current,bytes=png)=>{calls=[];globalThis.fetch=async url=>{calls.push(url);if(url.endsWith('/current.png'))return new Response('Unavailable',{status:503});if(url.includes('api.github.com'))return new Response('Forbidden',{status:403});if(url.endsWith('/current.json'))return Response.json(c);if(url.endsWith('/history.json'))return Response.json(h);if(url.endsWith('/'+archivePath))return new Response(bytes);throw Error('unexpected fetch');};};
+            withImage(imageHistory);r=await req();assert.equal(r.status,200);assert.equal(r.headers.get('X-Satellite-Transport'),'verified-history-image');assert.deepEqual(Buffer.from(await r.arrayBuffer()),png);assert.equal(calls.length,5);
+            for(const bad of [{...imageHistory,image_index:[previous,{...current,path:'../current.png'}]},{...imageHistory,image_index:[previous,{...current,path:archivePath,sha256:'f'.repeat(64)}]},{...imageHistory,image_index:[previous,{...current,path:archivePath,frame_sha256:'f'.repeat(64)}]},{...imageHistory,image_index:[previous,{...current,path:archivePath},{...current,observation_at:'2026-12-27T00:40:00+08:00'}]},{...imageHistory,image_index:[previous,{...current,path:archivePath,available_at:'2026-12-27T03:00:00+08:00'}]},{...imageHistory,image_index:[{...current,path:archivePath},{...current,path:archivePath}]}]){
+              withImage(bad);r=await req();assert.equal(r.status,503);assert.equal(calls.length,4);
+            }
+            withImage(imageHistory,{...current,verified:false});r=await req();assert.equal(r.status,503);assert.equal(calls.length,4);
+            withImage(imageHistory,current,Buffer.from('corrupt'));r=await req();assert.equal(r.status,503);assert.equal(calls.length,5);
           }finally{Date.now=oldNow;}
-          console.log('Satellite publication regression passed: bounded raw/Contents/verified-pair/history metadata and live-vector recovery, corrupt file rejection and allowlist.');
+          console.log('Satellite publication regression passed: bounded raw/Contents/verified-pair/history metadata, live-vector and exact archived-image recovery, corrupt file rejection and allowlist.');
           JS
           python - <<'PY'
           from pathlib import Path
