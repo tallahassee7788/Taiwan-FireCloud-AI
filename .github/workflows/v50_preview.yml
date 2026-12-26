@@ -2,7 +2,7 @@ name: V5 Preview isolated acceptance
 on:
   push:
     branches: ['test/v5.0-preview']
-    paths: ['frontend/index.html','frontend/style.css','frontend/app.js','tests/preview_dawn_replay.test.mjs','backend/weather/preview_*.mjs','.github/workflows/v50_preview.yml','preview/**','backend/weather/preview_storage_guard.mjs','tests/preview_storage_guard.test.mjs','backend/preview-worker/**','backend/ai/satellite_replay.py','backend/ai/preview_train.py','backend/ai/preview_shadow_train.py','tests/preview_*.test.mjs','backend/weather/satellite_collect.py','backend/weather/satellite_motion.py']
+    paths: ['ops/preview-cron/**','frontend/index.html','frontend/style.css','frontend/app.js','tests/preview_dawn_replay.test.mjs','backend/weather/preview_*.mjs','.github/workflows/v50_preview.yml','preview/**','backend/weather/preview_storage_guard.mjs','tests/preview_storage_guard.test.mjs','backend/preview-worker/**','backend/ai/satellite_replay.py','backend/ai/preview_train.py','backend/ai/preview_shadow_train.py','tests/preview_*.test.mjs','backend/weather/satellite_collect.py','backend/weather/satellite_motion.py']
   workflow_dispatch:
     inputs:
       refresh_weather:
@@ -21,7 +21,7 @@ jobs:
   acceptance:
     # Explicit live runs must produce their inputs before the integrated audit.
     needs: [offshore-integration, satellite-live-collection]
-    if: ${{ !cancelled() && (github.event_name != 'push' || (!contains(github.event.head_commit.message, '[observations-only]') && !contains(github.event.head_commit.message, '[shared-live-evidence]') && github.event.head_commit.message != 'V5.0 bounded research matching [research-only]' && github.event.head_commit.message != 'V5.0 all-observation weak training [training-only]')) }}
+    if: ${{ !cancelled() && (github.event_name != 'push' || (!contains(github.event.head_commit.message, '[preview-cron-deploy]') && !contains(github.event.head_commit.message, '[observations-only]') && !contains(github.event.head_commit.message, '[shared-live-evidence]') && github.event.head_commit.message != 'V5.0 bounded research matching [research-only]' && github.event.head_commit.message != 'V5.0 all-observation weak training [training-only]')) }}
     runs-on: ubuntu-24.04
     timeout-minutes: 15
     steps:
@@ -2822,6 +2822,7 @@ jobs:
         run: node backend/preview-worker/run-offshore-integration.mjs
 
   offline-priority-fusion:
+    if: github.event_name != 'push' || !contains(github.event.head_commit.message, '[preview-cron-deploy]')
     runs-on: ubuntu-24.04
     steps:
       - uses: actions/checkout@v5
@@ -2884,7 +2885,7 @@ jobs:
           PY
 
   satellite-live-collection:
-    if: github.ref == 'refs/heads/test/v5.0-preview' && github.event_name == 'push' && !contains(github.event.head_commit.message, '[satellite-manual]') && !contains(github.event.head_commit.message, '[observations-only]') && !contains(github.event.head_commit.message, '[shared-live-evidence]') && !contains(github.event.head_commit.message, '[research-only]') && !contains(github.event.head_commit.message, '[training-only]') && !contains(github.event.head_commit.message, '[auto-monitor-repair]')
+    if: github.ref == 'refs/heads/test/v5.0-preview' && github.event_name == 'push' && !contains(github.event.head_commit.message, '[preview-cron-deploy]') && !contains(github.event.head_commit.message, '[satellite-manual]') && !contains(github.event.head_commit.message, '[observations-only]') && !contains(github.event.head_commit.message, '[shared-live-evidence]') && !contains(github.event.head_commit.message, '[research-only]') && !contains(github.event.head_commit.message, '[training-only]') && !contains(github.event.head_commit.message, '[auto-monitor-repair]')
     concurrency:
       group: v50-satellite-acquisition
       cancel-in-progress: false
@@ -3055,3 +3056,42 @@ jobs:
 
 # Re-run read-only capability checks on current preview revision.
 
+  preview-cron-deploy:
+    # Dedicated preview-only deployment, never runs the weather, AI or Pages acceptance jobs.
+    if: github.event_name == 'push' && github.ref == 'refs/heads/test/v5.0-preview' && contains(github.event.head_commit.message, '[preview-cron-deploy]')
+    runs-on: ubuntu-24.04
+    timeout-minutes: 12
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@v5
+      - uses: actions/setup-node@v6
+        with:
+          node-version: '22'
+      - name: Offline watchdog contract regression
+        run: node --test ops/preview-cron/index.test.mjs
+      - name: Deploy existing isolated satellite watchdog and verify schedule
+        env:
+          CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_CRON_API_TOKEN }}
+          GITHUB_DISPATCH_TOKEN: ${{ secrets.FIRECLOUD_DISPATCH_TOKEN }}
+        run: |
+          set -euo pipefail
+          test -n "$CLOUDFLARE_ACCOUNT_ID" && test -n "$CLOUDFLARE_API_TOKEN" && test -n "$GITHUB_DISPATCH_TOKEN" || { echo 'Preview Cron credentials unavailable'; exit 1; }
+          root='https://api.github.com/repos/tallahassee7788/Taiwan-FireCloud-AI'
+          for endpoint in 'git/ref/heads/test/v5.0-preview' 'actions/workflows/v50_satellite_schedule.yml'; do
+            curl --fail --silent --show-error --max-time 20 -H "Authorization: Bearer $GITHUB_DISPATCH_TOKEN" -H 'Accept: application/vnd.github+json' "$root/$endpoint" -o /dev/null
+          done
+          config=ops/preview-cron/wrangler.toml
+          npx --yes wrangler@4 deploy --config "$config"
+          umask 077
+          secret_file=$(mktemp)
+          schedule_file=$(mktemp)
+          trap 'rm -f "$secret_file" "$schedule_file"' EXIT
+          node -e 'process.stdout.write(JSON.stringify({GITHUB_DISPATCH_TOKEN:process.env.GITHUB_DISPATCH_TOKEN}))' > "$secret_file"
+          npx --yes wrangler@4 secret bulk "$secret_file" --config "$config"
+          rm -f "$secret_file"
+          curl --fail --silent --show-error --max-time 20 -H "Authorization: Bearer $CLOUDFLARE_API_TOKEN" "https://api.cloudflare.com/client/v4/accounts/$CLOUDFLARE_ACCOUNT_ID/workers/scripts/firecloud-v50-preview-cron/schedules" -o "$schedule_file"
+          jq -e '.success==true and ((.result | if type=="array" then . else .schedules end) | length==1 and .[0].cron=="5,35 * * * *")' "$schedule_file" >/dev/null
+          echo 'Preview Cron configuration verified: 5,35 * * * *; existing GitHub fallback unchanged. Actual automatic dispatch must be evidenced separately.'
+          echo "Preview Cron deployed from $GITHUB_SHA; schedule verified; no provider or database calls." >> "$GITHUB_STEP_SUMMARY"

@@ -1,0 +1,26 @@
+import {test} from 'node:test';
+import assert from 'node:assert/strict';
+import {active,tick} from './index.mjs';
+const t=s=>Date.parse('2026-12-26T'+s+'+08:00');
+const now=t('06:35:00');
+const known={day:'2026-12-26',metadata_requests:7,image_requests:2,last_attempt_at:new Date(t('05:48:13')).toISOString()};
+const v={observation_at:new Date(t('05:30:00')).toISOString(),previous_observation_at:new Date(t('05:10:00')).toISOString(),interval_seconds:1200,available_at:new Date(t('05:48:16')).toISOString(),verified:true,time_quality:'embedded_confirmed',forecast_eligible:true,current_frame_sha256:'a'.repeat(64),previous_frame_sha256:'b'.repeat(64),vectors:[{lat:24,lon:121,speed_kmh:20,direction_deg:90,quality:.9}]};
+function harness({budget=known,vectors=v,runs=[{status:'completed',created_at:new Date(t('05:59:00')).toISOString()}],response=204,failRead=false}={}){
+ const calls=[];
+ const fetcher=async(url,opts)=>{
+  calls.push({url,method:opts.method||'GET'});
+  assert.ok(url.startsWith('https://api.github.com/repos/tallahassee7788/Taiwan-FireCloud-AI/'));
+  if(url.endsWith('/dispatches')){assert.deepEqual(JSON.parse(opts.body),{ref:'main'});return {ok:response===204,status:response};}
+  if(failRead)return {ok:false,status:403};
+  const body=url.includes('/runs?')?{workflow_runs:runs}:url.includes('/git/ref/')?{object:{sha:'c'.repeat(40)}}:{encoding:'base64',content:Buffer.from(JSON.stringify(url.includes('request-budget')?budget:vectors)).toString('base64')};
+  return {ok:true,json:async()=>body};
+ };
+ return {calls,run:(at=now)=>tick({GITHUB_DISPATCH_TOKEN:'fake-test-only'},at,fetcher)};
+}
+test('Taiwan windows and midnight remain unchanged',()=>{for(const [s,b] of [['07:30:00',true],['07:31:00',false],['10:59:00',false],['11:00:00',true],['18:00:00',true],['18:01:00',false],['20:29:00',false],['20:30:00',true],['00:00:00',true]])assert.equal(active(t(s)),b);});
+test('actual 05:10/05:30 pair at 06:35: recover despite earlier successful run',async()=>{const h=harness();assert.equal(await h.run(),'dispatched');assert.equal(h.calls.filter(c=>c.method==='POST').length,1);});
+test('05:59 fresh pair is reused',async()=>{const h=harness({runs:[]});assert.equal(await h.run(t('05:59:00')),'cooldown');const h2=harness({runs:[],budget:{...known,last_attempt_at:new Date(t('05:40:00')).toISOString()}});assert.equal(await h2.run(t('05:59:00')),'fresh');assert.equal(h2.calls.filter(c=>c.method==='POST').length,0);});
+test('outside-window, in-progress, recently enqueued, quota and near cap all skip',async()=>{for(const [config,at,expected] of [[{},t('08:00:00'),'paused'],[{runs:[{status:'queued'}]},now,'busy'],[{runs:[{status:'completed',created_at:new Date(now-60000).toISOString()}]},now,'recent-run'],[{budget:{...known,image_requests:20}},now,'quota'],[{budget:{...known,metadata_requests:39}},now,'quota'],[{budget:{...known,metadata_requests:32}},now,'cooldown'],[{budget:{...known,last_attempt_at:new Date(now-60000).toISOString()}},now,'cooldown']]){const h=harness(config);assert.equal(await h.run(at),expected);assert.equal(h.calls.filter(c=>c.method==='POST').length,0);}});
+test('failed run 10 min earlier does not suppress stale recovery',async()=>{const h=harness({runs:[{status:'completed',conclusion:'failure',created_at:new Date(now-600000).toISOString()}]});assert.equal(await h.run(),'dispatched');});
+test('malformed budget and GitHub 403 fail closed',async()=>{for(const config of [{budget:{...known,image_requests:-1}},{failRead:true},{budget:{...known,last_attempt_at:'invalid'}}]){const h=harness(config);await assert.rejects(h.run());assert.equal(h.calls.filter(c=>c.method==='POST').length,0);}});
+test('dispatch failure is not retried and no provider called',async()=>{const h=harness({response:503});await assert.rejects(h.run(),/503/);assert.equal(h.calls.filter(c=>c.method==='POST').length,1);});
