@@ -63,7 +63,8 @@ export function cachedSolarScreen(cache,event,{now=Date.now(),maxAgeMs=12*360000
 }
 
 // Read-only audit of the same independent-grid radius and event-hour rules.
-export function coreIndependentGaps(cache,event,{now=Date.now(),maxAgeMs=12*3600000,maxDistanceKm=35}={}){
+export function independentPathGaps(cache,event,{now=Date.now(),maxAgeMs=12*3600000,maxDistanceKm=35,pathKm=300}={}){
+ if(![300,500,800].includes(pathKm))throw new RangeError("Unsupported independent path distance");
  const cacheFresh=Number.isFinite(cache?.fetchedAt)&&cache.fetchedAt<=now&&now-cache.fetchedAt<=maxAgeMs;
  const forecastTime=forecastEventHours(event.time)?.hour??null;
  const rows=(cache?.records??[]).flatMap(record=>preferredModels.flatMap(model=>{
@@ -75,7 +76,7 @@ export function coreIndependentGaps(cache,event,{now=Date.now(),maxAgeMs=12*3600
   const fresh=cacheFresh&&Object.hasOwn(filterModelRowsAtAge(modelRows,now,maxAgeMs),model);
   return [{location,fresh,modelRows,usable:undefined}];
  }));
- return solarPath(event.lat,event.lon,event.azimuth).filter(p=>p.distanceM<=300000).flatMap(p=>{
+ return solarPath(event.lat,event.lon,event.azimuth).filter(p=>p.distanceM<=pathKm*1000).flatMap(p=>{
   const nearby=rows.filter(row=>distanceKm(p,row.location)<=maxDistanceKm);
   // Evaluate event-hour interpolation only for native grids that are actually
   // within range, and only once for this event; identical eligibility criteria.
@@ -84,6 +85,8 @@ export function coreIndependentGaps(cache,event,{now=Date.now(),maxAgeMs=12*3600
   return [{lat:p.lat,lon:p.lon,distanceM:p.distanceM,forecastTime,reason}];
  });
 }
+
+export function coreIndependentGaps(cache,event,options={}){return independentPathGaps(cache,event,{...options,pathKm:300});}
 
 // Read-only V4 cache is a distinct, explicitly labelled fallback, never an ECMWF/GFS record.
 export function sharedCloudLookup(shared,pathPoint,hour,{now=Date.now(),maxAgeMs=12*3600000,maxDistanceKm=35,nextHour=null,fraction=0}={}){
@@ -103,4 +106,5 @@ export function sharedCloudLookup(shared,pathPoint,hour,{now=Date.now(),maxAgeMs
  }
  return best;
 }
+
 

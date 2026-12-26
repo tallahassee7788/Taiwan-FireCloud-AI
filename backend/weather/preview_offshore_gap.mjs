@@ -1,4 +1,4 @@
-import {cachedSolarScreen,coreIndependentGaps,distanceKm} from './preview_path_lookup.mjs';
+import {cachedSolarScreen,coreIndependentGaps,independentPathGaps,distanceKm} from './preview_path_lookup.mjs';
 import {collectPreview} from './preview_cache.mjs';
 import {dailyPathCohorts,compactTargets} from './preview_daily_paths.mjs';
 import {preferredModels,filterModelRowsAtAge,selectForecastAt} from './preview_model.mjs';
@@ -81,6 +81,7 @@ export async function supplementOffshore(snapshot,shared,events,{now=Date.now(),
  if(total>80||points.some(([lat,lon])=>lat<15||lat>32||lon<110||lon>135))return {status:'blocked-point-budget',points,providerCalls:0};
  if(previous?.cooldownUntil>now||previous?.lastAttemptAt>now-21600000)return {status:'cooldown-or-not-due',points,providerCalls:0};
  const dailyKeys=[];
+ const requestedByTier={core300:points.length,auxiliary500:0,extended800:0};
  const fixedRequests=points.map(p=>p.join(','));
  if(dynamic){
   // Protect the current primary event and the primary event at the next
@@ -88,6 +89,7 @@ export async function supplementOffshore(snapshot,shared,events,{now=Date.now(),
   // Evaluate true row expiry and event geometry separately at each time.
   const planned=points.map(([lat,lon])=>({lat,lon}));
   const append=targets=>{for(const [lat,lon] of targets){
+   if(points.length>=requestLimit)break;
    if(lat<15||lat>32||lon<110||lon>135)continue;
    const k=key({lat,lon});
    if(retained.records.some(p=>key(p)===k)||planned.some(p=>key(p)===k))continue;
@@ -106,9 +108,28 @@ export async function supplementOffshore(snapshot,shared,events,{now=Date.now(),
   plan(projected,upcoming.following,horizon);
   plan(existing,current.primary,now);
   plan(existing,current.following,now);
+  requestedByTier.core300=points.length;
+  // One shared acquisition budget: never displace an existing 300 km target.
+  // Only spare slots serve the longer segments, including the expiry horizon.
+  // Cluster the union of both real solar directions rather than issuing separate requests.
+  if(points.length<requestLimit){
+   const groups=[[liveExisting,current.primary,now],[projected,upcoming.primary,horizon],[liveExisting,current.following,now],[projected,upcoming.following,horizon]];
+   const extensionGaps=groups.flatMap(([cache,batch,at])=>batch.flatMap(e=>independentPathGaps(cache,e,{now:at,pathKm:800}).filter(g=>g.distanceM>300000&&g.lat>=15&&g.lat<=32&&g.lon>=110&&g.lon<=135)));
+   for(const [name,low,high] of [['auxiliary500',300000,500000],['extended800',500000,800000]]){
+    if(points.length>=requestLimit)break;
+    const before=points.length;
+    const gaps=[...new Map(extensionGaps.filter(g=>g.distanceM>low&&g.distanceM<=high&&!planned.some(p=>distanceKm(p,g)<=25)).map(g=>[g.lat.toFixed(4)+','+g.lon.toFixed(4),g])).values()];
+    // Reserve a quarter of spare capacity for the 500–800 km extension;
+    // unused nearer slots automatically flow to 800 km. A single spare slot favors 500 km.
+    const spare=requestLimit-before;
+    const slots=name==='auxiliary500'&&spare>=2&&extensionGaps.some(g=>g.distanceM>500000&&!planned.some(p=>distanceKm(p,g)<=25))?spare-Math.max(1,Math.floor(spare/4)):spare;
+    append(compactTargets(gaps,slots));
+    requestedByTier[name]=points.length-before;
+   }
+  }
  }
  if(!points.length)return {status:'no-gaps',points,providerCalls:0};
- if(typeof reserve!=='function'||!await reserve(points.length*4))return {status:'blocked-quota',points,providerCalls:0};
+ if(typeof reserve!=='function'||!await reserve(points.length*4))return {status:'blocked-quota',points,requestedByTier,providerCalls:0};
  // A rotating grid changes shape. Comparing whole batches can discard every
  // new point when one overlapping row is shorter. Enforce both cooldowns
  // above, then merge successful rows individually with the original stamps.
@@ -122,7 +143,7 @@ export async function supplementOffshore(snapshot,shared,events,{now=Date.now(),
  const candidates=merged.records.filter(p=>!fixedIds.has(key(p)));
  const keep=dynamic?selectDailyRows(mergeFresh([snapshot,{fetchedAt:merged.fetchedAt,records:priority}],now),candidates,now,retentionLimit-priority.length,events):candidates.slice(0,80-priority.length);
  const supplemental={...fetched,...merged,records:priority.concat(keep)};
- if(dynamic)supplemental.dailyKeys=keep.map(key);
+ if(dynamic){supplemental.dailyKeys=keep.map(key);supplemental.requestedByTier=requestedByTier;}
  // Publish only the actual validated model rows, before the expensive full
  // 74-point optical audit. A cancelled audit must not discard a paid collection.
  if(persistSupplement)await persistSupplement(supplemental);
@@ -132,19 +153,33 @@ export async function supplementOffshore(snapshot,shared,events,{now=Date.now(),
  let daily;
  if(dynamic){
   const {primary:all,following,recent}=dailyPathCohorts(now);
-  const audit=events=>({paths:events.length,withoutGaps:events.filter(event=>{const p=cachedSolarScreen(combined,event,{now}).tiers.core300;return p.independentCoverage===1&&Number.isFinite(p.transmission);}).length});
+  const audit=events=>{
+   const screens=events.map(event=>cachedSolarScreen(combined,event,{now}));
+   const tiers=Object.fromEntries([['core300',300000],['auxiliary500',500000],['extended800',800000]].map(([name,limit])=>[name,{
+    paths:events.length,
+    withoutGaps:screens.filter(p=>p.tiers[name].independentCoverage===1&&Number.isFinite(p.tiers[name].transmission)).length,
+    coverage:events.length?screens.reduce((sum,p)=>sum+p.tiers[name].independentCoverage,0)/events.length:null,
+    missingSamples:screens.reduce((sum,p)=>sum+p.missing.filter(g=>g.distanceM<=limit).length,0)
+   }]));
+   return {paths:events.length,withoutGaps:tiers.core300.withoutGaps,tiers};
+  };
   const horizon=now+renewBeforeMs;
   const projected=mergeFresh([snapshot,supplemental],horizon);
   const future=dailyPathCohorts(horizon);
   const auditExpiry=events=>{
-   const counts=events.map(e=>coreIndependentGaps(projected,e,{now:horizon}).length);
-   return {paths:events.length,withoutGaps:counts.filter(n=>n===0).length,missingSamples:counts.reduce((a,b)=>a+b,0)};
+   const gaps=events.map(e=>independentPathGaps(projected,e,{now:horizon,pathKm:800}));
+   const tiers=Object.fromEntries([['core300',300000],['auxiliary500',500000],['extended800',800000]].map(([name,limit])=>{
+    const counts=gaps.map(row=>row.filter(p=>p.distanceM<=limit).length);
+    return [name,{paths:events.length,withoutGaps:counts.filter(n=>n===0).length,missingSamples:counts.reduce((a,b)=>a+b,0)}];
+   }));
+   return {...tiers.core300,tiers};
   };
   const continuity={at:horizon,primaryEvent:future.primary[0]?.time,followingEvent:future.following[0]?.time,primary:auditExpiry(future.primary),following:auditExpiry(future.following)};
   continuity.status=[continuity.primary,continuity.following].every(p=>p.paths===74&&p.withoutGaps===74)?'projected-coverage-complete':'projected-coverage-risk';
-  daily={firstEvent:all[0]?.time,requested:dailyKeys.length,...audit(all),following:audit(following),recent:audit(recent),continuity};
+  daily={firstEvent:all[0]?.time,requested:dailyKeys.length,requestedByTier,...audit(all),following:audit(following),recent:audit(recent),continuity};
  }
  return {daily,status:paths.every(p=>p.independentCoverage===1&&Number.isFinite(p.transmission))&&(!daily||daily.paths===74&&daily.withoutGaps===74&&daily.following.paths===74&&daily.following.withoutGaps===74)?(daily&&daily.continuity.status!=='projected-coverage-complete'?'blocked-continuity-risk':'sample-coverage-pass'):'blocked-incomplete-coverage',points,supplemental,paths,providerCalls:supplemental.requests??0};
 }
+
 
 

@@ -161,3 +161,26 @@ assert.equal(reserved,paid);
 failPublication=false;
 console.log('Interrupted offshore publication: durable attempt, retained weather and no double reservation PASS');
 
+
+
+// Three distances use one existing budget, with strict native-grid coverage.
+// Dense synthetic 300 km cache leaves spare capacity; no real upstream calls.
+const tierNow=incident+14*H;
+const {independentPathGaps,coreIndependentGaps}=await import('../backend/weather/preview_path_lookup.mjs');
+const tierEvents=[...offshoreEvents(tierNow),...dailyPathCohorts(tierNow).primary,...dailyPathCohorts(tierNow).following,...dailyPathCohorts(tierNow+6*H).primary,...dailyPathCohorts(tierNow+6*H).following];
+const coreLocations=new Map(tierEvents.flatMap(e=>coreIndependentGaps(null,e,{now:tierNow})).map(g=>[g.lat.toFixed(4)+','+g.lon.toFixed(4),g]));
+const dense={fetchedAt:tierNow,records:[...coreLocations.values()].map(({lat,lon})=>({lat,lon,models:{ecmwf_ifs:{...incidentRow(lat,lon),v50FetchedAt:tierNow},gfs_seamless:{...incidentRow(lat,lon),v50FetchedAt:tierNow}}}))};
+let tierReservations=0;
+const tierResult=await supplementOffshore(dense,null,offshoreEvents(tierNow),{now:tierNow,includeDaily:true,fetcher:mockIncident,reserve:async n=>{tierReservations+=n;return true;}});
+const allocation=tierResult.daily.requestedByTier;
+assert.equal(allocation.core300,0);
+assert(allocation.auxiliary500>0&&allocation.extended800>0,'Both longer segments share available slots');
+assert.equal(tierReservations,tierResult.points.length*4);
+assert(tierResult.points.length<=80&&tierResult.supplemental.records.length<=160);
+assert.equal(tierResult.daily.tiers.core300.withoutGaps,74);
+assert.equal(tierResult.daily.following.tiers.core300.withoutGaps,74);
+assert(tierResult.daily.tiers.auxiliary500.coverage>0&&tierResult.daily.tiers.extended800.coverage>0);
+assert(tierResult.daily.tiers.extended800.withoutGaps<=tierResult.daily.tiers.auxiliary500.withoutGaps);
+assert.deepEqual(coreIndependentGaps(dense,tierEvents[0],{now:tierNow}),independentPathGaps(dense,tierEvents[0],{now:tierNow,pathKm:800}).filter(g=>g.distanceM<=300000));
+assert.throws(()=>independentPathGaps(dense,tierEvents[0],{pathKm:999}),RangeError);
+console.log('Unified distance allocation, independent coverage and unchanged budget PASS',JSON.stringify(allocation));
