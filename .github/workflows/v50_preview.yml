@@ -1673,6 +1673,22 @@ jobs:
             const old=name==='previous.json';
             return {observation_at:old?data.previous_observation_at:data.observation_at,frame_sha256:old?b:a,verified:true,time_quality:'embedded_confirmed',metadata_source:'verified-vector-pair',pair_available_at:data.available_at};
           }
+          // The published history bundle is another independently readable copy
+          // of the same genuine pair. Only use the newest pair when its two
+          // verified image-index entries agree and no newer raw image is known.
+          function historyPairFrame(history,name,now=Date.now()){
+            if(!validJson(history)||!Array.isArray(history.frames)||!Array.isArray(history.image_index)||!history.frames.length||!history.image_index.length)return null;
+            const newest=history.frames.reduce((a,b)=>Date.parse(b?.observation_at)>Date.parse(a?.observation_at)?b:a);
+            const frame=pairFrame(newest,name,now);
+            if(!frame)return null;
+            const current=pairFrame(newest,'current.json',now),previous=pairFrame(newest,'previous.json',now);
+            if(!current||!previous)return null;
+            const trusted=(meta)=>history.image_index.find(x=>x?.verified===true&&x.time_quality==='embedded_confirmed'&&x.observation_at===meta.observation_at&&x.frame_sha256===meta.frame_sha256&&/^[a-f0-9]{64}$/.test(x.sha256)&&Number.isFinite(Date.parse(x.available_at))&&Date.parse(x.available_at)>=Date.parse(x.observation_at)&&Date.parse(x.available_at)<=now);
+            const c=trusted(current),p=trusted(previous);
+            if(!c||!p||c.sha256===p.sha256||history.image_index.some(x=>Date.parse(x?.observation_at)>Date.parse(current.observation_at)))return null;
+            const item=name==='previous.json'?p:c;
+            return {...frame,sha256:item.sha256,metadata_source:'verified-history-pair'};
+          }
           export async function onRequestGet({params}){
             const name=params.name;
             if(!['vectors.json','acquisition.json','history.json','current.json','previous.json','current.png'].includes(name))return new Response('Not found',{status:404});
@@ -1726,6 +1742,16 @@ jobs:
                   if(frame)return jsonResponse(frame,'verified-vector-pair',rawStatus);
                 }
               }catch{}
+              // One final read of the existing history cache, not a new acquisition.
+              // In particular, never promote a research vector or an older pair
+              // over a newer known raw observation.
+              try{
+                const r=await fetch(raw+'history.json',options());
+                if(r.ok){
+                  const frame=historyPairFrame(await r.json(),name);
+                  if(frame)return jsonResponse(frame,'verified-history-pair',rawStatus);
+                }
+              }catch{}
             }
             return new Response('Satellite data unavailable',{status:503,headers:{...headers,'X-Satellite-Raw-Status':rawStatus,'X-Satellite-Fallback-Status':fallbackStatus}});
           }
@@ -1748,8 +1774,8 @@ jobs:
           calls=[];globalThis.fetch=async url=>{calls.push(url);return calls.length===1?new Response('bad png'):Response.json({...file,size:25});};
           r=await req();assert.equal(r.status,503);assert.equal(r.headers.get('X-Satellite-Fallback-Status'),'invalid-png');
           calls=[];globalThis.fetch=async url=>{calls.push(url);return new Response('Unavailable',{status:503});};
-          r=await req('current.json');assert.equal(r.status,503);assert.equal(calls.length,3);
-          r=await req('other.png');assert.equal(r.status,404);assert.equal(calls.length,3);
+          r=await req('current.json');assert.equal(r.status,503);assert.equal(calls.length,4);
+          r=await req('other.png');assert.equal(r.status,404);assert.equal(calls.length,4);
           const data={observation_at:'2026-12-26T17:30:00+08:00',vectors:[]};
           const bytes=Buffer.from(JSON.stringify(data));
           const jsonFile={type:'file',path:'frontend/satellite/motion/vectors.json',encoding:'base64',size:bytes.length,content:bytes.toString('base64')};
@@ -1771,8 +1797,19 @@ jobs:
             for(const bad of [{...pair,verified:false},{...pair,previous_frame_sha256:pair.current_frame_sha256},{...pair,interval_seconds:1800},{...pair,available_at:'2026-12-27T03:00:00+08:00'},{...pair,vectors:[]}]){
               withPair(bad);r=await req('current.json');assert.equal(r.status,503);
             }
+            // Observed: previous JSON raw 503 / Contents 403; history is
+            // available independently. Recover only the genuine indexed pair.
+            const indexed=(time,hash,sha)=>({observation_at:time,available_at:pair.available_at,verified:true,time_quality:'embedded_confirmed',frame_sha256:hash,sha256:sha.repeat(64)});
+            const current=indexed(pair.observation_at,pair.current_frame_sha256,'c'),previous=indexed(pair.previous_observation_at,pair.previous_frame_sha256,'d');
+            const history={frames:[pair],image_index:[previous,current],research_frames:[]};
+            const withHistory=d=>{calls=[];globalThis.fetch=async url=>{calls.push(url);return calls.length===1?new Response('Unavailable',{status:503}):calls.length===2?new Response('Forbidden',{status:403}):calls.length===3?new Response('Unavailable',{status:503}):Response.json(d);};};
+            withHistory(history);r=await req('previous.json');assert.equal(r.status,200);meta=await r.json();assert.equal(meta.metadata_source,'verified-history-pair');assert.equal(meta.frame_sha256,previous.frame_sha256);assert.equal(meta.sha256,previous.sha256);assert.equal(meta.observation_at,previous.observation_at);assert.equal(calls.length,4);
+            withHistory(history);r=await req('current.json');assert.equal(r.status,200);meta=await r.json();assert.equal(meta.frame_sha256,current.frame_sha256);assert.equal(meta.sha256,current.sha256);
+            for(const bad of [{...history,frames:[],research_frames:[pair]},{...history,image_index:[{...previous,frame_sha256:'f'.repeat(64)},current]},{...history,image_index:[previous,current,{...current,observation_at:'2026-12-27T00:40:00+08:00'}]},{...history,image_index:[{...previous,sha256:current.sha256},current]},{...history,frames:[{...pair,available_at:'2026-12-27T03:00:00+08:00'}]}]){
+              withHistory(bad);r=await req('previous.json');assert.equal(r.status,503);assert.equal(calls.length,4);
+            }
           }finally{Date.now=oldNow;}
-          console.log('Satellite publication regression passed: bounded raw/Contents/verified-pair metadata, corrupt file rejection and allowlist.');
+          console.log('Satellite publication regression passed: bounded raw/Contents/verified-pair/history metadata, corrupt file rejection and allowlist.');
           JS
           python - <<'PY'
           from pathlib import Path
