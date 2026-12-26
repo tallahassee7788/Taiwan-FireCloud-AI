@@ -53,7 +53,8 @@ short=true;
 const second=await run(now+7*H,first.supplemental);
 assert.equal(second.daily.withoutGaps,74);assert.equal(second.status,'blocked-continuity-risk');
 assert.equal(second.daily.continuity.status,'projected-coverage-risk','An old onshore fixture expires before the next permitted collection');
-assert.equal(second.daily.continuity.at,now+13*H);
+assert.equal(second.daily.continuity.nextAllowedAt,now+13*H);
+assert.equal(second.daily.continuity.at,now+13*H+1000);
 assert(second.daily.recent.withoutGaps>0);
 assert.equal(second.daily.following.withoutGaps,74);
 assert(second.points.length<=80&&units===second.points.length*4);
@@ -115,7 +116,16 @@ assert.equal(b.daily.continuity.primary.withoutGaps,74,'After an 8-hour collecti
 assert(b.daily.continuity.following.withoutGaps<74,'A budget-limited recovery must not claim full continuity');
 assert.notEqual(b.status,'sample-coverage-pass');
 assert.equal(c.daily.continuity.primary.withoutGaps,74);
-assert.equal(c.daily.continuity.following.withoutGaps,74);
+// Preserve the old 74/74 assertion at the exact 12-hour boundary.
+const exact=c.daily.continuity.nextAllowedAt;
+const atExact={fetchedAt:incident+14*H,records:[...incidentBase(incident+14*H).records,...c.supplemental.records]};
+for(const batch of [dailyPathCohorts(exact).primary,dailyPathCohorts(exact).following]){
+ assert.equal(batch.filter(e=>{const p=cachedSolarScreen(atExact,e,{now:exact}).tiers.core300;return p.independentCoverage===1&&Number.isFinite(p.transmission);}).length,74);
+}
+// One second later the preceding batch expires. Do not falsely pass this case.
+assert(c.daily.continuity.following.withoutGaps<74);
+assert.equal(c.daily.continuity.status,'projected-coverage-risk');
+assert.notEqual(c.status,'sample-coverage-pass');
 console.log('Expiry rotation regression PASS',JSON.stringify({late:b.daily.continuity,recovered:c.daily.continuity}));
 
 // Reproduce the interrupted publication: a paid request may finish but the
@@ -184,3 +194,5 @@ assert(tierResult.daily.tiers.extended800.withoutGaps<=tierResult.daily.tiers.au
 assert.deepEqual(coreIndependentGaps(dense,tierEvents[0],{now:tierNow}),independentPathGaps(dense,tierEvents[0],{now:tierNow,pathKm:800}).filter(g=>g.distanceM<=300000));
 assert.throws(()=>independentPathGaps(dense,tierEvents[0],{pathKm:999}),RangeError);
 console.log('Unified distance allocation, independent coverage and unchanged budget PASS',JSON.stringify(allocation));
+
+await import('./preview_offshore_native_replay.test.mjs');
