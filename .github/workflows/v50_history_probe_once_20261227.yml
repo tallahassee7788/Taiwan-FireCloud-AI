@@ -1,4 +1,4 @@
-name: V5 Preview one-time new history key probe
+name: V5 Preview one-time history response diagnostics
 on:
   push:
     branches: ['test/v5.0-preview']
@@ -7,25 +7,25 @@ permissions:
   contents: write
 jobs:
   wait-cooldown:
-    if: github.repository == 'tallahassee7788/Taiwan-FireCloud-AI' && github.ref == 'refs/heads/test/v5.0-preview' && github.event.head_commit.message == 'One-time preview satellite history key verification 20261227' && github.run_attempt == 1
+    if: github.repository == 'tallahassee7788/Taiwan-FireCloud-AI' && github.ref == 'refs/heads/test/v5.0-preview' && github.event.head_commit.message == 'One-time preview satellite history diagnostics 20261227' && github.run_attempt == 1
     permissions:
       contents: read
     runs-on: ubuntu-24.04
-    timeout-minutes: 12
+    timeout-minutes: 20
     steps:
       - name: Respect existing cooldown before competing for shared lock
         run: |
           python - <<'PY'
           import datetime as dt,time
-          until=dt.datetime.fromisoformat('2026-12-27T16:36:05+08:00')
+          until=dt.datetime.fromisoformat('2026-12-27T16:51:30+08:00')
           seconds=max(0,(until-dt.datetime.now(dt.timezone.utc)).total_seconds())
-          if seconds>600:raise SystemExit('Outside bounded wait; no probe')
+          if seconds>900:raise SystemExit('Outside bounded wait; no probe')
           print('WAIT_FOR_PRIOR_COOLDOWN_SECONDS',round(seconds),flush=True)
           time.sleep(seconds)
           PY
   probe:
     needs: wait-cooldown
-    if: github.repository == 'tallahassee7788/Taiwan-FireCloud-AI' && github.ref == 'refs/heads/test/v5.0-preview' && github.event.head_commit.message == 'One-time preview satellite history key verification 20261227' && github.run_attempt == 1
+    if: github.repository == 'tallahassee7788/Taiwan-FireCloud-AI' && github.ref == 'refs/heads/test/v5.0-preview' && github.event.head_commit.message == 'One-time preview satellite history diagnostics 20261227' && github.run_attempt == 1
     concurrency:
       group: v50-satellite-acquisition
       cancel-in-progress: false
@@ -45,7 +45,7 @@ jobs:
         run: |
           set -eu
           python - <<'PY'
-          import os,sys,datetime as dt,json,hashlib,subprocess,urllib.request,urllib.parse,urllib.error
+          import os,sys,datetime as dt,json,hashlib,subprocess,urllib.request,urllib.parse,urllib.error,re,xml.etree.ElementTree as ET
           from pathlib import Path
           sys.path.insert(0,'backend/weather')
           from satellite_budget import budget_state,budget_status,budgeted_request,provider_cooldown,POLICY,TZ
@@ -90,7 +90,9 @@ jobs:
                   with opener.open(url,timeout=25) as response:
                       print('PROBE_HTTP_SUCCESS',kind,response.status)
                       raw=response.read(POLICY[kind+'_reserve_bytes'])
-                  settle(len(raw));return raw
+                  settle(len(raw))
+                  if len(raw)>=POLICY[kind+'_reserve_bytes']:raise ValueError('response at bounded byte limit; cannot verify completeness')
+                  return raw
               try:return budgeted_request(b,save,kind,call)
               except urllib.error.HTTPError as e:
                   print('PROBE_HTTP',kind,e.code)
@@ -99,9 +101,58 @@ jobs:
                   raise
           base='https://opendata.cwa.gov.tw/historyapi/v1/'
           dataid='O-B0033-003'
-          def api(kind,params):
-              url=base+kind+'/'+dataid+'?'+urllib.parse.urlencode(dict(params,Authorization=os.environ['CWA_HISTORY_API_KEY']))
-              return json.loads(request('metadata',url))
+          def classify_error(raw):
+              s=raw.decode('utf-8',errors='replace').casefold()
+              patterns={
+                  'authorization-rejected':('unauthorized','invalid authorization','invalid api key','permission denied','授權失敗','無效授權','未授權'),
+                  'unsupported':('not supported','unsupported','不支援'),
+                  'no-data':('no data','no record','查無','無資料'),
+                  'server-error':('internal server error','service unavailable','系統錯誤'),
+                  'not-found':('not found','找不到'),
+              }
+              return next((k for k,phrases in patterns.items() if any(p in s for p in phrases)),'unclassified')
+          def xml_obj(node):
+              out={k.rsplit('}',1)[-1]:v for k,v in node.attrib.items()}
+              for child in node:
+                  k=child.tag.rsplit('}',1)[-1]
+                  val=xml_obj(child)
+                  if k in out:
+                      if not isinstance(out[k],list):out[k]=[out[k]]
+                      out[k].append(val)
+                  else:out[k]=val
+              s=(node.text or '').strip()
+              if not out:return s
+              if s:out['text']=s
+              return out
+          def parse_response(raw,kind):
+              fmt='unstructured';obj=None
+              try:
+                  obj=json.loads(raw);fmt='json'
+              except (ValueError,UnicodeError):
+                  try:
+                      if b'<!doctype' in raw.lower() or b'<!entity' in raw.lower():raise ValueError('unsafe XML')
+                      root=ET.fromstring(raw)
+                      if root.tag.rsplit('}',1)[-1].lower()=='html':raise ValueError('HTML response')
+                      obj=xml_obj(root);fmt='xml'
+                  except (ET.ParseError,ValueError,UnicodeError):pass
+              category=classify_error(raw) if fmt=='unstructured' or isinstance(obj,str) else 'structured'
+              if obj in ({},[],None,'') and fmt!='unstructured':category='empty'
+              print('PROBE_RESPONSE',kind,'format',fmt,'bytes',len(raw),'category',category)
+              return obj
+          def collect_ids(obj):
+              found=set()
+              def visit(value):
+                  if isinstance(value,str):
+                      if re.fullmatch(r'[A-Z]-[A-Z]\d{4}-\d{3}',value.strip()):found.add(value.strip())
+                  elif isinstance(value,dict):
+                      for k,v in value.items():visit(k);visit(v)
+                  elif isinstance(value,list):
+                      for v in value:visit(v)
+              visit(obj)
+              return found
+          def api(kind,params,identifier=dataid):
+              url=base+kind+'/'+identifier+'?'+urllib.parse.urlencode(dict(params,Authorization=os.environ['CWA_HISTORY_API_KEY']))
+              return parse_response(request('metadata',url),kind)
           def rows(o):
               if isinstance(o,dict):
                   yield o
@@ -116,14 +167,19 @@ jobs:
               except ValueError:return None
           try:
               b['last_attempt_at']=now.isoformat()
-              info=api('getDataId',{})
-              print('PROBE_INFO_REPLY',type(info).__name__,'root_fields',sorted(k for k in info if isinstance(k,str) and k.isidentifier()) if isinstance(info,dict) else [])
-              supported=not (isinstance(info,dict) and str(info.get('success','true')).lower() in ('false','0')) and any(any(isinstance(v,str) and v==dataid for v in row.values()) for row in rows(info))
-              print('PROBE_DATASET_INFO_CONFIRMED',supported,'empty_response',info=={})
-              # The documented metadata endpoint independently verifies the actual dated-file support.
-              # Never download unless the provider returns distinct recent candidate URLs and timestamps.
-              meta=api('getMetadata',{'format':'JSON','limit':12,'timeFrom':(local-dt.timedelta(minutes=100)).isoformat(),'timeTo':local.isoformat()})
-              print('PROBE_METADATA_REPLY',type(meta).__name__,'empty_response',meta=={},'root_fields',sorted(k for k in meta if isinstance(k,str) and k.isidentifier()) if isinstance(meta,dict) else [])
+              info=api('getDataId',{},identifier='')
+              ids=collect_ids(info)
+              rejected=isinstance(info,dict) and str(info.get('success','true')).lower() in ('false','0')
+              print('PROBE_CATALOG', 'dataset_count',len(ids),'target_listed',dataid in ids,'explicit_rejection',rejected)
+              if rejected or not ids:
+                  print('PROBE_STOP catalog unavailable or inconclusive; no image request');sys.exit(1)
+              if dataid not in ids:
+                  print('PROBE_STOP target not listed by returned catalog; no image request');sys.exit(1)
+              meta=api('getMetadata',{'format':'JSON','limit':12})
+              if not isinstance(meta,(dict,list)) or not meta:
+                  print('PROBE_STOP metadata missing or nonstructured; no image request');sys.exit(1)
+              if isinstance(meta,dict) and str(meta.get('success','true')).lower() in ('false','0'):
+                  print('PROBE_STOP metadata explicit rejection; no image request');sys.exit(1)
               candidates={}
               for row in rows(meta):
                   fields={k.lower():v for k,v in row.items() if isinstance(k,str)}
@@ -135,7 +191,7 @@ jobs:
               choices=sorted(candidates,reverse=True)
               pairs=[(a,z) for z in choices for a in choices if 300<=(z-a).total_seconds()<=1800 and candidates[a]!=candidates[z]]
               if not pairs:
-                  print('PROBE_STOP no distinct recent dated candidate pair');sys.exit(0)
+                  print('PROBE_STOP no distinct recent dated candidate pair');sys.exit(1)
               a,z=pairs[0]
               frames=[];hashes=[];pixels=[]
               for expected in (a,z):
