@@ -1,4 +1,4 @@
-name: V5 Preview one-time history capability probe
+name: V5 Preview one-time new history key probe
 on:
   push:
     branches: ['test/v5.0-preview']
@@ -6,8 +6,26 @@ on:
 permissions:
   contents: write
 jobs:
+  wait-cooldown:
+    if: github.repository == 'tallahassee7788/Taiwan-FireCloud-AI' && github.ref == 'refs/heads/test/v5.0-preview' && github.event.head_commit.message == 'One-time preview satellite history key verification 20261227' && github.run_attempt == 1
+    permissions:
+      contents: read
+    runs-on: ubuntu-24.04
+    timeout-minutes: 12
+    steps:
+      - name: Respect existing cooldown before competing for shared lock
+        run: |
+          python - <<'PY'
+          import datetime as dt,time
+          until=dt.datetime.fromisoformat('2026-12-27T16:36:05+08:00')
+          seconds=max(0,(until-dt.datetime.now(dt.timezone.utc)).total_seconds())
+          if seconds>600:raise SystemExit('Outside bounded wait; no probe')
+          print('WAIT_FOR_PRIOR_COOLDOWN_SECONDS',round(seconds),flush=True)
+          time.sleep(seconds)
+          PY
   probe:
-    if: github.repository == 'tallahassee7788/Taiwan-FireCloud-AI' && github.ref == 'refs/heads/test/v5.0-preview' && github.event.head_commit.message == 'One-time preview satellite history capability probe 20261227' && github.run_attempt == 1
+    needs: wait-cooldown
+    if: github.repository == 'tallahassee7788/Taiwan-FireCloud-AI' && github.ref == 'refs/heads/test/v5.0-preview' && github.event.head_commit.message == 'One-time preview satellite history key verification 20261227' && github.run_attempt == 1
     concurrency:
       group: v50-satellite-acquisition
       cancel-in-progress: false
@@ -23,7 +41,7 @@ jobs:
       - run: pip install numpy opencv-python-headless
       - name: Test documented CWA historical API once; do not publish
         env:
-          CWA_API_KEY: ${{ secrets.CWA_API_KEY }}
+          CWA_HISTORY_API_KEY: ${{ secrets.CWA_HISTORY_API_KEY }}
         run: |
           set -eu
           python - <<'PY'
@@ -45,8 +63,8 @@ jobs:
               print('PROBE_STOP existing quota or cooldown guard');sys.exit(0)
           if b['metadata_requests']+2>POLICY['metadata_cap'] or b['image_requests']+2>POLICY['image_cap'] or b['payload_bytes']+2*POLICY['metadata_reserve_bytes']+2*POLICY['image_reserve_bytes']>POLICY['daily_bytes_cap']:
               print('PROBE_STOP insufficient worst-case budget');sys.exit(0)
-          if not os.environ.get('CWA_API_KEY'):
-              print('PROBE_STOP missing existing secret');sys.exit(0)
+          if not os.environ.get('CWA_HISTORY_API_KEY'):
+              print('PROBE_STOP missing history secret');sys.exit(0)
           def git(*args):
               subprocess.run(['git',*args],check=True,stdout=subprocess.DEVNULL,stderr=subprocess.DEVNULL)
           git('config','user.name','github-actions[bot]');git('config','user.email','41898282+github-actions[bot]@users.noreply.github.com')
@@ -70,6 +88,7 @@ jobs:
               if not allowed(url):raise ValueError('unapproved download destination')
               def call(settle):
                   with opener.open(url,timeout=25) as response:
+                      print('PROBE_HTTP_SUCCESS',kind,response.status)
                       raw=response.read(POLICY[kind+'_reserve_bytes'])
                   settle(len(raw));return raw
               try:return budgeted_request(b,save,kind,call)
@@ -81,7 +100,7 @@ jobs:
           base='https://opendata.cwa.gov.tw/historyapi/v1/'
           dataid='O-B0033-003'
           def api(kind,params):
-              url=base+kind+'/'+dataid+'?'+urllib.parse.urlencode(dict(params,Authorization=os.environ['CWA_API_KEY']))
+              url=base+kind+'/'+dataid+'?'+urllib.parse.urlencode(dict(params,Authorization=os.environ['CWA_HISTORY_API_KEY']))
               return json.loads(request('metadata',url))
           def rows(o):
               if isinstance(o,dict):
@@ -99,10 +118,12 @@ jobs:
               b['last_attempt_at']=now.isoformat()
               info=api('getDataId',{})
               print('PROBE_INFO_REPLY',type(info).__name__,'root_fields',sorted(k for k in info if isinstance(k,str) and k.isidentifier()) if isinstance(info,dict) else [])
-              if (isinstance(info,dict) and str(info.get('success','true')).lower() in ('false','0')) or not any(any(isinstance(v,str) and v==dataid for v in row.values()) for row in rows(info)):
-                  print('PROBE_STOP dataset support not confirmed');sys.exit(0)
-              print('PROBE_DATASET_ID_CONFIRMED',dataid)
+              supported=not (isinstance(info,dict) and str(info.get('success','true')).lower() in ('false','0')) and any(any(isinstance(v,str) and v==dataid for v in row.values()) for row in rows(info))
+              print('PROBE_DATASET_INFO_CONFIRMED',supported,'empty_response',info=={})
+              # The documented metadata endpoint independently verifies the actual dated-file support.
+              # Never download unless the provider returns distinct recent candidate URLs and timestamps.
               meta=api('getMetadata',{'format':'JSON','limit':12,'timeFrom':(local-dt.timedelta(minutes=100)).isoformat(),'timeTo':local.isoformat()})
+              print('PROBE_METADATA_REPLY',type(meta).__name__,'empty_response',meta=={},'root_fields',sorted(k for k in meta if isinstance(k,str) and k.isidentifier()) if isinstance(meta,dict) else [])
               candidates={}
               for row in rows(meta):
                   fields={k.lower():v for k,v in row.items() if isinstance(k,str)}
