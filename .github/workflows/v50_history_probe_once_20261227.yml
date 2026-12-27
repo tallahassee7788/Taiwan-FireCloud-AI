@@ -1,0 +1,139 @@
+name: V5 Preview one-time history capability probe
+on:
+  push:
+    branches: ['test/v5.0-preview']
+    paths: ['.github/workflows/v50_history_probe_once_20261227.yml']
+permissions:
+  contents: write
+jobs:
+  probe:
+    if: github.repository == 'tallahassee7788/Taiwan-FireCloud-AI' && github.ref == 'refs/heads/test/v5.0-preview' && github.event.head_commit.message == 'One-time preview satellite history capability probe 20261227' && github.run_attempt == 1
+    concurrency:
+      group: v50-satellite-acquisition
+      cancel-in-progress: false
+    runs-on: ubuntu-24.04
+    timeout-minutes: 8
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          ref: test/v5.0-preview
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.11'
+      - run: pip install numpy opencv-python-headless
+      - name: Test documented CWA historical API once; do not publish
+        env:
+          CWA_API_KEY: ${{ secrets.CWA_API_KEY }}
+        run: |
+          set -eu
+          python - <<'PY'
+          import os,sys,datetime as dt,json,hashlib,subprocess,urllib.request,urllib.parse,urllib.error
+          from pathlib import Path
+          sys.path.insert(0,'backend/weather')
+          from satellite_budget import budget_state,budget_status,budgeted_request,provider_cooldown,POLICY,TZ
+          from satellite_motion import decode,motion
+          path=Path('frontend/satellite/motion/request-budget.json')
+          now=dt.datetime.now(dt.timezone.utc)
+          local=now.astimezone(TZ)
+          minute=local.hour*60+local.minute
+          if not (minute>=1230 or minute<=450 or 660<=minute<=1080):
+              print('PROBE_STOP outside acquisition window');sys.exit(0)
+          b=budget_state(json.loads(path.read_text()),now)
+          state=budget_status(b,now)
+          last=b.get('last_attempt_at')
+          if state['provider_blocked'] or state['exhausted'] or (last and (now-dt.datetime.fromisoformat(last)).total_seconds()<(3600 if state['limited'] else 900)):
+              print('PROBE_STOP existing quota or cooldown guard');sys.exit(0)
+          if b['metadata_requests']+2>POLICY['metadata_cap'] or b['image_requests']+2>POLICY['image_cap'] or b['payload_bytes']+2*POLICY['metadata_reserve_bytes']+2*POLICY['image_reserve_bytes']>POLICY['daily_bytes_cap']:
+              print('PROBE_STOP insufficient worst-case budget');sys.exit(0)
+          if not os.environ.get('CWA_API_KEY'):
+              print('PROBE_STOP missing existing secret');sys.exit(0)
+          def git(*args):
+              subprocess.run(['git',*args],check=True,stdout=subprocess.DEVNULL,stderr=subprocess.DEVNULL)
+          git('config','user.name','github-actions[bot]');git('config','user.email','41898282+github-actions[bot]@users.noreply.github.com')
+          def save():
+              path.write_text(json.dumps(b))
+              git('add',str(path))
+              if subprocess.run(['git','diff','--cached','--quiet']).returncode:
+                  git('commit','-m','Persist one-time satellite history probe budget only')
+                  git('fetch','origin','test/v5.0-preview')
+                  git('rebase','origin/test/v5.0-preview')
+                  git('push','origin','HEAD:refs/heads/test/v5.0-preview')
+          def allowed(url):
+              u=urllib.parse.urlsplit(url)
+              return u.scheme=='https' and u.username is None and u.password is None and u.port in (None,443) and (u.hostname=='opendata.cwa.gov.tw' or u.hostname=='cwaopendata.s3.ap-northeast-1.amazonaws.com')
+          class Redirect(urllib.request.HTTPRedirectHandler):
+              def redirect_request(self,req,fp,code,msg,headers,newurl):
+                  if not allowed(newurl):raise ValueError('unapproved redirect destination')
+                  return super().redirect_request(req,fp,code,msg,headers,newurl)
+          opener=urllib.request.build_opener(Redirect())
+          def request(kind,url):
+              if not allowed(url):raise ValueError('unapproved download destination')
+              def call(settle):
+                  with opener.open(url,timeout=25) as response:
+                      raw=response.read(POLICY[kind+'_reserve_bytes'])
+                  settle(len(raw));return raw
+              try:return budgeted_request(b,save,kind,call)
+              except urllib.error.HTTPError as e:
+                  print('PROBE_HTTP',kind,e.code)
+                  if e.code==429:
+                      provider_cooldown(b,dt.datetime.now(dt.timezone.utc),e.headers.get('Retry-After') if e.headers else None);save()
+                  raise
+          base='https://opendata.cwa.gov.tw/historyapi/v1/'
+          dataid='O-B0033-003'
+          def api(kind,params):
+              url=base+kind+'/'+dataid+'?'+urllib.parse.urlencode(dict(params,Authorization=os.environ['CWA_API_KEY']))
+              return json.loads(request('metadata',url))
+          def rows(o):
+              if isinstance(o,dict):
+                  yield o
+                  for v in o.values():yield from rows(v)
+              elif isinstance(o,list):
+                  for v in o:yield from rows(v)
+          def stamp(v):
+              if not isinstance(v,str):return None
+              try:
+                  t=dt.datetime.fromisoformat(v.replace('Z','+00:00'))
+                  return t if t.tzinfo else t.replace(tzinfo=TZ)
+              except ValueError:return None
+          try:
+              b['last_attempt_at']=now.isoformat()
+              info=api('getDataId',{})
+              print('PROBE_INFO_REPLY',type(info).__name__,'root_fields',sorted(k for k in info if isinstance(k,str) and k.isidentifier()) if isinstance(info,dict) else [])
+              if (isinstance(info,dict) and str(info.get('success','true')).lower() in ('false','0')) or not any(any(isinstance(v,str) and v==dataid for v in row.values()) for row in rows(info)):
+                  print('PROBE_STOP dataset support not confirmed');sys.exit(0)
+              print('PROBE_DATASET_ID_CONFIRMED',dataid)
+              meta=api('getMetadata',{'format':'JSON','limit':12,'timeFrom':(local-dt.timedelta(minutes=100)).isoformat(),'timeTo':local.isoformat()})
+              candidates={}
+              for row in rows(meta):
+                  fields={k.lower():v for k,v in row.items() if isinstance(k,str)}
+                  url=fields.get('url') or fields.get('producturl')
+                  t=next((x for k in ('observation_at','obstime','datetime','datatime','time','timestamp') if (x:=stamp(fields.get(k))) is not None),None)
+                  if isinstance(url,str) and t and allowed(url) and 0<=(now-t).total_seconds()<=3600:
+                      candidates[t]=url
+              print('PROBE_DISTINCT_RECENT_LIST',len(candidates),'times',[t.isoformat() for t in sorted(candidates)])
+              choices=sorted(candidates,reverse=True)
+              pairs=[(a,z) for z in choices for a in choices if 300<=(z-a).total_seconds()<=1800 and candidates[a]!=candidates[z]]
+              if not pairs:
+                  print('PROBE_STOP no distinct recent dated candidate pair');sys.exit(0)
+              a,z=pairs[0]
+              frames=[];hashes=[];pixels=[]
+              for expected in (a,z):
+                  raw=request('image',candidates[expected])
+                  frame,t=decode(raw)
+                  if t is None or t!=expected:raise ValueError('history metadata disagrees with embedded observation')
+                  hashes.append(hashlib.sha256(raw).hexdigest());pixels.append(hashlib.sha256(frame.tobytes()).hexdigest());frames.append(frame)
+                  print('PROBE_FRAME',t.isoformat(),'raw_sha256',hashes[-1],'pixel_sha256',pixels[-1],'shape',frame.shape)
+              if hashes[0]==hashes[1] or pixels[0]==pixels[1]:raise ValueError('duplicate historical frame')
+              seconds=(z-a).total_seconds()
+              if (dt.datetime.now(dt.timezone.utc)-z).total_seconds()>3600:raise ValueError('stale latest frame')
+              diagnostics={}
+              vectors=motion(*frames,seconds,diagnostics,True,'tensor')
+              print('PROBE_MOTION',json.dumps({'previous':a.isoformat(),'current':z.isoformat(),'interval_seconds':seconds,'valid_vectors':len(vectors),'available_at':dt.datetime.now(dt.timezone.utc).isoformat()}))
+              if not vectors:raise ValueError('no valid vectors')
+              print('PROBE_PASS historical pair only; no publication')
+          except Exception as e:
+              print('PROBE_BLOCKED',type(e).__name__)
+              sys.exit(1)
+          finally:
+              print('PROBE_BUDGET',json.dumps({k:b.get(k) for k in ('metadata_requests','image_requests','payload_bytes','last_attempt_at','provider_cooldown_until')}))
+          PY
