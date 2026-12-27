@@ -6,7 +6,8 @@ export function distanceKm(a,b){
  return 12742*Math.asin(Math.sqrt(Math.min(1,Math.sin(x/2)**2+Math.cos(a.lat*rad)*Math.cos(b.lat*rad)*Math.sin(y/2)**2)));
 }
 export function cachedSolarScreen(cache,event,{now=Date.now(),maxAgeMs=12*3600000,maxDistanceKm=35,shared=null}={}){
- const path=solarPath(event.lat,event.lon,event.azimuth);
+ // Operational optical correction is intentionally limited to 300 km.
+ const path=solarPath(event.lat,event.lon,event.azimuth,[25,50,100,150,200,300]);
  const fresh=Number.isFinite(cache?.fetchedAt)&&cache.fetchedAt<=now&&now-cache.fetchedAt<=maxAgeMs;
  const hours=forecastEventHours(event.time);
  const hour=hours?.hour??null;
@@ -54,10 +55,10 @@ export function cachedSolarScreen(cache,event,{now=Date.now(),maxAgeMs=12*360000
  const effective=geometry.distanceM===null?{status:'geometry-unknown',transmission:null,independentCoverage:0,distanceM:null}:{...evaluate(geometry.distanceM/1000),distanceM:geometry.distanceM,ceilingM:geometry.ceilingM,geometryStatus:geometry.status};
  // Do not treat shared fallback or incomplete effective coverage as independent.
  effective.independentTransmission=effective.independentCoverage===1&&Number.isFinite(effective.transmission)?effective.transmission:null;
- const result=evaluate(800);
- const tiers={core300:evaluate(300),auxiliary500:evaluate(500),extended800:result};
- const selectedTier=[800,500,300].find(k=>Number.isFinite(tiers[k===800?"extended800":k===500?"auxiliary500":"core300"].transmission))??null;
- const independentTier=[800,500,300].find(k=>{const t=tiers[k===800?"extended800":k===500?"auxiliary500":"core300"];return t.independentCoverage===1&&Number.isFinite(t.transmission);})??null;
+ const result=evaluate(300);
+ const tiers={core300:result};
+ const selectedTier=Number.isFinite(result.transmission)?300:null;
+ const independentTier=result.independentCoverage===1&&Number.isFinite(result.transmission)?300:null;
  const missing=path.filter(p=>!used.some(u=>u.distanceM===p.distanceM)).map(p=>({lat:p.lat,lon:p.lon,distanceM:p.distanceM,forecastTime:hour}));
  return {...result,tiers,effective,selectedTier,independentTier,used,missing,coverage:used.length/path.length,independentCoverage:used.filter(x=>x.source==="v5-independent").length/path.length,sharedCoverage:used.filter(x=>x.source==="v4.9.5-shared-readonly").length/path.length,forecastTime:hour};
 }

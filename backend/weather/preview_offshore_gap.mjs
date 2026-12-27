@@ -1,7 +1,7 @@
-import {cachedSolarScreen,coreIndependentGaps,independentPathGaps,distanceKm} from './preview_path_lookup.mjs';
+import {cachedSolarScreen,coreIndependentGaps,distanceKm} from './preview_path_lookup.mjs';
 import {collectPreview} from './preview_cache.mjs';
 import {planJointCore,rememberNativeGrid} from './preview_offshore_plan.mjs';
-import {dailyPathCohorts,compactTargets} from './preview_daily_paths.mjs';
+import {dailyPathCohorts} from './preview_daily_paths.mjs';
 import {preferredModels,filterModelRowsAtAge,selectForecastAt} from './preview_model.mjs';
 
 const maxAge=43200000;
@@ -119,24 +119,8 @@ export async function supplementOffshore(snapshot,shared,events,{now=Date.now(),
   corePlan=planJointCore(groups,rememberNativeGrid(previous,null,now,retentionLimit),requestLimit);
   append(corePlan.points);
   requestedByTier.core300=points.length;
-  // One shared acquisition budget: never displace an existing 300 km target.
-  // Only spare slots serve the longer segments, including the expiry horizon.
-  // Cluster the union of both real solar directions rather than issuing separate requests.
-  if(points.length<requestLimit&&!corePlan.plannedMissing.some(Boolean)){
-   const groups=[[liveExisting,current.primary,now],[projected,upcoming.primary,horizon],[liveExisting,current.following,now],[projected,upcoming.following,horizon]];
-   const extensionGaps=groups.flatMap(([cache,batch,at])=>batch.flatMap(e=>independentPathGaps(cache,e,{now:at,pathKm:800}).filter(g=>g.distanceM>300000&&g.lat>=15&&g.lat<=32&&g.lon>=110&&g.lon<=135)));
-   for(const [name,low,high] of [['auxiliary500',300000,500000],['extended800',500000,800000]]){
-    if(points.length>=requestLimit)break;
-    const before=points.length;
-    const gaps=[...new Map(extensionGaps.filter(g=>g.distanceM>low&&g.distanceM<=high&&!planned.some(p=>distanceKm(p,g)<=25)).map(g=>[g.lat.toFixed(4)+','+g.lon.toFixed(4),g])).values()];
-    // Reserve a quarter of spare capacity for the 500–800 km extension;
-    // unused nearer slots automatically flow to 800 km. A single spare slot favors 500 km.
-    const spare=requestLimit-before;
-    const slots=name==='auxiliary500'&&spare>=2&&extensionGaps.some(g=>g.distanceM>500000&&!planned.some(p=>distanceKm(p,g)<=25))?spare-Math.max(1,Math.floor(spare/4)):spare;
-    append(compactTargets(gaps,slots));
-    requestedByTier[name]=points.length-before;
-   }
-  }
+  // Only 300 km is operational. Unused quota stays unused; never expand
+  // the request into longer corridors even when all core targets are covered.
  }
  if(!points.length)return {status:'no-gaps',points,providerCalls:0};
  if(typeof reserve!=='function'||!await reserve(points.length*4))return {status:'blocked-quota',points,requestedByTier,providerCalls:0};
@@ -168,7 +152,7 @@ export async function supplementOffshore(snapshot,shared,events,{now=Date.now(),
   const {primary:all,following,recent}=dailyPathCohorts(now);
   const audit=events=>{
    const screens=events.map(event=>cachedSolarScreen(combined,event,{now}));
-   const tiers=Object.fromEntries([['core300',300000],['auxiliary500',500000],['extended800',800000]].map(([name,limit])=>[name,{
+   const tiers=Object.fromEntries([['core300',300000]].map(([name,limit])=>[name,{
     paths:events.length,
     withoutGaps:screens.filter(p=>p.tiers[name].independentCoverage===1&&Number.isFinite(p.tiers[name].transmission)).length,
     coverage:events.length?screens.reduce((sum,p)=>sum+p.tiers[name].independentCoverage,0)/events.length:null,
@@ -180,8 +164,8 @@ export async function supplementOffshore(snapshot,shared,events,{now=Date.now(),
   const projected=mergeFresh([snapshot,supplemental],horizon);
   const future=dailyPathCohorts(horizon);
   const auditExpiry=events=>{
-   const gaps=events.map(e=>independentPathGaps(projected,e,{now:horizon,pathKm:800}));
-   const tiers=Object.fromEntries([['core300',300000],['auxiliary500',500000],['extended800',800000]].map(([name,limit])=>{
+   const gaps=events.map(e=>coreIndependentGaps(projected,e,{now:horizon}));
+   const tiers=Object.fromEntries([['core300',300000]].map(([name,limit])=>{
     const counts=gaps.map(row=>row.filter(p=>p.distanceM<=limit).length);
     return [name,{paths:events.length,withoutGaps:counts.filter(n=>n===0).length,missingSamples:counts.reduce((a,b)=>a+b,0)}];
    }));

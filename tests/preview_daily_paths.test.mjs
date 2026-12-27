@@ -173,7 +173,7 @@ console.log('Interrupted offshore publication: durable attempt, retained weather
 
 
 
-// Three distances use one existing budget, with strict native-grid coverage.
+// Only 300 km is active; a fully covered core must not spend spare quota.
 // Dense synthetic 300 km cache leaves spare capacity; no real upstream calls.
 const tierNow=incident+14*H;
 const {independentPathGaps,coreIndependentGaps}=await import('../backend/weather/preview_path_lookup.mjs');
@@ -182,17 +182,20 @@ const coreLocations=new Map(tierEvents.flatMap(e=>coreIndependentGaps(null,e,{no
 const dense={fetchedAt:tierNow,records:[...coreLocations.values()].map(({lat,lon})=>({lat,lon,models:{ecmwf_ifs:{...incidentRow(lat,lon),v50FetchedAt:tierNow},gfs_seamless:{...incidentRow(lat,lon),v50FetchedAt:tierNow}}}))};
 let tierReservations=0;
 const tierResult=await supplementOffshore(dense,null,offshoreEvents(tierNow),{now:tierNow,includeDaily:true,fetcher:mockIncident,reserve:async n=>{tierReservations+=n;return true;}});
-const allocation=tierResult.daily.requestedByTier;
-assert.equal(allocation.core300,0);
-assert(allocation.auxiliary500>0&&allocation.extended800>0,'Both longer segments share available slots');
-assert.equal(tierReservations,tierResult.points.length*4);
-assert(tierResult.points.length<=80&&tierResult.supplemental.records.length<=160);
-assert.equal(tierResult.daily.tiers.core300.withoutGaps,74);
-assert.equal(tierResult.daily.following.tiers.core300.withoutGaps,74);
-assert(tierResult.daily.tiers.auxiliary500.coverage>0&&tierResult.daily.tiers.extended800.coverage>0);
-assert(tierResult.daily.tiers.extended800.withoutGaps<=tierResult.daily.tiers.auxiliary500.withoutGaps);
+assert.equal(tierResult.status,'no-gaps');
+assert.equal(tierReservations,0);
+assert.equal(tierResult.providerCalls,0);
+assert.equal(tierResult.points.length,0);
+for(const e of tierEvents){
+ const c=cachedSolarScreen(dense,e,{now:tierNow});
+ assert.deepEqual(Object.keys(c.tiers),['core300']);
+ assert.equal(c.independentTier,300);
+ assert.equal(c.used.length,6);
+ assert(c.used.every(p=>p.distanceM<=300000));
+ assert.equal(c.tiers.core300.independentCoverage,1);
+}
 assert.deepEqual(coreIndependentGaps(dense,tierEvents[0],{now:tierNow}),independentPathGaps(dense,tierEvents[0],{now:tierNow,pathKm:800}).filter(g=>g.distanceM<=300000));
 assert.throws(()=>independentPathGaps(dense,tierEvents[0],{pathKm:999}),RangeError);
-console.log('Unified distance allocation, independent coverage and unchanged budget PASS',JSON.stringify(allocation));
+console.log('300 km only: complete core leaves spare quota unused; no longer-path lookups or calls PASS');
 
 await import('./preview_offshore_native_replay.test.mjs');
