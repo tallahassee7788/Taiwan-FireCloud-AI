@@ -1,10 +1,17 @@
 name: V5 Preview satellite scheduled acquisition
+run-name: ${{ github.event_name == 'workflow_dispatch' && inputs.cron_tick != '' && format('V5 Preview satellite / Cloudflare tick {0}', inputs.cron_tick) || 'V5 Preview satellite scheduled acquisition' }}
 on:
   schedule:
     # Stagger from CWA snapshot (7/37) and D1 ingestion (19/49).
     # Same existing 30-minute cadence; GitHub scheduling may still be late.
     - cron: '13,43 * * * *'
   workflow_dispatch:
+    inputs:
+      cron_tick:
+        description: Existing preview Cloudflare scheduled epoch milliseconds (audit only)
+        required: false
+        default: ''
+        type: string
   # Recheck after other existing scheduled runs. No artifacts, input or code
   # from the triggering run are consumed, even when that run failed.
   workflow_run:
@@ -30,6 +37,8 @@ jobs:
     steps:
       - name: Check Taiwan acquisition window
         id: window
+        env:
+          PREVIEW_CRON_TICK: ${{ github.event_name == 'workflow_dispatch' && inputs.cron_tick || '' }}
         run: |
           python - <<'PY'
           import os
@@ -39,6 +48,16 @@ jobs:
           m=t.hour*60+t.minute
           active=m>=1230 or m<=450 or 660<=m<=1080
           print('TRIGGER',os.environ['GITHUB_EVENT_NAME'],os.environ['GITHUB_RUN_ID'])
+          tick=os.environ.get('PREVIEW_CRON_TICK','')
+          if tick:
+              if tick.isascii() and tick.isdigit() and len(tick)==13:
+                  when=datetime.fromtimestamp(int(tick)/1000,ZoneInfo('Asia/Taipei'))
+                  if when.minute in (5,35) and when.second==0:
+                      print('PREVIEW_CRON_CORRELATION',tick,when.isoformat())
+                  else:
+                      print('PREVIEW_CRON_CORRELATION_INVALID_SLOT')
+              else:
+                  print('PREVIEW_CRON_CORRELATION_INVALID_FORMAT')
           print('TAIPEI_WINDOW', t.isoformat(), 'active' if active else 'paused')
           with open(os.environ['GITHUB_STEP_SUMMARY'],'a') as log:
               print(t.isoformat(), '擷取時段' if active else '非擷取時段，未擷取或驗證新影格',file=log)
