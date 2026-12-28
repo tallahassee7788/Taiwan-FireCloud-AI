@@ -8,7 +8,9 @@ function harness(status=204){
   calls.push({url,...opts});
   assert.equal(url,'https://api.github.com/repos/tallahassee7788/Taiwan-FireCloud-AI/actions/workflows/v50_satellite_schedule.yml/dispatches');
   assert.equal(opts.method,'POST');
-  assert.equal(opts.redirect,'error');
+  // Simulate the deployed Workers compatibility gate before any network call.
+  if(opts.redirect==='error')throw new TypeError('Invalid redirect value');
+  assert.equal(opts.redirect,'manual');
   assert.equal(opts.headers['X-GitHub-Api-Version'],'2022-11-28');
   assert.equal(opts.headers.Authorization,'Bearer fake-test-only');
   return {status};
@@ -42,7 +44,7 @@ test('no token or invalid future time fails before network',async()=>{
  }
 });
 test('HTTP failures are surfaced and never retried',async()=>{
- for(const status of [401,403,404,422,429,500,503]){
+ for(const status of [301,302,303,307,308,401,403,404,422,429,500,503]){
   const h=harness(status);await assert.rejects(h.run(),new RegExp('GitHub dispatch HTTP '+status));assert.equal(h.calls.length,1);
  }
 });

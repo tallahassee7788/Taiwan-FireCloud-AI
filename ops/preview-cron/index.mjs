@@ -14,7 +14,9 @@ export async function tick(env,now=Date.now(),fetcher=fetch,{scheduledTime=now,t
   trace('dispatch');
   // Exactly one POST. No preflight reads, JSON decoding or retries. The existing
   // collect job shares concurrency with the schedule and workflow_run fallbacks.
-  const r=await fetcher(ROOT+'/actions/workflows/'+WORKFLOW+'/dispatches',{method:'POST',headers:{...headers,'Content-Type':'application/json'},body:JSON.stringify({ref:'main',inputs:{cron_tick:String(scheduledTime)}}),redirect:'error'});
+  // Workers compatibility date 2026-12-01 predates fetch_redirect_error.
+  // Manual mode never forwards the credential; any 3xx fails the 204 check.
+  const r=await fetcher(ROOT+'/actions/workflows/'+WORKFLOW+'/dispatches',{method:'POST',headers:{...headers,'Content-Type':'application/json'},body:JSON.stringify({ref:'main',inputs:{cron_tick:String(scheduledTime)}}),redirect:'manual'});
   if(r.status!==204)throw Error('GitHub dispatch HTTP '+r.status);
   return 'dispatched';
 }
