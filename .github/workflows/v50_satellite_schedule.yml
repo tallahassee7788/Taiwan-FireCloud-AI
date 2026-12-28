@@ -89,8 +89,39 @@ jobs:
           // after at least 30 minutes without an attempt. Respect the 80% brake.
           const fresh=valid&&age<1800000&&now-Date.parse(v.available_at)<900000;
           const cooldown=since<(limited?3600000:fallback?1800000:900000);
-          const reuse=fresh||cooldown||exhausted;
-          const decision=cap.providerBlocked?'provider-cooldown':exhausted?'quota':fresh?'fresh':cooldown?'cooldown':'collect';
+          // A delayed GitHub schedule must not steal the next primary slot
+          // while the preceding primary-slot pair is still safely usable.
+          // Never defer stale motion, a missing preceding slot, or workflow_run
+          // recovery. Keep all existing provider, quota and cooldown guards.
+          const nextPrimaryTick=t=>(Math.floor((t-300000)/1800000)+1)*1800000+300000;
+          function reservePrimarySlot(trigger,t,attempt,available,validThrough){
+            const next=nextPrimaryTick(t),prior=next-1800000;
+            const localMinute=Math.floor((next+28800000)%86400000/60000);
+            const active=localMinute>=1230||localMinute<=450||(localMinute>=660&&localMinute<=1080);
+            return trigger==='schedule'&&active&&next-t<=900000&&
+              attempt>=prior&&attempt<prior+120000&&
+              available>=attempt&&available<=t&&validThrough;
+          }
+          const primaryTick=nextPrimaryTick(now);
+          const reserved=reservePrimarySlot(process.env.GITHUB_EVENT_NAME,now,
+            Date.parse(b.last_attempt_at),Date.parse(v.available_at),
+            valid&&liveMotion(v,{now:primaryTick+180000}).vectors.length>0);
+          // Regression: 2026-12-29 02:55 delayed schedule reused stale metadata
+          // and consumed the cooldown of the 03:05 primary slot.
+          const assert=(await import('node:assert/strict')).default;
+          const t=Date.parse('2026-12-28T18:55:57Z'),a=Date.parse('2026-12-28T18:35:53Z'),
+            av=Date.parse('2026-12-28T18:35:57Z');
+          assert(reservePrimarySlot('schedule',t,a,av,true));
+          assert(!reservePrimarySlot('workflow_dispatch',t,a,av,true));
+          assert(!reservePrimarySlot('workflow_run',t,a,av,true));
+          assert(!reservePrimarySlot('schedule',t,a,av,false));
+          assert(!reservePrimarySlot('schedule',t,a-1800000,av,true));
+          assert(!reservePrimarySlot('schedule',t-600000,a,av,true));
+          assert(!reservePrimarySlot('schedule',t,a,a-1,true));
+          assert(!reservePrimarySlot('schedule',Date.parse('2026-12-28T23:25:00Z'),Date.parse('2026-12-28T23:05:53Z'),Date.parse('2026-12-28T23:05:57Z'),true));
+          console.log('PRIMARY_SLOT_RESERVATION_REGRESSION_OK');
+          const reuse=fresh||cooldown||exhausted||reserved;
+          const decision=cap.providerBlocked?'provider-cooldown':exhausted?'quota':fresh?'fresh':cooldown?'cooldown':reserved?'reserve-primary-slot':'collect';
           console.log('SATELLITE_CHECK',JSON.stringify({trigger:process.env.GITHUB_EVENT_NAME,decision,reuse,reason:m.reason,observed:v.observation_at,valid:m.vectors.length,lastAttempt:b.last_attempt_at,images:b.image_requests,metadata:b.metadata_requests,payloadBytes:cap.payloadBytes}));
           fs.appendFileSync(process.env.GITHUB_STEP_SUMMARY,process.env.GITHUB_EVENT_NAME+' | '+decision+' | valid vectors before check: '+m.vectors.length+'\n');
           fs.appendFileSync(process.env.GITHUB_OUTPUT,'reuse='+reuse+'\n');
