@@ -11,12 +11,16 @@ export async function tick(env,now=Date.now(),fetcher=fetch,{scheduledTime=now,t
   if(!active(now)||!active(scheduledTime))return 'paused';
   if(!env.GITHUB_DISPATCH_TOKEN)throw Error('Missing GITHUB_DISPATCH_TOKEN');
   const headers={Authorization:'Bearer '+env.GITHUB_DISPATCH_TOKEN,Accept:'application/vnd.github+json','X-GitHub-Api-Version':'2022-11-28','User-Agent':'FireCloud-preview-cron'};
+  // Cloudflare reports the scheduled minute at second 30 in production.
+  // Preserve raw scheduledTime in the Worker log; use the minute identity for GitHub audit.
+  const cronTick=Math.floor(scheduledTime/60000)*60000;
+  if(![5,35].includes(new Date(cronTick).getUTCMinutes()))throw Error('Invalid scheduled slot');
   trace('dispatch');
   // Exactly one POST. No preflight reads, JSON decoding or retries. The existing
   // collect job shares concurrency with the schedule and workflow_run fallbacks.
   // Workers compatibility date 2026-12-01 predates fetch_redirect_error.
   // Manual mode never forwards the credential; any 3xx fails the 204 check.
-  const r=await fetcher(ROOT+'/actions/workflows/'+WORKFLOW+'/dispatches',{method:'POST',headers:{...headers,'Content-Type':'application/json'},body:JSON.stringify({ref:'main',inputs:{cron_tick:String(scheduledTime)}}),redirect:'manual'});
+  const r=await fetcher(ROOT+'/actions/workflows/'+WORKFLOW+'/dispatches',{method:'POST',headers:{...headers,'Content-Type':'application/json'},body:JSON.stringify({ref:'main',inputs:{cron_tick:String(cronTick)}}),redirect:'manual'});
   if(r.status!==204)throw Error('GitHub dispatch HTTP '+r.status);
   return 'dispatched';
 }

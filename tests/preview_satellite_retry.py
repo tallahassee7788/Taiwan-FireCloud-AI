@@ -9,7 +9,7 @@ source=ast.parse(Path("backend/weather/satellite_collect.py").read_text())
 helpers=[n for n in source.body if isinstance(n,ast.FunctionDef) and n.name in ("retry_seconds","collect_pair","relay_allowed","followup_delay")]
 exec(compile(ast.Module(body=helpers,type_ignores=[]),"satellite_collect.py","exec"))
 zone=dt.timezone(dt.timedelta(hours=8))
-now=dt.datetime(2026,12,20,13,30,tzinfo=zone)
+now=dt.datetime(2026,12,20,13,5,tzinfo=zone)
 budget=dict(day="2026-12-20",image_requests=8,metadata_requests=16,payload_bytes=10000000)
 def error(code,headers=None):
     return urllib.error.HTTPError("https://invalid.example/",code,"",headers,None)
@@ -49,7 +49,9 @@ with tempfile.TemporaryDirectory() as folder,patch.dict(os.environ,SATELLITE_SCH
         except Exception as ex: assert ex is errs[-1]
         else: raise AssertionError("hidden failure")
         assert run.call_count==len(errs)
-    # Regression: first follow-up returns the same frame, second succeeds.
+    # Both follow-ups can run only where there is no imminent active primary slot.
+    # At 07:05 the next :35 slot is outside the active window.
+    now=now.replace(hour=7,minute=5)
     frame=dict(verified=True,time_quality="embedded_confirmed",frame_sha256="a"*64,observation_at=(now-dt.timedelta(minutes=10)).isoformat())
     (P/"current.json").write_text(json.dumps(frame))
     (P/"vectors.json").write_text(json.dumps(dict(current_frame_sha256=frame["frame_sha256"],vectors=[])))
@@ -67,3 +69,19 @@ with tempfile.TemporaryDirectory() as folder,patch.dict(os.environ,SATELLITE_SCH
     assert run.call_count==1
 print("Satellite bounded retry, budget and time window PASS")
 
+
+# Replay actual Dec 30 05:37/05:45 times; first follow-up allowed, second
+# would make the 06:05 normal slot hit the unchanged 15-minute cooldown.
+now=dt.datetime(2026,12,30,5,37,23,tzinfo=zone)
+budget=dict(day="2026-12-30",image_requests=13,metadata_requests=28,payload_bytes=85000000)
+frame=dict(verified=True,time_quality="embedded_confirmed",frame_sha256="a"*64,observation_at="2026-12-30T05:20:00+08:00")
+result=dict(current_frame_sha256=frame["frame_sha256"],vectors=[])
+assert followup_delay(now,frame,result,budget,480)==480
+assert followup_delay(now+dt.timedelta(minutes=8,seconds=2),frame,result,budget,480)==0
+assert followup_delay(now,frame,result,{**budget,"metadata_requests":96},480)==0
+assert followup_delay(now,frame,{**result,"forecast_eligible":True,"vectors":[1]},budget,480)==0
+# A closing window can still take the already permitted follow-up if it fits.
+now=dt.datetime(2026,12,30,7,5,50,tzinfo=zone)
+frame["observation_at"]="2026-12-30T06:40:00+08:00"
+assert followup_delay(now,frame,result,budget,480)==480
+print("Actual 05:37/05:45 primary slot reservation replay PASS")

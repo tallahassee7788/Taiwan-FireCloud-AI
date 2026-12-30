@@ -52,3 +52,11 @@ test('ambiguous network failure is not retried',async()=>{
  let calls=0;await assert.rejects(tick({GITHUB_DISPATCH_TOKEN:'fake'},t('11:05:00'),async()=>{calls++;throw Error('network');}),/network/);assert.equal(calls,1);
 });
 test('public HTTP route never dispatches',async()=>{assert.equal(worker.fetch().status,404);});
+
+test('actual Cloudflare second-30 events correlate to the scheduled minute without changing requests',async()=>{
+ for(const [actual,slot] of [['11:05:30','11:05:00'],['03:35:30','03:35:00'],['20:35:30','20:35:00']]){
+  const h=harness();assert.equal(await h.run(t(actual)+900,t(actual)),'dispatched');
+  assert.equal(h.calls.length,1);assert.equal(JSON.parse(h.calls[0].body).inputs.cron_tick,String(t(slot)));
+ }
+ const h=harness();await assert.rejects(h.run(t('11:06:30')), /Invalid scheduled slot/);assert.equal(h.calls.length,0);
+});

@@ -334,7 +334,20 @@ def followup_delay(now, frame, result, budget, wait_seconds):
     delay=min(wait_seconds, max(60, 3500-int(age)))
     local=(now+dt.timedelta(seconds=delay)).astimezone(dt.timezone(dt.timedelta(hours=8)))
     minute=local.hour*60+local.minute
-    return delay if minute>=1230 or minute<=450 or 660<=minute<=1080 else 0
+    if not (minute>=1230 or minute<=450 or 660<=minute<=1080): return 0
+    # Reserve the next active primary :05/:35 tick from our own follow-up.
+    # A metadata-only duplicate still consumes last_attempt_at and the existing
+    # 15-minute collector guard. Never shorten that guard: skip a follow-up
+    # that would overlap it (plus 120s for the already permitted retry).
+    epoch=now.timestamp()
+    next_tick=(int((epoch-300)//1800)+1)*1800+300
+    next_local=dt.datetime.fromtimestamp(next_tick,dt.timezone(dt.timedelta(hours=8)))
+    next_minute=next_local.hour*60+next_local.minute
+    next_active=next_minute>=1230 or next_minute<=450 or 660<=next_minute<=1080
+    if next_active and epoch+delay+900+120>=next_tick:
+        print("PAIR_FOLLOWUP_RESERVED_PRIMARY",next_local.isoformat(),delay,flush=True)
+        return 0
+    return delay
 
 def retry_seconds(err,now,budget):
     # Retry the entire bracket once. Do not retry quota, auth or integrity failures.
