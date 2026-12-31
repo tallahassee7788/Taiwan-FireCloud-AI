@@ -1,1 +1,1 @@
-{"day": "2027-01-01", "metadata_requests": 2, "image_requests": 1, "duplicate_skips": 0, "payload_bytes": 5534241, "last_attempt_at": "2026-12-31T16:05:55.124075+00:00", "provider_cooldown_until": null}
+{"day": "2027-01-01", "metadata_requests": 4, "image_requests": 2, "duplicate_skips": 0, "payload_bytes": 11064565, "last_attempt_at": "2026-12-31T16:35:45.334621+00:00", "provider_cooldown_until": null}
