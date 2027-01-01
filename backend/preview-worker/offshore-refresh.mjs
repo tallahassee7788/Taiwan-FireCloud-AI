@@ -3,11 +3,24 @@ import {encodeSnapshot,decodeSnapshot} from './compression.mjs';
 import {PREVIEW_RESERVED_LIMIT} from '../weather/preview_model_updates.mjs';
 
 const H=3600000;
+const OFFSHORE_INTERVAL=6*H, MAX_BOUNDARY_WAIT=60000;
+// The hourly cron can start tens of seconds before an earlier collection's
+// actual timestamp plus six hours. Wait within this invocation, not until
+// the next hourly tick. Keep the persisted timestamp and strict guard intact.
+export async function alignOffshoreRenewal(now,previous,{clock=Date.now,sleep=ms=>new Promise(resolve=>setTimeout(resolve,ms))}={}){
+ const due=Number.isFinite(previous?.lastAttemptAt)?previous.lastAttemptAt+OFFSHORE_INTERVAL:null;
+ const remaining=due===null?null:due-now;
+ if(remaining>0&&remaining<=MAX_BOUNDARY_WAIT&&Math.abs(clock()-now)<15000){
+  await sleep(remaining+100);
+  return {now:clock(),nextAllowedAt:due,waitRequestedMs:remaining+100};
+ }
+ return {now,nextAllowedAt:due,waitRequestedMs:0};
+}
 export function offshoreEvents(now){
  const time=new Date(Math.ceil(now/H)*H+8*H).toISOString().slice(0,16);
  return [[25.1,121.45],[23.85,120.35],[22.85,120.25],[22.04,121.55]].flatMap(([lat,lon])=>[110,250].map(azimuth=>({lat,lon,azimuth,elevation:0,time})));
 }
-export async function refreshOffshore(env,guard,{now=Date.now(),fetcher=fetch}={}){
+export async function refreshOffshore(env,guard,{now=Date.now(),fetcher=fetch,clock=Date.now,sleep}={}){
  if(env.V50_SCHEDULE_ENABLED!=='true'||env.V50_REFRESH_ENABLED!=='true')return {status:'disabled'};
  const db=env.V50_CACHE,owner=crypto.randomUUID();
  const lock=await db.prepare("INSERT INTO v50_lock(id,expires_at,owner) VALUES('refresh',?,?) ON CONFLICT(id) DO UPDATE SET expires_at=excluded.expires_at,owner=excluded.owner WHERE v50_lock.expires_at<=?").bind(now+H,owner,now).run();
@@ -21,13 +34,10 @@ export async function refreshOffshore(env,guard,{now=Date.now(),fetcher=fetch}={
   if(!Number.isFinite(snapshot.fetchedAt)||snapshot.fetchedAt>now||now-snapshot.fetchedAt>12*H||snapshot.records?.length!==80)return {status:'no-fresh-core'};
   const prior=await db.prepare("SELECT * FROM v50_offshore_supplement WHERE id='current'").first();
   const previous=prior?JSON.parse(await decodeSnapshot(prior)):null;
-  // Hourly events can arrive a few seconds earlier than the previous
-  // successful batch. Wait out the remainder, never shorten the 6h guard.
-  const remaining=previous?.lastAttemptAt+6*H-now;
-  if(remaining>0&&remaining<=15000&&Math.abs(Date.now()-now)<15000){
-   await new Promise(resolve=>setTimeout(resolve,remaining+100));
-   now=Date.now();
-  }
+  const renewal=await alignOffshoreRenewal(now,previous,{clock,sleep});
+  now=renewal.now;
+  // If the timer wakes early, supplementOffshore still refuses acquisition.
+  // Report the real decision timestamps so a skipped boundary can be proven.
   const writeSupplement=async next=>{
    const c=await encodeSnapshot(JSON.stringify(next));
    const write=await db.prepare("INSERT INTO v50_offshore_supplement(id,data,original_bytes,compressed_bytes,sha256) SELECT 'current',?,?,?,? WHERE EXISTS(SELECT 1 FROM v50_lock WHERE id='refresh' AND owner=?) ON CONFLICT(id) DO UPDATE SET data=excluded.data,original_bytes=excluded.original_bytes,compressed_bytes=excluded.compressed_bytes,sha256=excluded.sha256").bind(c.data,c.originalBytes,c.compressedBytes,c.sha256,owner).run();
@@ -50,7 +60,8 @@ export async function refreshOffshore(env,guard,{now=Date.now(),fetcher=fetch}={
    await writeSupplement({...next,collectionState:'stored'});
   }});
   const next=result.supplemental;
-  return {status:result.status,points:result.points.length,daily:result.daily,requests:result.providerCalls,fetchedAt:next?.fetchedAt??previous?.fetchedAt??null};
+  return {status:result.status,points:result.points.length,daily:result.daily,requests:result.providerCalls,renewal:{checkedAt:now,nextAllowedAt:renewal.nextAllowedAt,waitRequestedMs:renewal.waitRequestedMs},fetchedAt:next?.fetchedAt??previous?.fetchedAt??null};
  }finally{await db.prepare("DELETE FROM v50_lock WHERE id='refresh' AND owner=?").bind(owner).run()}
 }
+
 

@@ -3,7 +3,7 @@ import {dailyPaths,dailyPathCohorts,dailyTargets,compactTargets} from '../backen
 import {compareMotion} from '../backend/weather/preview_motion_comparison.mjs';
 import {supplementOffshore} from '../backend/weather/preview_offshore_gap.mjs';
 import {cachedSolarScreen,distanceKm} from '../backend/weather/preview_path_lookup.mjs';
-import {offshoreEvents} from '../backend/preview-worker/offshore-refresh.mjs';
+import {offshoreEvents,alignOffshoreRenewal} from '../backend/preview-worker/offshore-refresh.mjs';
 import {fields} from '../backend/weather/preview_model.mjs';
 const H=3600000,now=Date.parse('2026-12-20T13:00:00+08:00');
 const paths=dailyPaths(now);
@@ -199,3 +199,41 @@ assert.throws(()=>independentPathGaps(dense,tierEvents[0],{pathKm:999}),RangeErr
 console.log('300 km only: complete core leaves spare quota unused; no longer-path lookups or calls PASS');
 
 await import('./preview_offshore_native_replay.test.mjs');
+
+
+{
+// Replay the actual 2026-12-31 offshore acquisition and Jan 1 hourly start:
+// 21:30:59.146 + 6h is 03:30:59.146; base refresh began 03:30:37.348.
+// The old 15-second tolerance would miss the legal boundary at a 03:30:39 start.
+const last=Date.parse('2026-12-31T21:30:59.146+08:00');
+const due=last+6*H;
+const start=Date.parse('2027-01-01T03:30:39.236+08:00');
+let fakeNow=start, waits=[];
+const clock=()=>fakeNow;
+const sleep=async ms=>{waits.push(ms);fakeNow+=ms;};
+let boundary=await alignOffshoreRenewal(start,{lastAttemptAt:last},{clock,sleep});
+assert.equal(waits.length,1);
+assert.equal(boundary.nextAllowedAt,due);
+assert.equal(boundary.now,due+100);
+assert.equal(boundary.waitRequestedMs,due-start+100);
+// Not yet within a minute: no extra attempt or advancement.
+fakeNow=due-60001;waits=[];
+boundary=await alignOffshoreRenewal(fakeNow,{lastAttemptAt:last},{clock,sleep});
+assert.equal(waits.length,0);assert.equal(boundary.now,due-60001);
+// Exactly due: no unnecessary sleep.
+fakeNow=due;
+boundary=await alignOffshoreRenewal(fakeNow,{lastAttemptAt:last},{clock,sleep});
+assert.equal(waits.length,0);assert.equal(boundary.now,due);
+// A historical/offline clock is not changed by the production wait helper.
+fakeNow=due+H;
+boundary=await alignOffshoreRenewal(start,{lastAttemptAt:last},{clock,sleep});
+assert.equal(boundary.now,start);assert.equal(waits.length,0);
+// A premature timer wake must not manufacture the due time.
+fakeNow=start;
+boundary=await alignOffshoreRenewal(start,{lastAttemptAt:last},{clock,sleep:async()=>{}});
+assert.equal(boundary.now,start);assert(boundary.now<due);
+// No previous collection: no wait.
+boundary=await alignOffshoreRenewal(start,null,{clock,sleep});
+assert.equal(boundary.nextAllowedAt,null);assert.equal(boundary.waitRequestedMs,0);
+console.log('Offshore exact six-hour boundary replay and bounded wait passed');
+}
