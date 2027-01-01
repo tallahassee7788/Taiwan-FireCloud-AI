@@ -8,7 +8,7 @@ import {storeCompressedSnapshot,encodeSnapshot,decodeSnapshot} from './compressi
 import {archiveCurrent,eligibleWeatherLocation,matchWeatherStates,pairArchived} from './forecast-evidence.mjs';
 import {readHistory} from './history.mjs';
 import {dailyLearningAudit} from './learning-audit.mjs';
-import {fetchModelPublications,planModelRefresh,PREVIEW_RESERVED_LIMIT} from '../weather/preview_model_updates.mjs';
+import {fetchModelPublications,planModelRefresh,allocateCoreBudget,PREVIEW_RESERVED_LIMIT} from '../weather/preview_model_updates.mjs';
 import {cwaDue,refreshCwaDataset,readCwaCache} from '../weather/preview_cwa.mjs';
 export default {
  async scheduled(controller,env,ctx){ctx.waitUntil((async()=>{
@@ -215,7 +215,7 @@ export async function refreshLocked(env,points,now=Date.now(),{metadata=fetchMod
  if(bytes>=398000000)return {status:'storage-limit'};
  const maxReserve=points.length*4;
  stage='shared-provider-guard';
- const guard=await checkSharedProvider(env,db,now,maxReserve);
+ const guard=await checkSharedProvider(env,db,now,env.V50_SINGLE_PROVIDER==='true'?points.length*2:maxReserve);
  if(guard.status!=='shared-budget-pass')return guard;
  stage='model-publication';
  const meta=await metadata({now});
@@ -230,10 +230,30 @@ export async function refreshLocked(env,points,now=Date.now(),{metadata=fetchMod
  // Each updated model costs two weighted units per coordinate. Unchanged models are not requested.
  modelPlan.models=modelPlan.models.filter(m=>due.includes(m));
  if(!modelPlan.models.length)return {status:'not-due'};
+ let ceiling=PREVIEW_RESERVED_LIMIT;
+ if(guard.mode==='single-provider'){
+  const args={now,used:guard.reserved,pointCount:points.length,models:modelPlan.models,lastEcmwfFetched:previous.modelFetchedAt?.ecmwf_ifs,scheduled:env.V50_SCHEDULE_ENABLED==='true'};
+  let allocation=allocateCoreBudget(args);
+  // Decode the existing offshore checkpoint only when the conservative hold
+  // would refuse a requested model. Never release a hold on missing evidence.
+  if(allocation.models.length<modelPlan.models.length&&args.scheduled){
+   try{
+    const prior=await db.prepare("SELECT * FROM v50_offshore_supplement WHERE id='current'").first();
+    const supplement=prior?JSON.parse(await decodeSnapshot(prior)):null;
+    allocation=allocateCoreBudget({...args,lastOffshoreAttempt:supplement?.lastAttemptAt});
+   }catch{/* keep conservative hold */}
+  }
+  console.log('Preview quota allocation',JSON.stringify({used:guard.reserved,requested:modelPlan.models,...allocation}));
+  if(!allocation.models.length)return {status:allocation.status,quotaPolicy:allocation,providerForecastCalls:0};
+  modelPlan.models=allocation.models;
+  ceiling=allocation.ceiling;
+ }
  const reserve=points.length*2*modelPlan.models.length;
  const day=new Date(now).toISOString().slice(0,10);
  stage='quota';
- const q=await db.prepare("INSERT INTO v50_quota(day,reserved) VALUES(?,?) ON CONFLICT(day) DO UPDATE SET reserved=reserved+excluded.reserved WHERE reserved+excluded.reserved<=?").bind(day,reserve,PREVIEW_RESERVED_LIMIT).run();
+ // Same lease and atomic ledger as offshore. The lower ceiling applies only
+ // to core requests; offshore retains the original hard 3000-unit ceiling.
+ const q=await db.prepare("INSERT INTO v50_quota(day,reserved) VALUES(?,?) ON CONFLICT(day) DO UPDATE SET reserved=reserved+excluded.reserved WHERE reserved+excluded.reserved<=?").bind(day,reserve,ceiling).run();
  if(q.meta.changes!==1)return {status:'quota'};
  stage='provider';
  const candidate=await collect(points,previous,{now,refreshIntervalMs,modelPlan});
@@ -379,4 +399,5 @@ export async function runSharedScheduledArchive(env,scheduledAt,{now=Date.now(),
  try{const result=await archive(env,now);status=result.status;availableAt=result.availableAt??null;return {status,availableAt,providerCalls:0};}
  finally{await db.prepare("UPDATE v50_shared_schedule SET status=?,available_at=? WHERE scheduled_at=?").bind(status,availableAt,scheduledAt).run();await db.prepare("DELETE FROM v50_shared_schedule WHERE scheduled_at<?").bind(now-7*86400000).run();}
 }
+
 

@@ -79,3 +79,23 @@ test('unchanged model gate avoids quota reservation, forecast calls or data rewr
  assert(!writes.some(s=>s.includes('INSERT INTO v50_quota')||s.includes('UPDATE v50_weather')));
  assert.equal(PREVIEW_RESERVED_LIMIT,3000);
 });
+
+
+test('live refresh lock enforces prospective offshore and baseline holds before provider forecast',async()=>{
+ const {encodeSnapshot}=await import('../backend/preview-worker/compression.mjs');
+ const tick=Date.parse('2027-01-02T02:30:37+08:00'),H=3600000;
+ const previousInit=tick-12*H,latestInit=tick-6*H;
+ const pub=(init)=>({init,available:init+H,modified:init+H});
+ const older=pub(previousInit),newer=pub(latestInit);
+ const previous={records:[],cooldownUntil:0,fetchedAt:tick-5*H,lastAttemptAt:tick-5*H,modelFetchedAt:{ecmwf_ifs:tick-5*H,gfs_seamless:tick-5*H},modelRunAttempts:{ecmwf_ifs:{ecmwf_ifs:older},gfs_seamless:{ncep_gfs013:older,ncep_gfs025:older}}};
+ const c=await encodeSnapshot(JSON.stringify({lastAttemptAt:tick-4*H}));
+ const checkpoint={data:c.data,original_bytes:c.originalBytes,compressed_bytes:c.compressedBytes,sha256:c.sha256};
+ const points=Array.from({length:80},(_,i)=>[24+i*.001,121]);
+ const metadata=domains=>async()=>({domains,status:{},cooldownUntil:0});
+ const writes=[];
+ const db={prepare(sql){let args=[];return {bind(...a){args=a;return this},run:async()=>{writes.push({sql,args});return {meta:{changes:1}}},all:async()=>({meta:{size_after:1000}}),first:async()=>sql.includes('v50_quota')?{reserved:2240}:sql.includes('v50_offshore_supplement')?checkpoint:{payload:JSON.stringify(previous)}}}};
+ const env={V50_CACHE:db,V50_REFRESH_ENABLED:'true',V50_SCHEDULE_ENABLED:'true',V50_SINGLE_PROVIDER:'true',V50_REFRESH_NOT_BEFORE:new Date(tick-H).toISOString()};
+ let calls=0;
+ const x=await refreshLocked(env,points,tick,{metadata:metadata({ecmwf_ifs:older,ncep_gfs013:newer,ncep_gfs025:older}),collect:async()=>{calls++;throw Error('must not call')}});
+ assert.equal(x.status,'quota-core-protected');assert.equal(x.providerForecastCalls,0);assert.equal(calls,0);assert(!writes.some(w=>w.sql.includes('INSERT INTO v50_quota')));
+});

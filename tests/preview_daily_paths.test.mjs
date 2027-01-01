@@ -1,3 +1,4 @@
+import {allocateCoreBudget,remainingRenewalSlots} from "../backend/weather/preview_model_updates.mjs";
 import assert from 'node:assert/strict';
 import {dailyPaths,dailyPathCohorts,dailyTargets,compactTargets} from '../backend/weather/preview_daily_paths.mjs';
 import {compareMotion} from '../backend/weather/preview_motion_comparison.mjs';
@@ -236,4 +237,54 @@ assert.equal(boundary.now,start);assert(boundary.now<due);
 boundary=await alignOffshoreRenewal(start,null,{clock,sleep});
 assert.equal(boundary.nextAllowedAt,null);assert.equal(boundary.waitRequestedMs,0);
 console.log('Offshore exact six-hour boundary replay and bounded wait passed');
+}
+
+
+{
+// Quota regression: observed UTC 2027-01-01 reservation history from the
+// hourly preview health/offshore caches. Replay only the authorization choices;
+// no simulated refresh is claimed to be a new successful online acquisition.
+const quotaAt=s=>Date.parse(s+'+08:00');
+const quotaDayStart=quotaAt('2027-01-01T08:00:00');
+const quotaDayEnd=quotaAt('2027-01-02T08:00:00');
+assert.equal(remainingRenewalSlots(quotaDayStart),4);
+assert.equal(remainingRenewalSlots(quotaDayEnd-1),1);
+assert.equal(remainingRenewalSlots(quotaDayEnd-1,quotaDayEnd-1000),0);
+assert.equal(remainingRenewalSlots(quotaDayEnd,quotaDayEnd-1000),4);
+assert.equal(remainingRenewalSlots(quotaDayStart,quotaDayStart+1),4);
+assert.equal(remainingRenewalSlots(quotaDayStart,NaN),4);
+const E='ecmwf_ifs',G='gfs_seamless';
+const observed=[
+ ['2027-01-01T09:30:37',[E,G]],['2027-01-01T10:30:39','offshore'],
+ ['2027-01-01T11:30:37',[G]],['2027-01-01T14:30:37',[G]],
+ ['2027-01-01T15:30:37',[E,G]],['2027-01-01T16:30:40','offshore'],
+ ['2027-01-01T21:30:37',[E,G]],['2027-01-01T22:30:41','offshore'],
+ ['2027-01-01T23:30:37',[G]],['2027-01-02T02:30:37',[G]],
+ ['2027-01-02T03:30:37',[E,G]],['2027-01-02T04:30:42','offshore']
+];
+let used=0,lastOffshoreAttempt=quotaAt('2027-01-01T04:30:39'),lastEcmwfFetched=quotaAt('2027-01-01T03:30:37');
+const skipped=[],protectedRefreshes=[];
+for(const [stamp,models] of observed){
+ const now=quotaAt(stamp);
+ if(models==='offshore'){
+  assert(now-lastOffshoreAttempt>=6*3600000);
+  assert(used+320<=3000,'all four observed/planned legal offshore slots retain funds');
+  lastOffshoreAttempt=now;used+=320;protectedRefreshes.push(stamp);continue;
+ }
+ let a=allocateCoreBudget({now,used,pointCount:80,models,lastEcmwfFetched});
+ if(a.models.length<models.length)a=allocateCoreBudget({now,used,pointCount:80,models,lastEcmwfFetched,lastOffshoreAttempt});
+ assert(used+a.reserve<=3000);
+ if(a.models.includes(E))lastEcmwfFetched=now;
+ if(a.models.length<models.length)skipped.push([stamp,models.filter(m=>!a.models.includes(m))]);
+ used+=a.reserve;
+}
+assert.equal(used,2880);
+assert.equal(protectedRefreshes.length,4);
+assert.deepEqual(skipped,[['2027-01-01T23:30:37',[G]],['2027-01-02T02:30:37',[G]]]);
+const late={now:quotaAt('2027-01-02T03:30:37'),used:2400,pointCount:80,models:[E,G],lastOffshoreAttempt:quotaAt('2027-01-01T22:30:41')};
+assert.deepEqual(allocateCoreBudget(late).models,[E]);
+assert.equal(allocateCoreBudget(late).reserve,160);
+assert.equal(allocateCoreBudget({...late,used:2880}).reserve,0);
+assert.equal(allocateCoreBudget({...late,used:0,scheduled:false}).offshoreHold,0);
+console.log('Observed quota timeline replay: 2880/3000 including fourth offshore authorization; no live acquisition inferred.');
 }
