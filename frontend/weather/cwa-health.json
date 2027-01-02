@@ -1,1 +1,1 @@
-{"archive_status": "verified", "checked_at": "2027-01-02T06:37:10.106298+00:00", "status": "degraded", "fresh_stations": 0, "freshness_limit_minutes": 180, "reason": "no_fresh_valid_humidity", "prediction_mode": "model_only"}
+{"archive_status": "verified", "checked_at": "2027-01-02T14:06:13.979240+00:00", "status": "degraded", "fresh_stations": 0, "freshness_limit_minutes": 180, "reason": "no_fresh_valid_humidity", "prediction_mode": "model_only"}
